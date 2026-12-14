@@ -13,6 +13,6 @@ Each ADR states context, options, decision, trade-offs and conditions for revisi
 | [007](ADR-007-file-format-underlays-migrations.md) | Project file format, underlay storage, migrations           | Accepted                                                             |
 | [008](ADR-008-undo-redo.md)                        | Undo/redo command model                                     | Accepted (M1)                                                        |
 | [009](ADR-009-persistence-autosave-recovery.md)    | Persistence, autosave and recovery                          | Accepted (M1)                                                        |
-| [010](ADR-010-supernote-strategy.md)               | Supernote strategy                                          | **Pending evidence — browser test at G0**                            |
+| [010](ADR-010-supernote-strategy.md)               | Supernote strategy                                          | **Evidence in; owner decides (browser drawing ruled out)**           |
 | [011](ADR-011-export-formats.md)                   | Export formats and metadata                                 | Proposed (implemented in M5)                                         |
 | [012](ADR-012-license-and-dependency-policy.md)    | License and dependency policy                               | **Proposed — owner chooses license**                                 |
