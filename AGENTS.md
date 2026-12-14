@@ -23,7 +23,7 @@ Acceptance criteria met · tests added and passing · lint, format, typecheck cl
 
 ## Where things are
 
-- `crates/kinematics-core` — Rust solver (constraints, Jacobians, solver, DOF). Tolerances: `src/tolerances.rs` (guarded).
+- `crates/kinematics-core` — Rust solver (constraints, Jacobians, position solve, sampling, drag, rates, clearance, DOF). Tolerances: `src/tolerances.rs` (guarded).
 - `crates/kinematics-wasm` — wasm-bindgen boundary. Build with `pnpm build:wasm` (wasm-bindgen CLI, never wasm-pack).
 - `crates/project-model` — serde mirror of the project schema, round-trip tested.
 - `packages/schema` — canonical JSON Schema, examples, generated TS types (`pnpm gen:types`), validation.
@@ -31,8 +31,9 @@ Acceptance criteria met · tests added and passing · lint, format, typecheck cl
 - `packages/sketch` — DOM-free stroke samples and ink outlines.
 - `apps/web` — Svelte 5 PWA shell, solver worker, renderer, E2E tests.
 - `spikes/` — throwaway experiments. `fixtures/` — mechanism fixtures with expected values.
-- Current milestone and task list: `docs/project/m1-tasks.md` (M0: `m0-tasks.md`). Guarded paths: `.github/guarded-paths.txt`.
+- Milestone task lists and reports: `docs/project/m<N>-tasks.md`, `m<N>-report.md` (M0–M3 done; G2 open; next is M4). Guarded paths: `.github/guarded-paths.txt`.
+- Deploy: CI publishes `main` to GitHub Pages (https://jackhale98.github.io/sketcher/).
 
 ## Commands
 
-`pnpm build:wasm` · `pnpm test` · `pnpm test:rust` · `pnpm test:e2e` · `pnpm typecheck` · `pnpm check:boundaries` · `pnpm check:generated` · `pnpm format:check` · `pnpm dev`
+`pnpm build:wasm` · `python3 scripts/gen_mechanism_fixtures.py` (fixtures; numpy + scipy) · `pnpm test` · `pnpm test:rust` · `pnpm test:e2e` · `pnpm typecheck` · `pnpm check:boundaries` · `pnpm check:generated` · `pnpm format:check` · `pnpm dev`
