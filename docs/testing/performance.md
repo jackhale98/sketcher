@@ -91,3 +91,13 @@ Safari on iOS (UA: iPhone OS 18_7, Version/26.6.1), the live GitHub Pages build,
 | 360 separate single solves, summed (M0 check; not a budget)  | 46 ms                | —        |
 
 All solver budgets met on a real phone with ≥ 6× headroom. Still owed: tablet, Supernote, and the drawing budgets (5,000-stroke pan/zoom, cold start).
+
+### 2026-12-14 · M3 on the owner's Supernote · build be3f4c3
+
+Android 11 WebView (Chrome 109). Works; not within the phone budgets (which target a mid-range phone, not an e-ink tablet). Details and drawing latency in ADR-010.
+
+| Measurement                                | Supernote               | Budget   |
+| ------------------------------------------ | ----------------------- | -------- |
+| Four-bar single solve, mean                | 0.85 ms                 | < 0.5 ms |
+| 360-sample cycle, four-bar / gripper       | 64 / 207 ms             | < 50 ms  |
+| Drag step mean (worst), four-bar / gripper | 1.4 (5) / 6.3 (17.6) ms | < 4 ms   |
