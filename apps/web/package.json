@@ -1,0 +1,34 @@
+{
+  "name": "@mechsketch/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Web/PWA shell (Svelte 5 + Vite).",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
+  },
+  "dependencies": {
+    "@mechsketch/app-core": "workspace:*",
+    "@mechsketch/schema": "workspace:*",
+    "@mechsketch/sketch": "workspace:*",
+    "dexie": "4.4.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@types/node": "^22.20.8",
+    "binaryen": "^132.0.0",
+    "svelte": "^5.61.0",
+    "svelte-check": "^4.8.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.3",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2",
+    "workbox-window": "^7.4.1"
+  }
+}

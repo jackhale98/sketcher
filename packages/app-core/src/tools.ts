@@ -1,0 +1,1013 @@
+/**
+ * Drawing tools as DOM-free state machines. The UI routes tool gestures here (via InputRouter),
+ * draws `preview` on the overlay, shows `readout`, and the tool commits exactly one command per
+ * completed gesture (one undo step, ADR-008).
+ */
+
+import type {
+  Body,
+  LineRef,
+  Measurement,
+  PointRef,
+  Pose2,
+  Primitive,
+  ProjectDocument,
+  Stroke,
+  Underlay,
+} from '@mechsketch/schema';
+import { bodyById, rotatePoseAbout, partBox, worldToLocal } from './bodies.ts';
+import { DEFAULT_STROKE_TOLERANCE, defaultMeasurementName, evaluateMeasurement } from './measure.ts';
+import { underlayAt } from './underlay.ts';
+import { StrokeBuilder, strokeChord } from '@mechsketch/sketch';
+import type { Command } from './commands.ts';
+import { pxPerMetre, type Point, type ViewTransform } from './coords.ts';
+import { dist } from './geometry.ts';
+import { ulid } from './ids.ts';
+import type { PointerKind, PointerSample, UpReason } from './input.ts';
+import { freehandReadout, lineReadout, type Readout } from './readout.ts';
+import { snapAngle, snapLineEnd, snapPoint, snapRadius, type SnapSettings } from './snapping.ts';
+import { entitiesInside, hitAll, hitTest, type SceneIndex, type SnapTarget } from './spatial.ts';
+
+export type ToolName =
+  'select' | 'pen' | 'line' | 'circle' | 'arc' | 'erase' | 'measure' | 'calibrate' | 'pick';
+
+/** A pointer sample with its world position. */
+export interface WorldSample extends PointerSample {
+  wx: number;
+  wy: number;
+}
+
+export interface ToolContext {
+  doc: ProjectDocument;
+  index: SceneIndex;
+  view: ViewTransform;
+  snap: SnapSettings;
+  selection: ReadonlySet<string>;
+  /** Ink width in CSS px at the moment of drawing. */
+  inkWidthPx: number;
+  inkColor: string;
+  commit(cmd: Command, label: string): void;
+  select(ids: string[], mode: 'replace' | 'add' | 'toggle'): void;
+  /** Calibration needs the real length from the user: the UI asks, then commits. */
+  requestCalibration(req: CalibrationRequest): void;
+  /** Current rotation centre for a part (user-set, or the part's bounding-box centre). */
+  pivotFor(bodyId: string): Point;
+  setPivot(bodyId: string, p: Point): void;
+}
+
+export interface CalibrationRequest {
+  referenceId: string;
+  /** A newly drawn reference line, to be added in the same undo step as the calibration. */
+  newSegment?: Extract<Primitive, { kind: 'segment' }>;
+  currentLength: number;
+}
+
+export type ToolPreview =
+  | { kind: 'ink'; samples: number[]; width: number }
+  | { kind: 'segment'; start: Point; end: Point }
+  | { kind: 'circle'; center: Point; radius: number }
+  | { kind: 'arc'; center: Point; radius: number; startAngle: number; sweep: number; stage: 1 | 2 }
+  | { kind: 'erase'; ids: string[]; at: Point; radius: number }
+  | { kind: 'marquee'; a: Point; b: Point }
+  | { kind: 'picks'; points: Point[]; lines: { a: Point; b: Point }[]; rubber?: { a: Point; b: Point } };
+
+export interface Tool {
+  readonly name: ToolName;
+  /** Acts on finger taps even when one finger pans (select, pick). */
+  readonly wantsTap: boolean;
+  /** Ids hidden while the gesture runs (eraser preview). */
+  readonly hidden: ReadonlySet<string>;
+  preview: ToolPreview | null;
+  snap: SnapTarget | null;
+  readout: Readout | null;
+  /** What the tool wants next, for multi-step tools ("Tap the second point"). */
+  prompt: string | null;
+  /** A part pose being dragged (not yet committed). */
+  posePreview: { bodyId: string; pose: Pose2 } | null;
+  /** An underlay being dragged (not yet committed). */
+  underlayPreview: Underlay | null;
+  down(ctx: ToolContext, p: WorldSample): void;
+  move(ctx: ToolContext, ps: WorldSample[]): void;
+  up(ctx: ToolContext, p: WorldSample | null, reason: UpReason): void;
+  abort(ctx: ToolContext): void;
+  hover(ctx: ToolContext, p: WorldSample): void;
+  /** Escape key: cancel a multi-step gesture. */
+  escape(ctx: ToolContext): void;
+}
+
+const EMPTY: ReadonlySet<string> = new Set();
+const mpp = (v: ViewTransform) => 1 / pxPerMetre(v);
+const wp = (p: WorldSample): Point => ({ x: p.wx, y: p.wy });
+
+abstract class BaseTool implements Tool {
+  abstract readonly name: ToolName;
+  readonly wantsTap: boolean = false;
+  hidden: ReadonlySet<string> = EMPTY;
+  preview: ToolPreview | null = null;
+  snap: SnapTarget | null = null;
+  readout: Readout | null = null;
+  prompt: string | null = null;
+  posePreview: { bodyId: string; pose: Pose2 } | null = null;
+  underlayPreview: Underlay | null = null;
+  abstract down(ctx: ToolContext, p: WorldSample): void;
+  abstract move(ctx: ToolContext, ps: WorldSample[]): void;
+  abstract up(ctx: ToolContext, p: WorldSample | null, reason: UpReason): void;
+  abort(_ctx: ToolContext): void {
+    this.reset();
+  }
+  hover(ctx: ToolContext, p: WorldSample): void {
+    // Show where a point would snap before pressing.
+    this.snap = snapPoint(wp(p), ctx.index, ctx.snap, mpp(ctx.view)).target ?? null;
+  }
+  escape(_ctx: ToolContext): void {
+    this.reset();
+  }
+  protected reset(): void {
+    this.preview = null;
+    this.snap = null;
+    this.readout = null;
+    this.hidden = EMPTY;
+    this.posePreview = null;
+    this.underlayPreview = null;
+  }
+  protected snapped(ctx: ToolContext, p: WorldSample): Point {
+    if (p.alt) {
+      this.snap = null;
+      return wp(p);
+    }
+    const s = snapPoint(wp(p), ctx.index, ctx.snap, mpp(ctx.view));
+    this.snap = s.target ?? null;
+    return s.point;
+  }
+}
+
+/** Freehand ink. Raw samples are stored; smoothing is render-only. */
+export class PenTool extends BaseTool {
+  readonly name = 'pen';
+  private builder: StrokeBuilder | null = null;
+  private kind: PointerKind = 'mouse';
+  private width = 0;
+
+  down(ctx: ToolContext, p: WorldSample): void {
+    // Mice report 0.5 while pressed and touch often 0 or 1: only pens give usable pressure.
+    this.builder = new StrokeBuilder(p.kind === 'pen' && p.pressure > 0 && p.pressure !== 0.5);
+    this.kind = p.kind;
+    this.width = ctx.inkWidthPx * mpp(ctx.view);
+    this.add(p);
+  }
+
+  move(_ctx: ToolContext, ps: WorldSample[]): void {
+    for (const p of ps) this.add(p);
+  }
+
+  up(ctx: ToolContext, p: WorldSample | null, _reason: UpReason): void {
+    const b = this.builder;
+    if (!b) return;
+    if (p) this.add(p);
+    this.builder = null;
+    if (b.count > 0) {
+      const stroke: Stroke = {
+        id: ulid(),
+        sampleLayout: 'x,y,t,p',
+        samples: b.samples,
+        style: { color: ctx.inkColor, width: this.width },
+        pointerType: this.kind,
+      };
+      ctx.commit({ type: 'add', strokes: [stroke] }, 'Draw stroke');
+    }
+    this.reset();
+  }
+
+  override abort(_ctx: ToolContext): void {
+    this.builder = null;
+    this.reset();
+  }
+
+  override hover(): void {}
+
+  private add(p: WorldSample): void {
+    const b = this.builder;
+    if (!b) return;
+    b.add(p.wx, p.wy, p.t, p.pressure);
+    this.preview = { kind: 'ink', samples: b.samples, width: this.width };
+    const c = strokeChord(b);
+    if (c) this.readout = freehandReadout(c.start, c.end);
+  }
+}
+
+/** Line segment: press-drag-release, or tap start then tap end. */
+export class LineTool extends BaseTool {
+  readonly name = 'line';
+  private start: Point | null = null;
+  private end: Point | null = null;
+  private awaitingEnd = false;
+
+  down(ctx: ToolContext, p: WorldSample): void {
+    if (this.awaitingEnd && this.start) {
+      this.track(ctx, p);
+      return;
+    }
+    this.start = this.snapped(ctx, p);
+    this.end = this.start;
+    this.update();
+  }
+
+  move(ctx: ToolContext, ps: WorldSample[]): void {
+    const p = ps[ps.length - 1];
+    if (p && this.start) this.track(ctx, p);
+  }
+
+  override hover(ctx: ToolContext, p: WorldSample): void {
+    if (this.awaitingEnd && this.start) this.track(ctx, p);
+    else super.hover(ctx, p);
+  }
+
+  up(ctx: ToolContext, p: WorldSample | null, reason: UpReason): void {
+    if (!this.start) return;
+    if (p) this.track(ctx, p);
+    const len = this.end ? dist(this.start, this.end) : 0;
+    const minLen = 3 * mpp(ctx.view);
+    if (len < minLen) {
+      // A tap (no drag): wait for the second point. Anything else that short is discarded.
+      if (reason === 'up' && !this.awaitingEnd) this.awaitingEnd = true;
+      else this.reset();
+      return;
+    }
+    const seg: Primitive = { kind: 'segment', id: ulid(), start: this.start, end: this.end! };
+    ctx.commit({ type: 'add', primitives: [seg] }, 'Draw line');
+    this.reset();
+  }
+
+  protected override reset(): void {
+    super.reset();
+    this.start = this.end = null;
+    this.awaitingEnd = false;
+  }
+
+  private track(ctx: ToolContext, p: WorldSample): void {
+    if (!this.start) return;
+    if (p.alt) {
+      this.end = wp(p);
+      this.snap = null;
+    } else {
+      const s = snapLineEnd(this.start, wp(p), ctx.index, ctx.snap, mpp(ctx.view));
+      this.end = s.point;
+      this.snap = s.target ?? null;
+    }
+    this.update();
+  }
+
+  private update(): void {
+    if (!this.start || !this.end) return;
+    this.preview = { kind: 'segment', start: this.start, end: this.end };
+    this.readout = lineReadout(this.start, this.end);
+  }
+}
+
+/** Circle: press at the centre, drag out the radius. */
+export class CircleTool extends BaseTool {
+  readonly name = 'circle';
+  private center: Point | null = null;
+  private radius = 0;
+
+  down(ctx: ToolContext, p: WorldSample): void {
+    this.center = this.snapped(ctx, p);
+    this.radius = 0;
+    this.update();
+  }
+
+  move(ctx: ToolContext, ps: WorldSample[]): void {
+    const p = ps[ps.length - 1];
+    if (p) this.track(ctx, p);
+  }
+
+  up(ctx: ToolContext, p: WorldSample | null): void {
+    if (!this.center) return;
+    if (p) this.track(ctx, p);
+    if (this.radius >= 3 * mpp(ctx.view)) {
+      ctx.commit(
+        {
+          type: 'add',
+          primitives: [{ kind: 'circle', id: ulid(), center: this.center, radius: this.radius }],
+        },
+        'Draw circle',
+      );
+    }
+    this.center = null;
+    this.reset();
+  }
+
+  private track(ctx: ToolContext, p: WorldSample): void {
+    if (!this.center) return;
+    const s = p.alt ? { point: wp(p) } : snapPoint(wp(p), ctx.index, ctx.snap, mpp(ctx.view));
+    this.snap = 'target' in s && s.target ? s.target : null;
+    const r = dist(this.center, s.point);
+    this.radius = this.snap || p.alt ? r : snapRadius(r, ctx.snap);
+    this.update();
+  }
+
+  private update(): void {
+    if (!this.center) return;
+    this.preview = { kind: 'circle', center: this.center, radius: this.radius };
+    this.readout = { kind: 'circle', radius: this.radius };
+  }
+}
+
+/** Arc: press at the centre and drag to the start point; then drag (or move and tap) to set the sweep. */
+export class ArcTool extends BaseTool {
+  readonly name = 'arc';
+  private center: Point | null = null;
+  private radius = 0;
+  private startAngle = 0;
+  private sweep = 0;
+  private lastAngle = 0;
+  private stage: 0 | 1 | 2 = 0;
+
+  down(ctx: ToolContext, p: WorldSample): void {
+    if (this.stage === 2) {
+      this.trackSweep(ctx, p);
+      return;
+    }
+    this.center = this.snapped(ctx, p);
+    this.radius = 0;
+    this.stage = 1;
+    this.update();
+  }
+
+  move(ctx: ToolContext, ps: WorldSample[]): void {
+    for (const p of ps) {
+      if (this.stage === 1) this.trackRadius(ctx, p);
+      else if (this.stage === 2) this.trackSweep(ctx, p);
+    }
+  }
+
+  override hover(ctx: ToolContext, p: WorldSample): void {
+    if (this.stage === 2) this.trackSweep(ctx, p);
+    else super.hover(ctx, p);
+  }
+
+  up(ctx: ToolContext, p: WorldSample | null, reason: UpReason): void {
+    if (this.stage === 1) {
+      if (p) this.trackRadius(ctx, p);
+      if (this.radius < 3 * mpp(ctx.view) || reason !== 'up') {
+        this.reset();
+        return;
+      }
+      this.stage = 2;
+      this.sweep = 0;
+      this.lastAngle = this.startAngle;
+      this.update();
+      return;
+    }
+    if (this.stage === 2) {
+      if (p) this.trackSweep(ctx, p);
+      if (Math.abs(this.sweep) >= (1 * Math.PI) / 180 && this.center) {
+        ctx.commit(
+          {
+            type: 'add',
+            primitives: [
+              {
+                kind: 'arc',
+                id: ulid(),
+                center: this.center,
+                radius: this.radius,
+                startAngle: this.startAngle,
+                sweepAngle: this.sweep,
+              },
+            ],
+          },
+          'Draw arc',
+        );
+        this.reset();
+      } else if (reason !== 'up') {
+        this.reset();
+      }
+    }
+  }
+
+  protected override reset(): void {
+    super.reset();
+    this.center = null;
+    this.stage = 0;
+    this.sweep = 0;
+  }
+
+  private trackRadius(ctx: ToolContext, p: WorldSample): void {
+    if (!this.center) return;
+    const s = p.alt ? { point: wp(p) } : snapPoint(wp(p), ctx.index, ctx.snap, mpp(ctx.view));
+    this.snap = 'target' in s && s.target ? s.target : null;
+    const r = dist(this.center, s.point);
+    this.radius = this.snap || p.alt ? r : snapRadius(r, ctx.snap);
+    const a = Math.atan2(s.point.y - this.center.y, s.point.x - this.center.x);
+    this.startAngle = this.snap || p.alt ? a : snapAngle(a, ctx.snap);
+    this.update();
+  }
+
+  private trackSweep(ctx: ToolContext, p: WorldSample): void {
+    if (!this.center) return;
+    const a = Math.atan2(p.wy - this.center.y, p.wx - this.center.x);
+    let d = a - this.lastAngle;
+    d = Math.atan2(Math.sin(d), Math.cos(d)); // unwrap: follow the pointer round past ±180°
+    this.lastAngle = a;
+    const raw = Math.max(-2 * Math.PI + 1e-6, Math.min(2 * Math.PI - 1e-6, this.rawSweep + d));
+    this.rawSweep = raw;
+    this.sweep = p.alt ? raw : snapAngle(raw, ctx.snap);
+    this.snap = null;
+    this.update();
+  }
+
+  private rawSweep = 0;
+
+  private update(): void {
+    if (!this.center) return;
+    if (this.stage === 1) this.rawSweep = 0;
+    this.preview = {
+      kind: 'arc',
+      center: this.center,
+      radius: this.radius,
+      startAngle: this.startAngle,
+      sweep: this.sweep,
+      stage: this.stage === 2 ? 2 : 1,
+    };
+    this.readout = { kind: 'arc', radius: this.radius, sweep: this.sweep };
+  }
+}
+
+/** Eraser: everything the eraser touches during one drag is removed in one undo step. */
+export class EraseTool extends BaseTool {
+  readonly name = 'erase';
+  private ids = new Set<string>();
+  radiusPx = 10;
+
+  down(ctx: ToolContext, p: WorldSample): void {
+    this.ids = new Set();
+    this.at(ctx, p);
+  }
+
+  move(ctx: ToolContext, ps: WorldSample[]): void {
+    for (const p of ps) this.at(ctx, p);
+  }
+
+  up(ctx: ToolContext, p: WorldSample | null): void {
+    if (p) this.at(ctx, p);
+    if (this.ids.size > 0) ctx.commit({ type: 'remove', ids: [...this.ids] }, 'Erase');
+    this.ids = new Set();
+    this.reset();
+  }
+
+  override hover(): void {}
+
+  private at(ctx: ToolContext, p: WorldSample): void {
+    const r = this.radiusPx * mpp(ctx.view);
+    for (const id of hitAll(ctx.index, wp(p), r)) this.ids.add(id);
+    this.hidden = this.ids;
+    this.preview = { kind: 'erase', ids: [...this.ids], at: wp(p), radius: r };
+  }
+}
+
+/** Rotate handle and pivot of a selected part, in world coordinates. */
+export function partHandles(
+  ctx: Pick<ToolContext, 'doc' | 'view' | 'pivotFor'>,
+  bodyId: string,
+): { pivot: Point; rotate: Point } | null {
+  const box = partBox(ctx.doc, bodyId);
+  if (!(box.minX <= box.maxX)) return null;
+  return {
+    pivot: ctx.pivotFor(bodyId),
+    rotate: { x: (box.minX + box.maxX) / 2, y: box.maxY + 28 * mpp(ctx.view) },
+  };
+}
+
+type SelectMode =
+  | { kind: 'idle' }
+  | { kind: 'press'; start: WorldSample; hit: string | null; part: string | null; underlay: Underlay | null }
+  | { kind: 'move'; start: WorldSample; bodyId: string; from: Pose2 }
+  | { kind: 'rotate'; bodyId: string; from: Pose2; pivot: Point; a0: number }
+  | { kind: 'underlay'; start: WorldSample; from: Underlay }
+  | { kind: 'marquee'; start: WorldSample };
+
+/**
+ * Select: tap an item (Shift toggles); drag a box around items. Geometry that belongs to a part
+ * selects the whole part, and dragging a part moves it. With one part selected, drag its round
+ * handle to rotate about its pivot (the pivot is set from the inspector, so it never competes
+ * with dragging the part). Unlocked images can be dragged.
+ */
+export class SelectTool extends BaseTool {
+  readonly name = 'select';
+  override readonly wantsTap = true;
+  private mode: SelectMode = { kind: 'idle' };
+
+  down(ctx: ToolContext, p: WorldSample): void {
+    const at = wp(p);
+    const px = mpp(ctx.view);
+    const sel = [...ctx.selection];
+    if (sel.length === 1 && bodyById(ctx.doc, sel[0]!)) {
+      const h = partHandles(ctx, sel[0]!);
+      const body = bodyById(ctx.doc, sel[0]!)!;
+      if (h && dist(at, h.rotate) <= 16 * px) {
+        this.mode = {
+          kind: 'rotate',
+          bodyId: body.id,
+          from: body.pose,
+          pivot: h.pivot,
+          a0: Math.atan2(at.y - h.pivot.y, at.x - h.pivot.x),
+        };
+        return;
+      }
+    }
+    const hit = hitTest(ctx.index, at, 10 * px);
+    const part = hit ? (ctx.index.owner(hit) ?? null) : null;
+    this.mode = { kind: 'press', start: p, hit, part, underlay: hit ? null : underlayAt(ctx.doc, at) };
+  }
+
+  move(ctx: ToolContext, ps: WorldSample[]): void {
+    const p = ps[ps.length - 1];
+    if (!p) return;
+    const m = this.mode;
+    if (m.kind === 'press' && Math.hypot(p.x - m.start.x, p.y - m.start.y) > 6) {
+      if (m.part) {
+        const body = bodyById(ctx.doc, m.part)!;
+        if (!ctx.selection.has(m.part)) ctx.select([m.part], m.start.shift ? 'add' : 'replace');
+        this.mode = { kind: 'move', start: m.start, bodyId: m.part, from: body.pose };
+      } else if (m.underlay && !m.underlay.locked && !m.hit) {
+        ctx.select([m.underlay.id], 'replace');
+        this.mode = { kind: 'underlay', start: m.start, from: m.underlay };
+      } else {
+        this.mode = { kind: 'marquee', start: m.start };
+      }
+    }
+    const n = this.mode;
+    switch (n.kind) {
+      case 'move': {
+        const dx = p.wx - n.start.wx;
+        const dy = p.wy - n.start.wy;
+        this.posePreview = { bodyId: n.bodyId, pose: { ...n.from, x: n.from.x + dx, y: n.from.y + dy } };
+        this.readout = { kind: 'move', dx, dy, rotation: 0 };
+        break;
+      }
+      case 'rotate': {
+        const a = Math.atan2(p.wy - n.pivot.y, p.wx - n.pivot.x);
+        let d = Math.atan2(Math.sin(a - n.a0), Math.cos(a - n.a0));
+        if (!p.alt) d = snapAngle(d, ctx.snap);
+        const pose = rotatePoseAbout(n.from, n.pivot, d);
+        this.posePreview = { bodyId: n.bodyId, pose };
+        this.readout = { kind: 'move', dx: pose.x - n.from.x, dy: pose.y - n.from.y, rotation: d };
+        break;
+      }
+      case 'underlay': {
+        const dx = p.wx - n.start.wx;
+        const dy = p.wy - n.start.wy;
+        this.underlayPreview = {
+          ...n.from,
+          transform: { ...n.from.transform, x: n.from.transform.x + dx, y: n.from.transform.y + dy },
+        };
+        this.readout = { kind: 'move', dx, dy, rotation: 0 };
+        break;
+      }
+      case 'marquee':
+        this.preview = { kind: 'marquee', a: wp(n.start), b: wp(p) };
+        break;
+    }
+  }
+
+  up(ctx: ToolContext, p: WorldSample | null, reason: UpReason): void {
+    const m = this.mode;
+    this.mode = { kind: 'idle' };
+    if (m.kind === 'move' || m.kind === 'rotate') {
+      const pv = this.posePreview;
+      const body = bodyById(ctx.doc, m.bodyId);
+      if (
+        pv &&
+        body &&
+        (pv.pose.x !== m.from.x || pv.pose.y !== m.from.y || pv.pose.theta !== m.from.theta)
+      ) {
+        ctx.commit(
+          { type: 'replace', items: { bodies: [{ ...body, pose: pv.pose }] } },
+          m.kind === 'move' ? 'Move part' : 'Rotate part',
+        );
+      }
+    } else if (m.kind === 'underlay') {
+      if (this.underlayPreview)
+        ctx.commit({ type: 'replace', items: { underlays: [this.underlayPreview] } }, 'Move image');
+    } else if (m.kind === 'marquee' && p && reason === 'up') {
+      const a = wp(m.start);
+      const b = wp(p);
+      const box = {
+        minX: Math.min(a.x, b.x),
+        minY: Math.min(a.y, b.y),
+        maxX: Math.max(a.x, b.x),
+        maxY: Math.max(a.y, b.y),
+      };
+      const ids = new Set(entitiesInside(ctx.index, box).map((id) => ctx.index.owner(id) ?? id));
+      ctx.select([...ids], m.start.shift ? 'add' : 'replace');
+    } else if (m.kind === 'press' && reason === 'up') {
+      const target = m.part ?? m.hit ?? m.underlay?.id ?? null;
+      if (target) ctx.select([target], m.start.shift ? 'toggle' : 'replace');
+      else if (!m.start.shift) ctx.select([], 'replace');
+    }
+    this.reset();
+  }
+
+  override hover(): void {}
+
+  override escape(ctx: ToolContext): void {
+    this.mode = { kind: 'idle' };
+    super.escape(ctx);
+  }
+}
+
+/** Set scale: tap an existing line or stroke, or draw a reference line; the UI asks for its length. */
+export class CalibrateTool extends BaseTool {
+  readonly name = 'calibrate';
+  override readonly wantsTap = true;
+  private line = new LineTool();
+  private pressed: WorldSample | null = null;
+  private drawing = false;
+
+  down(ctx: ToolContext, p: WorldSample): void {
+    this.pressed = p;
+    this.drawing = false;
+    this.line.down(ctx, p);
+  }
+
+  move(ctx: ToolContext, ps: WorldSample[]): void {
+    const p = ps[ps.length - 1];
+    if (!p || !this.pressed) return;
+    if (!this.drawing && Math.hypot(p.x - this.pressed.x, p.y - this.pressed.y) > 6) this.drawing = true;
+    if (this.drawing) {
+      this.line.move(ctx, ps);
+      this.preview = this.line.preview;
+      this.readout = this.line.readout;
+      this.snap = this.line.snap;
+    }
+  }
+
+  up(ctx: ToolContext, p: WorldSample | null, reason: UpReason): void {
+    const pressed = this.pressed;
+    this.pressed = null;
+    if (!pressed) return;
+    if (!this.drawing) {
+      this.line.escape(ctx);
+      if (reason !== 'up') return this.reset();
+      const hit = hitTest(ctx.index, wp(pressed), 12 * mpp(ctx.view));
+      const ref = hit ? calibrationCandidate(ctx.doc, hit) : null;
+      if (ref) ctx.requestCalibration(ref);
+      this.reset();
+      return;
+    }
+    // Capture the line the sub-tool would commit, without committing it.
+    let seg: Extract<Primitive, { kind: 'segment' }> | undefined;
+    const capture: ToolContext = {
+      ...ctx,
+      commit: (cmd) => {
+        if (cmd.type === 'add' && cmd.primitives?.[0]?.kind === 'segment') seg = cmd.primitives[0];
+      },
+    };
+    this.line.up(capture, p, reason);
+    if (seg)
+      ctx.requestCalibration({
+        referenceId: seg.id,
+        newSegment: seg,
+        currentLength: dist(seg.start, seg.end),
+      });
+    this.line.escape(ctx);
+    this.drawing = false;
+    this.reset();
+  }
+
+  override hover(): void {}
+}
+
+function calibrationCandidate(doc: ProjectDocument, id: string): CalibrationRequest | null {
+  const seg = doc.sketch.primitives.find((x) => x.id === id);
+  if (seg?.kind === 'segment') return { referenceId: id, currentLength: dist(seg.start, seg.end) };
+  const s = doc.sketch.strokes.find((x) => x.id === id);
+  if (s) {
+    const c = strokeChord(s);
+    if (c && dist(c.start, c.end) > 0) return { referenceId: id, currentLength: dist(c.start, c.end) };
+  }
+  return null;
+}
+
+export type MeasureMode = 'distance' | 'delta' | 'angle' | 'angle3' | 'position' | 'clearance';
+
+export const MEASURE_MODES: readonly { mode: MeasureMode; label: string; steps: string[] }[] = [
+  { mode: 'distance', label: 'Distance', steps: ['Tap the first point', 'Tap the second point, or a line'] },
+  { mode: 'delta', label: 'Δx / Δy', steps: ['Tap the first point', 'Tap the second point'] },
+  { mode: 'angle', label: 'Angle', steps: ['Tap the first line', 'Tap the second line'] },
+  {
+    mode: 'angle3',
+    label: '3-point angle',
+    steps: ['Tap a point on the first arm', 'Tap the vertex', 'Tap a point on the second arm'],
+  },
+  { mode: 'position', label: 'Point', steps: ['Tap a point'] },
+  { mode: 'clearance', label: 'Clearance', steps: ['Tap the first part', 'Tap the second part'] },
+];
+
+type Picked =
+  | {
+      kind: 'point';
+      ref: PointRef;
+      at: Point;
+      newPoint?: { bodyId: string; id: string; x: number; y: number };
+    }
+  | { kind: 'line'; ref: LineRef; a: Point; b: Point }
+  | { kind: 'part'; bodyId: string; at: Point };
+
+/**
+ * Pin measurements (plan §6.4). Points snap to key points of geometry (endpoints, centres,
+ * midpoints) and are referenced by stable ids; a tap on a part's geometry pins a new reference
+ * point on that part, so the measurement follows the part; elsewhere it pins a fixed world point.
+ */
+export class MeasureTool extends BaseTool {
+  readonly name = 'measure';
+  override readonly wantsTap = true;
+  private picks: Picked[] = [];
+  private hoverAt: Point | null = null;
+
+  constructor(
+    public mode: MeasureMode = 'distance',
+    /** When set, the picks replace this measurement's references (reattach). */
+    public reattachId: string | null = null,
+  ) {
+    super();
+    this.prompt = this.steps()[0]!;
+  }
+
+  private steps(): string[] {
+    return MEASURE_MODES.find((m) => m.mode === this.mode)!.steps;
+  }
+
+  setMode(mode: MeasureMode): void {
+    this.mode = mode;
+    this.picks = [];
+    this.reset();
+  }
+
+  down(): void {}
+  move(): void {}
+
+  up(ctx: ToolContext, p: WorldSample | null, reason: UpReason): void {
+    if (!p || reason !== 'up') return;
+    const pick = this.pick(ctx, p);
+    if (!pick) {
+      this.prompt =
+        this.mode === 'clearance'
+          ? 'Tap geometry that belongs to a part (group it first)'
+          : this.mode === 'angle'
+            ? 'Tap a straight line'
+            : this.prompt;
+      return;
+    }
+    this.picks.push(pick);
+    if (this.picks.length === this.steps().length) {
+      this.commitMeasurement(ctx);
+      this.picks = [];
+    }
+    this.refresh(ctx);
+  }
+
+  override hover(ctx: ToolContext, p: WorldSample): void {
+    this.hoverAt = wp(p);
+    this.snap =
+      this.mode === 'clearance' || this.mode === 'angle'
+        ? null
+        : (snapPoint(wp(p), ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view)).target ?? null);
+    this.refresh(ctx);
+  }
+
+  protected override reset(): void {
+    super.reset();
+    this.picks = [];
+    this.prompt = this.steps()[0]!;
+  }
+
+  private refresh(ctx: ToolContext): void {
+    const points = this.picks.flatMap((k) => (k.kind === 'point' || k.kind === 'part' ? [k.at] : []));
+    const lines = this.picks.flatMap((k) => (k.kind === 'line' ? [{ a: k.a, b: k.b }] : []));
+    const last = this.picks[this.picks.length - 1];
+    const target = this.snap?.point ?? this.hoverAt;
+    const rubber =
+      last && last.kind === 'point' && target && this.mode !== 'angle'
+        ? { a: last.at, b: target }
+        : undefined;
+    this.preview = this.picks.length ? { kind: 'picks', points, lines, ...(rubber ? { rubber } : {}) } : null;
+    this.prompt = this.steps()[this.picks.length] ?? null;
+    if (rubber && (this.mode === 'distance' || this.mode === 'delta'))
+      this.readout = lineReadout(rubber.a, rubber.b);
+    void ctx;
+  }
+
+  private pick(ctx: ToolContext, p: WorldSample): Picked | null {
+    const at = wp(p);
+    const px = mpp(ctx.view);
+    const wantLine = this.mode === 'angle' || (this.mode === 'distance' && this.picks.length === 1);
+    if (this.mode === 'clearance') {
+      const hit = hitTest(ctx.index, at, 12 * px);
+      const owner = hit ? ctx.index.owner(hit) : undefined;
+      if (!owner || this.picks.some((k) => k.kind === 'part' && k.bodyId === owner)) return null;
+      return { kind: 'part', bodyId: owner, at };
+    }
+    if (this.mode === 'angle') return this.linePick(ctx, at);
+    const s = p.alt
+      ? null
+      : snapPoint(at, ctx.index, { ...ctx.snap, enabled: true, endpoints: true, midpoints: true }, px).target;
+    if (s) {
+      const e = ctx.index.entity(s.entityId);
+      if (e?.kind === 'primitive')
+        return {
+          kind: 'point',
+          ref: { kind: 'primitivePoint', primitiveId: s.entityId, role: s.role },
+          at: s.point,
+        };
+      const owner = ctx.index.owner(s.entityId);
+      return owner
+        ? this.bodyPoint(ctx, owner, s.point)
+        : { kind: 'point', ref: { kind: 'world', x: s.point.x, y: s.point.y }, at: s.point };
+    }
+    if (wantLine) {
+      const l = this.linePick(ctx, at);
+      if (l) return l;
+    }
+    const hit = hitTest(ctx.index, at, 10 * px);
+    const owner = hit ? ctx.index.owner(hit) : undefined;
+    return owner
+      ? this.bodyPoint(ctx, owner, at)
+      : { kind: 'point', ref: { kind: 'world', x: at.x, y: at.y }, at };
+  }
+
+  private linePick(ctx: ToolContext, at: Point): Picked | null {
+    const hit = hitTest(ctx.index, at, 10 * mpp(ctx.view));
+    const e = hit ? ctx.index.entity(hit) : null;
+    if (e?.kind !== 'primitive' || e.value.kind !== 'segment') return null;
+    return {
+      kind: 'line',
+      ref: { kind: 'segment', primitiveId: e.value.id },
+      a: e.value.start,
+      b: e.value.end,
+    };
+  }
+
+  private bodyPoint(ctx: ToolContext, bodyId: string, at: Point): Picked {
+    const body = bodyById(ctx.doc, bodyId)!;
+    const local = worldToLocal(body.pose, at);
+    const id = ulid();
+    return {
+      kind: 'point',
+      ref: { kind: 'bodyPoint', bodyId, pointId: id },
+      at,
+      newPoint: { bodyId, id, x: local.x, y: local.y },
+    };
+  }
+
+  private commitMeasurement(ctx: ToolContext): void {
+    const k = this.picks;
+    const pt = (i: number) => (k[i] as Extract<Picked, { kind: 'point' }>).ref;
+    const old = this.reattachId ? ctx.doc.measurements.find((m) => m.id === this.reattachId) : undefined;
+    const base = old
+      ? {
+          id: old.id,
+          name: old.name,
+          ...(old.target ? { target: old.target } : {}),
+          ...(old.hidden ? { hidden: old.hidden } : {}),
+        }
+      : { id: ulid(), name: defaultMeasurementName(ctx.doc, this.mode === 'angle3' ? 'angle' : this.mode) };
+    let m: Measurement;
+    switch (this.mode) {
+      case 'distance': {
+        const to = k[1]!;
+        m = {
+          kind: 'distance',
+          ...base,
+          from: pt(0),
+          to: to.kind === 'line' ? to.ref : (to as Extract<Picked, { kind: 'point' }>).ref,
+        };
+        break;
+      }
+      case 'delta':
+        m = { kind: 'delta', ...base, from: pt(0), to: pt(1) };
+        break;
+      case 'position':
+        m = { kind: 'position', ...base, point: pt(0) };
+        break;
+      case 'angle':
+        m = {
+          kind: 'angle',
+          ...base,
+          between: {
+            kind: 'lines',
+            lineA: (k[0] as Extract<Picked, { kind: 'line' }>).ref,
+            lineB: (k[1] as Extract<Picked, { kind: 'line' }>).ref,
+          },
+        };
+        break;
+      case 'angle3':
+        m = { kind: 'angle', ...base, between: { kind: 'points', armA: pt(0), vertex: pt(1), armB: pt(2) } };
+        break;
+      case 'clearance':
+        m = {
+          kind: 'clearance',
+          ...base,
+          bodyA: (k[0] as Extract<Picked, { kind: 'part' }>).bodyId,
+          bodyB: (k[1] as Extract<Picked, { kind: 'part' }>).bodyId,
+          strokeTolerance: old?.kind === 'clearance' ? old.strokeTolerance : DEFAULT_STROKE_TOLERANCE,
+        };
+        break;
+    }
+    // New reference points on parts, grouped per part.
+    const byBody = new Map<string, Body>();
+    for (const x of k) {
+      if (x.kind !== 'point' || !x.newPoint) continue;
+      const b = byBody.get(x.newPoint.bodyId) ?? bodyById(ctx.doc, x.newPoint.bodyId)!;
+      byBody.set(b.id, {
+        ...b,
+        referencePoints: [...b.referencePoints, { id: x.newPoint.id, x: x.newPoint.x, y: x.newPoint.y }],
+      });
+    }
+    const cmds: Command[] = [];
+    if (byBody.size) cmds.push({ type: 'replace', items: { bodies: [...byBody.values()] } });
+    cmds.push(old ? { type: 'replace', items: { measurements: [m] } } : { type: 'add', measurements: [m] });
+    ctx.commit(
+      cmds.length === 1 ? cmds[0]! : { type: 'batch', commands: cmds },
+      old ? 'Reattach measurement' : `Pin ${m.name.toLowerCase()}`,
+    );
+    const ev = evaluateMeasurement(ctx.doc, m);
+    const v = ev.value;
+    this.readout =
+      v?.kind === 'distance'
+        ? lineReadout(v.from, v.to)
+        : v?.kind === 'delta'
+          ? lineReadout(v.from, v.to)
+          : v?.kind === 'angle'
+            ? { kind: 'angle', angle: v.value }
+            : v?.kind === 'position'
+              ? { kind: 'point', x: v.x, y: v.y }
+              : v?.kind === 'clearance'
+                ? { kind: 'clearance', distance: v.value, overlap: v.result.overlap }
+                : null;
+    if (!old) ctx.select([m.id], 'replace');
+    this.reattachId = null;
+  }
+}
+
+/** Pick one or more points (snapped), then hand them to a callback (underlay calibration, sweep centre). */
+export class PickTool extends BaseTool {
+  readonly name = 'pick';
+  override readonly wantsTap = true;
+  private points: Point[] = [];
+
+  constructor(
+    private readonly steps: string[],
+    private readonly done: (points: Point[]) => void,
+  ) {
+    super();
+    this.prompt = steps[0] ?? null;
+  }
+
+  down(): void {}
+  move(): void {}
+
+  up(ctx: ToolContext, p: WorldSample | null, reason: UpReason): void {
+    if (!p || reason !== 'up') return;
+    const pt = this.snapped(ctx, p);
+    this.points.push(pt);
+    if (this.points.length >= this.steps.length) {
+      const pts = this.points;
+      this.points = [];
+      this.reset();
+      this.done(pts);
+      return;
+    }
+    this.prompt = this.steps[this.points.length] ?? null;
+    this.preview = { kind: 'picks', points: [...this.points], lines: [] };
+  }
+
+  protected override reset(): void {
+    super.reset();
+    this.points = [];
+    this.prompt = this.steps[0] ?? null;
+  }
+}
+
+export function createTool(name: ToolName): Tool {
+  switch (name) {
+    case 'select':
+      return new SelectTool();
+    case 'pen':
+      return new PenTool();
+    case 'line':
+      return new LineTool();
+    case 'circle':
+      return new CircleTool();
+    case 'arc':
+      return new ArcTool();
+    case 'erase':
+      return new EraseTool();
+    case 'calibrate':
+      return new CalibrateTool();
+    case 'measure':
+      return new MeasureTool();
+    case 'pick':
+      throw new Error('pick tools are created with new PickTool(steps, done)');
+  }
+}

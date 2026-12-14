@@ -1,0 +1,294 @@
+//! Primitive equations: residuals, analytic Jacobians, input-derivative and acceleration terms.
+//!
+//! Notation: a body pose is `(x, y, θ)`; a body-fixed point `p` has world position
+//! `P = r + R(θ) p`, with `∂/∂θ [R(θ) p] = B(θ) p`, `B(θ) = [[-sin, -cos], [cos, -sin]]`,
+//! and `∂²/∂θ² [R(θ) p] = −R(θ) p`. Ground has a constant pose (zero rates).
+//!
+//! | Primitive    | Rows | Residual Φ                                       | Used by                              |
+//! |--------------|------|--------------------------------------------------|--------------------------------------|
+//! | Coincident   | 2    | `P_A − P_B`                                      | revolute, fixed                      |
+//! | RelAngle     | 1    | `θ_B − θ_A − c`                                  | fixed, prismatic, angle driver       |
+//! | LineProj     | 1    | `W · (P_B − P_A) − c`, `W = R(θ_A) w`            | prismatic, pin-in-slot, displacement driver |
+//! | Gear         | 1    | `r_A(θ_A − θ_g − θ_A0) + σ r_B(θ_B − θ_g − θ_B0)` | gear (σ = +1 external, −1 internal; θ_g = ground) |
+//!
+//! Input terms (plan §9.1). A row whose right-hand side is the k-th input `u_k(s)` has
+//! `Φ_s = −u_k'` and `Φ_ss = −u_k''`; every other row has `Φ_s = Φ_ss = 0`. No primitive mixes
+//! `q` and `s`, so `Φ_qs = 0` for all of them. Hence
+//!
+//! ```text
+//! velocity:      Φ_q q'  = u'   (driver rows; 0 elsewhere)
+//! acceleration:  Φ_q q'' = −γ + u''
+//! ```
+//!
+//! where `γ = (Φ_q q')_q q'` collects the terms quadratic in the rates:
+//!
+//! - Coincident: `γ = −R(θ_A) p_A θ_A'² + R(θ_B) p_B θ_B'²`.
+//! - RelAngle, Gear: linear in `q`, so `γ = 0`.
+//! - LineProj: with `D = P_B − P_A`, `D' = r_B' + B(θ_B)p_B θ_B' − r_A' − B(θ_A)p_A θ_A'`,
+//!   `γ = −(R(θ_A) w)·D θ_A'² + 2 (B(θ_A) w θ_A')·D' + W·(R(θ_A) p_A θ_A'² − R(θ_B) p_B θ_B'²)`.
+
+use nalgebra::{DMatrix, DVector};
+
+use crate::model::{BodyIdx, CConstraint, CompiledModel, JointCoord, Rhs};
+
+#[inline]
+pub(crate) fn pose_of(model: &CompiledModel, q: &[f64], b: BodyIdx) -> (f64, f64, f64) {
+    match b {
+        BodyIdx::Ground => (model.ground_pose.x, model.ground_pose.y, model.ground_pose.theta),
+        BodyIdx::Moving(i) => (q[3 * i], q[3 * i + 1], q[3 * i + 2]),
+    }
+}
+
+#[inline]
+fn rates_of(qd: &[f64], b: BodyIdx) -> (f64, f64, f64) {
+    match b {
+        BodyIdx::Ground => (0.0, 0.0, 0.0),
+        BodyIdx::Moving(i) => (qd[3 * i], qd[3 * i + 1], qd[3 * i + 2]),
+    }
+}
+
+/// World position of body-fixed point `p` on a body at pose `(x, y, th)`.
+#[inline]
+pub fn world_point(x: f64, y: f64, th: f64, p: [f64; 2]) -> [f64; 2] {
+    let (s, c) = th.sin_cos();
+    [x + c * p[0] - s * p[1], y + s * p[0] + c * p[1]]
+}
+
+#[inline]
+fn rot(th: f64, p: [f64; 2]) -> [f64; 2] {
+    let (s, c) = th.sin_cos();
+    [c * p[0] - s * p[1], s * p[0] + c * p[1]]
+}
+
+/// `B(θ) p`: derivative of the rotated point with respect to θ.
+#[inline]
+fn b_times(th: f64, p: [f64; 2]) -> [f64; 2] {
+    let (s, c) = th.sin_cos();
+    [-s * p[0] - c * p[1], c * p[0] - s * p[1]]
+}
+
+#[inline]
+fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+#[inline]
+fn rhs_value(rhs: Rhs, inputs: &[f64]) -> f64 {
+    match rhs {
+        Rhs::Const(c) => c,
+        Rhs::Input(k) => inputs[k],
+    }
+}
+
+/// `W · (P_B − P_A)` for a line projection.
+fn line_proj(model: &CompiledModel, q: &[f64], a: BodyIdx, b: BodyIdx, pa: [f64; 2], w: [f64; 2], pb: [f64; 2]) -> f64 {
+    let (xa, ya, ta) = pose_of(model, q, a);
+    let (xb, yb, tb) = pose_of(model, q, b);
+    let pwa = world_point(xa, ya, ta, pa);
+    let pwb = world_point(xb, yb, tb, pb);
+    dot(rot(ta, w), [pwb[0] - pwa[0], pwb[1] - pwa[1]])
+}
+
+/// Evaluate the residual vector Φ(q, u) for all rows.
+pub(crate) fn residual(model: &CompiledModel, q: &[f64], inputs: &[f64], phi: &mut DVector<f64>) {
+    for e in &model.constraints {
+        let r0 = e.first_row;
+        match e.c {
+            CConstraint::Coincident { a, b, pa, pb } => {
+                let (xa, ya, ta) = pose_of(model, q, a);
+                let (xb, yb, tb) = pose_of(model, q, b);
+                let wa = world_point(xa, ya, ta, pa);
+                let wb = world_point(xb, yb, tb, pb);
+                phi[r0] = wa[0] - wb[0];
+                phi[r0 + 1] = wa[1] - wb[1];
+            }
+            CConstraint::RelAngle { a, b, rhs } => {
+                let (_, _, ta) = pose_of(model, q, a);
+                let (_, _, tb) = pose_of(model, q, b);
+                phi[r0] = tb - ta - rhs_value(rhs, inputs);
+            }
+            CConstraint::LineProj { a, b, pa, w, pb, rhs } => {
+                phi[r0] = line_proj(model, q, a, b, pa, w, pb) - rhs_value(rhs, inputs);
+            }
+            CConstraint::Gear {
+                a,
+                b,
+                ra,
+                rb,
+                sign,
+                ta0,
+                tb0,
+            } => {
+                // Gear angles are measured from the ground frame (both axes are fixed to it).
+                let tg = model.ground_pose.theta;
+                let (_, _, ta) = pose_of(model, q, a);
+                let (_, _, tb) = pose_of(model, q, b);
+                phi[r0] = ra * (ta - tg - ta0) + sign * rb * (tb - tg - tb0);
+            }
+        }
+    }
+}
+
+/// Evaluate the Jacobian Φ_q (rows × coords). `jac` must be pre-sized; it is overwritten.
+pub(crate) fn jacobian(model: &CompiledModel, q: &[f64], jac: &mut DMatrix<f64>) {
+    jac.fill(0.0);
+    for e in &model.constraints {
+        let r0 = e.first_row;
+        match e.c {
+            CConstraint::Coincident { a, b, pa, pb } => {
+                if let BodyIdx::Moving(i) = a {
+                    let bp = b_times(q[3 * i + 2], pa);
+                    jac[(r0, 3 * i)] += 1.0;
+                    jac[(r0 + 1, 3 * i + 1)] += 1.0;
+                    jac[(r0, 3 * i + 2)] += bp[0];
+                    jac[(r0 + 1, 3 * i + 2)] += bp[1];
+                }
+                if let BodyIdx::Moving(i) = b {
+                    let bp = b_times(q[3 * i + 2], pb);
+                    jac[(r0, 3 * i)] -= 1.0;
+                    jac[(r0 + 1, 3 * i + 1)] -= 1.0;
+                    jac[(r0, 3 * i + 2)] -= bp[0];
+                    jac[(r0 + 1, 3 * i + 2)] -= bp[1];
+                }
+            }
+            CConstraint::RelAngle { a, b, .. } => {
+                if let BodyIdx::Moving(i) = a {
+                    jac[(r0, 3 * i + 2)] -= 1.0;
+                }
+                if let BodyIdx::Moving(i) = b {
+                    jac[(r0, 3 * i + 2)] += 1.0;
+                }
+            }
+            CConstraint::LineProj { a, b, pa, w, pb, .. } => {
+                let (xa, ya, ta) = pose_of(model, q, a);
+                let (xb, yb, tb) = pose_of(model, q, b);
+                let pwa = world_point(xa, ya, ta, pa);
+                let pwb = world_point(xb, yb, tb, pb);
+                let d = [pwb[0] - pwa[0], pwb[1] - pwa[1]];
+                let ww = rot(ta, w);
+                if let BodyIdx::Moving(i) = a {
+                    jac[(r0, 3 * i)] -= ww[0];
+                    jac[(r0, 3 * i + 1)] -= ww[1];
+                    jac[(r0, 3 * i + 2)] += dot(b_times(ta, w), d) - dot(ww, b_times(ta, pa));
+                }
+                if let BodyIdx::Moving(i) = b {
+                    jac[(r0, 3 * i)] += ww[0];
+                    jac[(r0, 3 * i + 1)] += ww[1];
+                    jac[(r0, 3 * i + 2)] += dot(ww, b_times(tb, pb));
+                }
+            }
+            CConstraint::Gear { a, b, ra, rb, sign, .. } => {
+                if let BodyIdx::Moving(i) = a {
+                    jac[(r0, 3 * i + 2)] += ra;
+                }
+                if let BodyIdx::Moving(i) = b {
+                    jac[(r0, 3 * i + 2)] += sign * rb;
+                }
+            }
+        }
+    }
+}
+
+/// `−Φ_s` for input rates `ud` (one per driver): the right-hand side of the velocity equation.
+pub(crate) fn velocity_rhs(model: &CompiledModel, ud: &[f64], out: &mut DVector<f64>) {
+    out.fill(0.0);
+    for e in &model.constraints {
+        let rhs = match e.c {
+            CConstraint::RelAngle { rhs, .. } | CConstraint::LineProj { rhs, .. } => rhs,
+            _ => continue,
+        };
+        if let Rhs::Input(k) = rhs {
+            out[e.first_row] = ud[k];
+        }
+    }
+}
+
+/// `γ = (Φ_q q')_q q'`, the part of `Φ''` quadratic in the rates.
+pub(crate) fn gamma(model: &CompiledModel, q: &[f64], qd: &[f64], out: &mut DVector<f64>) {
+    out.fill(0.0);
+    for e in &model.constraints {
+        let r0 = e.first_row;
+        match e.c {
+            CConstraint::Coincident { a, b, pa, pb } => {
+                let (_, _, ta) = pose_of(model, q, a);
+                let (_, _, tb) = pose_of(model, q, b);
+                let (_, _, wa) = rates_of(qd, a);
+                let (_, _, wb) = rates_of(qd, b);
+                let ra = rot(ta, pa);
+                let rb = rot(tb, pb);
+                out[r0] = -ra[0] * wa * wa + rb[0] * wb * wb;
+                out[r0 + 1] = -ra[1] * wa * wa + rb[1] * wb * wb;
+            }
+            CConstraint::RelAngle { .. } | CConstraint::Gear { .. } => {}
+            CConstraint::LineProj { a, b, pa, w, pb, .. } => {
+                let (xa, ya, ta) = pose_of(model, q, a);
+                let (xb, yb, tb) = pose_of(model, q, b);
+                let (vxa, vya, wa) = rates_of(qd, a);
+                let (vxb, vyb, wb) = rates_of(qd, b);
+                let pwa = world_point(xa, ya, ta, pa);
+                let pwb = world_point(xb, yb, tb, pb);
+                let d = [pwb[0] - pwa[0], pwb[1] - pwa[1]];
+                let bpa = b_times(ta, pa);
+                let bpb = b_times(tb, pb);
+                let dd = [
+                    vxb + bpb[0] * wb - vxa - bpa[0] * wa,
+                    vyb + bpb[1] * wb - vya - bpa[1] * wa,
+                ];
+                let ww = rot(ta, w);
+                let bw = b_times(ta, w);
+                let rpa = rot(ta, pa);
+                let rpb = rot(tb, pb);
+                let quad = [rpa[0] * wa * wa - rpb[0] * wb * wb, rpa[1] * wa * wa - rpb[1] * wb * wb];
+                out[r0] = -dot(ww, d) * wa * wa + 2.0 * wa * dot(bw, dd) + dot(ww, quad);
+            }
+        }
+    }
+}
+
+/// Current value of a joint coordinate (angle in radians or displacement in metres).
+pub(crate) fn coord_value(model: &CompiledModel, q: &[f64], c: JointCoord) -> f64 {
+    match c {
+        JointCoord::Angle { a, b } => {
+            let (_, _, ta) = pose_of(model, q, a);
+            let (_, _, tb) = pose_of(model, q, b);
+            tb - ta
+        }
+        JointCoord::Displacement { a, b, pa, e, pb } => line_proj(model, q, a, b, pa, e, pb),
+    }
+}
+
+/// Public wrappers for tests and diagnostics.
+pub fn eval_residual(model: &CompiledModel, q: &[f64], inputs: &[f64]) -> Vec<f64> {
+    let mut phi = DVector::zeros(model.n_rows());
+    residual(model, q, inputs, &mut phi);
+    phi.as_slice().to_vec()
+}
+
+/// Jacobian in row-major order (`rows × coords`).
+pub fn eval_jacobian(model: &CompiledModel, q: &[f64]) -> Vec<f64> {
+    let mut j = DMatrix::zeros(model.n_rows(), model.n_coords());
+    jacobian(model, q, &mut j);
+    let mut out = Vec::with_capacity(j.len());
+    for r in 0..j.nrows() {
+        for c in 0..j.ncols() {
+            out.push(j[(r, c)]);
+        }
+    }
+    out
+}
+
+/// `γ = (Φ_q q')_q q'` for tests.
+pub fn eval_gamma(model: &CompiledModel, q: &[f64], qd: &[f64]) -> Vec<f64> {
+    let mut g = DVector::zeros(model.n_rows());
+    gamma(model, q, qd, &mut g);
+    g.as_slice().to_vec()
+}
+
+/// Joint coordinates in joint order (`NaN` for joints without one, i.e. fixed and gear).
+pub fn eval_joint_coords(model: &CompiledModel, q: &[f64]) -> Vec<f64> {
+    model
+        .joints
+        .iter()
+        .map(|j| j.coord.map_or(f64::NAN, |c| coord_value(model, q, c)))
+        .collect()
+}

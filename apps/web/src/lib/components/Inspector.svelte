@@ -1,0 +1,554 @@
+<script lang="ts">
+  import { formatAngle, formatLength, isApproximate, metresToUnit, unitToMetres } from '@mechsketch/app-core';
+  import type { Measurement } from '@mechsketch/schema';
+  import { sampleCount, strokeChord } from '@mechsketch/sketch';
+  import type { Editor } from '../editor.svelte.ts';
+  import Icon from './Icon.svelte';
+
+  let { editor, onsweep }: { editor: Editor; onsweep: (bodyId: string) => void } = $props();
+
+  const d = $derived(editor.displayDoc);
+  const ids = $derived([...editor.selection]);
+  type Sel =
+    | { kind: 'primitive'; p: (typeof d.sketch.primitives)[number] }
+    | { kind: 'stroke'; s: (typeof d.sketch.strokes)[number] }
+    | { kind: 'part'; b: (typeof d.model.bodies)[number] }
+    | { kind: 'measurement'; m: Measurement }
+    | { kind: 'underlay'; u: (typeof d.underlays)[number] };
+  const one = $derived.by((): Sel | null => {
+    if (ids.length !== 1) return null;
+    const id = ids[0]!;
+    const p = d.sketch.primitives.find((x) => x.id === id);
+    if (p) return { kind: 'primitive', p };
+    const s = d.sketch.strokes.find((x) => x.id === id);
+    if (s) return { kind: 'stroke', s };
+    const b = d.model.bodies.find((x) => x.id === id && x.id !== d.model.groundBodyId);
+    if (b) return { kind: 'part', b };
+    const m = d.measurements.find((x) => x.id === id);
+    if (m) return { kind: 'measurement', m };
+    const u = d.underlays.find((x) => x.id === id);
+    return u ? { kind: 'underlay', u } : null;
+  });
+  const looseCount = $derived(
+    ids.filter(
+      (id) =>
+        d.sketch.strokes.some((s) => s.id === id && !s.ownerBodyId) ||
+        d.sketch.primitives.some((p) => p.id === id && !p.ownerBodyId),
+    ).length,
+  );
+  const u = $derived(d.units);
+  const approx = $derived(isApproximate(d));
+  const L = (m: number) => formatLength(m, u, { approximate: approx });
+  const A = (t: number) => formatAngle(t, u);
+  const fieldValue = (m: number) =>
+    String(Number(metresToUnit(m, u.length).toFixed(Math.max(u.lengthPrecision, 3))));
+  const num = (e: Event) => Number((e.currentTarget as HTMLInputElement).value.replace(',', '.'));
+
+  function commitLength(e: Event, apply: (metres: number) => void) {
+    const input = e.currentTarget as HTMLInputElement;
+    const v = num(e);
+    if (Number.isFinite(v) && v > 0) apply(unitToMetres(v, u.length));
+    else input.value = input.defaultValue;
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+    e.stopPropagation();
+  }
+
+  let moveX = $state('0');
+  let moveY = $state('0');
+  let turn = $state('15');
+
+  const title = $derived.by(() => {
+    if (!one) return `${ids.length} items`;
+    switch (one.kind) {
+      case 'primitive':
+        return (
+          { segment: 'Line', circle: 'Circle', arc: 'Arc', point: 'Point', polyline: 'Polyline' } as const
+        )[one.p.kind];
+      case 'stroke':
+        return 'Ink stroke';
+      case 'part':
+        return one.b.name;
+      case 'measurement':
+        return one.m.name;
+      case 'underlay':
+        return one.u.name ?? 'Image';
+    }
+  });
+
+  const isAngle = (m: Measurement) => m.kind === 'angle';
+  const targetUnit = (m: Measurement) => (isAngle(m) ? '°' : u.length);
+  const toDisplay = (m: Measurement, v: number) =>
+    isAngle(m) ? (v * 180) / Math.PI : metresToUnit(v, u.length);
+  const fromDisplay = (m: Measurement, v: number) =>
+    isAngle(m) ? (v * Math.PI) / 180 : unitToMetres(v, u.length);
+
+  function setTarget(m: Measurement, patch: { op?: string; value?: number; tolerance?: number }) {
+    const op = (patch.op ?? m.target?.op ?? '>=') as '>=' | '<=' | '==';
+    if (patch.op === '') {
+      const { target: _t, ...rest } = m;
+      editor.updateMeasurement(rest as Measurement);
+      return;
+    }
+    const value = patch.value ?? m.target?.value ?? 0;
+    const tolerance = patch.tolerance ?? m.target?.tolerance;
+    editor.updateMeasurement({
+      ...m,
+      target: { op, value, ...(tolerance ? { tolerance } : {}) },
+    } as Measurement);
+  }
+</script>
+
+{#if ids.length > 0}
+  <section class="inspector" aria-label="Selection" data-testid="inspector">
+    <header>
+      <h2>{title}</h2>
+      <button
+        class="icon"
+        onclick={() => editor.deleteSelection()}
+        aria-label="Delete selection (Del)"
+        title="Delete (Del)"
+      >
+        <Icon name="trash" size={18} />
+      </button>
+      <button class="icon" onclick={() => editor.select([], 'replace')} aria-label="Clear selection (Esc)">
+        <Icon name="close" size={18} />
+      </button>
+    </header>
+
+    {#if one?.kind === 'primitive' && one.p.kind === 'segment'}
+      {@const p = one.p}
+      {@const len = Math.hypot(p.end.x - p.start.x, p.end.y - p.start.y)}
+      <label class="row">
+        <span>Length</span>
+        {#key p}
+          <input
+            type="text"
+            inputmode="decimal"
+            class="num"
+            value={fieldValue(p.typedLength ?? len)}
+            onchange={(e) => commitLength(e, (m) => editor.setSegmentLength(p.id, m))}
+            onkeydown={onKey}
+            data-testid="length-input"
+          />
+        {/key}
+        <span class="unit">{u.length}</span>
+      </label>
+      <dl class="num">
+        <dt>Δx</dt>
+        <dd>{L(p.end.x - p.start.x)}</dd>
+        <dt>Δy</dt>
+        <dd>{L(p.end.y - p.start.y)}</dd>
+        <dt>Angle</dt>
+        <dd>{A(Math.atan2(p.end.y - p.start.y, p.end.x - p.start.x))}</dd>
+        {#if p.typedLength !== undefined}<dt>Typed</dt>
+          <dd>exact</dd>{/if}
+      </dl>
+    {:else if one?.kind === 'primitive' && (one.p.kind === 'circle' || one.p.kind === 'arc')}
+      {@const p = one.p}
+      <label class="row">
+        <span>Radius</span>
+        {#key p}
+          <input
+            type="text"
+            inputmode="decimal"
+            class="num"
+            value={fieldValue(p.radius)}
+            onchange={(e) => commitLength(e, (m) => editor.setRadius(p.id, m))}
+            onkeydown={onKey}
+          />
+        {/key}
+        <span class="unit">{u.length}</span>
+      </label>
+      <dl class="num">
+        <dt>Diameter</dt>
+        <dd>{L(2 * p.radius)}</dd>
+        {#if p.kind === 'arc'}
+          <dt>Sweep</dt>
+          <dd>{A(p.sweepAngle)}</dd>
+          <dt>Arc length</dt>
+          <dd>{L(Math.abs(p.sweepAngle) * p.radius)}</dd>
+        {/if}
+      </dl>
+    {:else if one?.kind === 'stroke'}
+      {@const c = strokeChord(one.s)}
+      <dl class="num">
+        {#if c}
+          <dt>Chord</dt>
+          <dd>{L(Math.hypot(c.end.x - c.start.x, c.end.y - c.start.y))}</dd>
+        {/if}
+        <dt>Samples</dt>
+        <dd>{sampleCount(one.s)}</dd>
+        <dt>Input</dt>
+        <dd>{one.s.pointerType ?? '—'}</dd>
+      </dl>
+    {:else if one?.kind === 'part'}
+      {@const b = one.b}
+      <label class="row">
+        <span>Name</span>
+        {#key b.name}<input
+            type="text"
+            value={b.name}
+            onchange={(e) => editor.renameBody(b.id, (e.currentTarget as HTMLInputElement).value)}
+            onkeydown={onKey}
+          />{/key}
+      </label>
+      <dl class="num">
+        <dt>Origin</dt>
+        <dd>{L(b.pose.x)}, {L(b.pose.y)}</dd>
+        <dt>Angle</dt>
+        <dd>{A(b.pose.theta)}</dd>
+      </dl>
+      <div class="row">
+        <span>Move by</span>
+        <input
+          type="text"
+          inputmode="decimal"
+          class="num short"
+          bind:value={moveX}
+          aria-label="Move by x"
+          onkeydown={onKey}
+        />
+        <input
+          type="text"
+          inputmode="decimal"
+          class="num short"
+          bind:value={moveY}
+          aria-label="Move by y"
+          onkeydown={onKey}
+        />
+        <button
+          onclick={() =>
+            editor.movePart(
+              b.id,
+              unitToMetres(Number(moveX) || 0, u.length),
+              unitToMetres(Number(moveY) || 0, u.length),
+            )}
+          data-testid="move-by"
+        >
+          Move
+        </button>
+      </div>
+      <div class="row">
+        <span>Rotate by</span>
+        <input
+          type="text"
+          inputmode="decimal"
+          class="num short"
+          bind:value={turn}
+          aria-label="Rotate by degrees"
+          onkeydown={onKey}
+        />
+        <span class="unit">°</span>
+        <button onclick={() => editor.rotatePart(b.id, ((Number(turn) || 0) * Math.PI) / 180)}>Rotate</button>
+      </div>
+      <p class="hint">
+        Rotates about {editor.pivots.has(b.id) ? 'the pivot you set' : 'the part’s centre'}. Drag the round
+        handle to rotate by hand.
+      </p>
+      <div class="actions">
+        <button onclick={() => editor.pickPivot(b.id)}>Set pivot</button>
+        <button class="primary" onclick={() => onsweep(b.id)} data-testid="sweep">Sweep…</button>
+        <button onclick={() => editor.dissolvePart(b.id)}>Ungroup</button>
+      </div>
+    {:else if one?.kind === 'measurement'}
+      {@const m = one.m}
+      {@const ev = editor.evaluated.get(m.id)}
+      <label class="row">
+        <span>Name</span>
+        {#key m.name}<input
+            type="text"
+            value={m.name}
+            onchange={(e) =>
+              editor.updateMeasurement({
+                ...m,
+                name: (e.currentTarget as HTMLInputElement).value.slice(0, 100) || m.name,
+              })}
+            onkeydown={onKey}
+          />{/key}
+      </label>
+      {#if ev?.broken}
+        <p class="broken" role="status">Broken: {ev.reason}. Reattach it to new points, or delete it.</p>
+      {:else if ev?.value}
+        <p
+          class="value num"
+          class:fail={ev.status === 'fail'}
+          class:pass={ev.status === 'pass'}
+          data-testid="measurement-value"
+        >
+          {#if ev.value.kind === 'delta'}Δx {L(ev.value.dx)} · Δy {L(ev.value.dy)}
+          {:else if ev.value.kind === 'position'}x {L(ev.value.x)} · y {L(ev.value.y)}
+          {:else if ev.value.kind === 'angle'}{A(ev.value.value)}
+          {:else if ev.value.kind === 'clearance'}{ev.value.result.overlap ? 'Overlap' : L(ev.value.value)}
+          {:else}{L(ev.value.value)}{/if}
+          {#if ev.status}<span class="badge">
+              {ev.status === 'pass' ? '✓ meets target' : '✕ misses target'}
+            </span>{/if}
+        </p>
+        {#if ev.value.kind === 'clearance'}
+          <p class="hint">
+            Measured between centrelines; freehand strokes simplified to {L(
+              m.kind === 'clearance' ? m.strokeTolerance : 0,
+            )}{ev.value.result.usedStrokes ? '' : ' (not used: no strokes)'}.
+          </p>
+        {/if}
+      {:else if ev?.reason}
+        <p class="hint">{ev.reason}</p>
+      {/if}
+      {#if m.kind !== 'delta' && m.kind !== 'position'}
+        <div class="row">
+          <span>Target</span>
+          <select
+            value={m.target?.op ?? ''}
+            onchange={(e) => setTarget(m, { op: (e.currentTarget as HTMLSelectElement).value })}
+            aria-label="Target condition"
+            data-testid="target-op"
+          >
+            <option value="">none</option>
+            <option value=">=">at least</option>
+            <option value="<=">at most</option>
+            <option value="==">equal to</option>
+          </select>
+          {#if m.target}
+            {#key m.target}
+              <input
+                type="text"
+                inputmode="decimal"
+                class="num short"
+                value={String(Number(toDisplay(m, m.target.value).toFixed(4)))}
+                onchange={(e) => setTarget(m, { value: fromDisplay(m, num(e)) })}
+                onkeydown={onKey}
+                aria-label="Target value"
+                data-testid="target-value"
+              />
+            {/key}
+            <span class="unit">{targetUnit(m)}</span>
+          {/if}
+        </div>
+        {#if m.target}
+          <label class="row">
+            <span>± tolerance</span>
+            {#key m.target}
+              <input
+                type="text"
+                inputmode="decimal"
+                class="num short"
+                value={String(Number(toDisplay(m, m.target.tolerance ?? 0).toFixed(4)))}
+                onchange={(e) => setTarget(m, { tolerance: Math.max(0, fromDisplay(m, num(e))) })}
+                onkeydown={onKey}
+              />
+            {/key}
+            <span class="unit">{targetUnit(m)}</span>
+          </label>
+        {/if}
+      {/if}
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={!!m.hidden}
+          onchange={(e) =>
+            editor.updateMeasurement({ ...m, hidden: (e.currentTarget as HTMLInputElement).checked })}
+        /> Hide on the drawing
+      </label>
+      <div class="actions"><button onclick={() => editor.reattach(m)}>Reattach…</button></div>
+    {:else if one?.kind === 'underlay'}
+      {@const img = one.u}
+      <label class="row">
+        <span>Opacity</span>
+        <input
+          type="range"
+          min="0.05"
+          max="1"
+          step="0.05"
+          value={img.opacity}
+          onchange={(e) => editor.updateUnderlay({ ...img, opacity: num(e) })}
+          aria-label="Image opacity"
+        />
+      </label>
+      <label class="row">
+        <span>Rotation</span>
+        {#key img.transform.theta}
+          <input
+            type="text"
+            inputmode="decimal"
+            class="num short"
+            value={String(Number(((img.transform.theta * 180) / Math.PI).toFixed(2)))}
+            onchange={(e) =>
+              editor.updateUnderlay(
+                { ...img, transform: { ...img.transform, theta: (num(e) * Math.PI) / 180 } },
+                'Rotate image',
+              )}
+            onkeydown={onKey}
+          />
+        {/key}
+        <span class="unit">°</span>
+      </label>
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={img.locked}
+          onchange={(e) =>
+            editor.updateUnderlay({ ...img, locked: (e.currentTarget as HTMLInputElement).checked })}
+        /> Locked (cannot be dragged)
+      </label>
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={img.hidden}
+          onchange={(e) =>
+            editor.updateUnderlay({ ...img, hidden: (e.currentTarget as HTMLInputElement).checked })}
+        /> Hidden
+      </label>
+      <p class="hint">
+        {img.calibrated ? 'Calibrated: shown at true size.' : 'Not calibrated: scaled with the sketch.'}
+      </p>
+      <div class="actions">
+        <button onclick={() => editor.calibrateImage(img.id)} data-testid="calibrate-image">
+          Calibrate image…
+        </button>
+      </div>
+    {/if}
+
+    {#if looseCount > 0}
+      <div class="actions">
+        <button class="primary" onclick={() => editor.makePart()} data-testid="make-part">Make part</button>
+      </div>
+    {/if}
+  </section>
+{/if}
+
+<style>
+  .inspector {
+    width: 300px;
+    max-width: calc(100vw - 16px);
+    max-height: 60dvh;
+    overflow: auto;
+    padding: 8px 10px 10px;
+    background: var(--paper-raised);
+    border: var(--hairline);
+    border-radius: 10px;
+    font-size: var(--text-sm);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  h2 {
+    flex: 1;
+    margin: 0;
+    font-size: var(--text-md);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .icon {
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border-color: transparent;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 6px 0;
+  }
+  .row > span:first-child {
+    width: 70px;
+    flex: none;
+    color: var(--ink-3);
+  }
+  input[type='text'],
+  select {
+    flex: 1;
+    min-width: 0;
+    min-height: 40px;
+    padding: 0 8px;
+    font-size: 16px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+  }
+  input.short {
+    flex: 0 1 72px;
+  }
+  input[type='range'] {
+    flex: 1;
+    accent-color: var(--ink);
+  }
+  .unit {
+    color: var(--ink-3);
+  }
+  .row button {
+    min-height: 40px;
+    padding: 0 10px;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 2px 12px;
+    margin: 4px 0 0;
+  }
+  dt {
+    color: var(--ink-3);
+  }
+  dd {
+    margin: 0;
+    text-align: right;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .actions button {
+    min-height: 40px;
+  }
+  .hint {
+    margin: 4px 0;
+    color: var(--ink-3);
+    font-size: var(--text-xs);
+  }
+  .value {
+    margin: 6px 0;
+    font-size: var(--text-lg);
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .value.pass {
+    color: var(--ok);
+  }
+  .value.fail {
+    color: var(--accent);
+  }
+  .badge {
+    display: block;
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
+  .broken {
+    margin: 6px 0;
+    color: var(--accent);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+  }
+  .check input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--ink);
+  }
+</style>

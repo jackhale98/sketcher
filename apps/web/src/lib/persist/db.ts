@@ -1,0 +1,178 @@
+/**
+ * IndexedDB persistence (ADR-009) via Dexie.
+ * - documents: the working copy of each sketch.
+ * - snapshots: a ring of recent copies per document (at most one per 2 minutes, last 5 kept),
+ *   used when the working copy fails validation.
+ * - quarantine: raw documents that failed to load, kept intact for export (plan §12).
+ * - meta: current document id and app preferences.
+ * - blobs: underlay image files, referenced by underlay `source.blobId`.
+ */
+
+import Dexie, { type Table } from 'dexie';
+import { createDocument } from '@mechsketch/app-core';
+import { describeValidation, validateDocument, type ProjectDocument } from '@mechsketch/schema';
+
+interface DocRow {
+  id: string;
+  doc: ProjectDocument;
+  title: string;
+  modifiedAt: string;
+}
+interface SnapshotRow {
+  seq?: number;
+  docId: string;
+  doc: ProjectDocument;
+  savedAt: number;
+}
+interface QuarantineRow {
+  seq?: number;
+  docId: string;
+  raw: unknown;
+  reason: string;
+  at: string;
+}
+interface BlobRow {
+  id: string;
+  blob: Blob;
+  type: string;
+}
+interface MetaRow {
+  key: string;
+  value: unknown;
+}
+
+class SketchDB extends Dexie {
+  documents!: Table<DocRow, string>;
+  snapshots!: Table<SnapshotRow, number>;
+  quarantine!: Table<QuarantineRow, number>;
+  meta!: Table<MetaRow, string>;
+  blobs!: Table<BlobRow, string>;
+
+  constructor() {
+    super('mechsketch');
+    this.version(1).stores({
+      documents: 'id, modifiedAt',
+      snapshots: '++seq, docId, savedAt',
+      quarantine: '++seq, docId',
+      meta: 'key',
+    });
+    // v2 (M2): underlay image files.
+    this.version(2).stores({ blobs: 'id' });
+  }
+}
+
+const SNAPSHOT_EVERY_MS = 2 * 60 * 1000;
+const SNAPSHOTS_KEPT = 5;
+
+export interface LoadResult {
+  doc: ProjectDocument;
+  /** Set when the stored document was invalid and a snapshot (or a new document) was used. */
+  recovered?: { reason: string; from: 'snapshot' | 'new'; snapshotAt?: number };
+}
+
+export interface DocSummary {
+  id: string;
+  title: string;
+  modifiedAt: string;
+}
+
+export class Store {
+  private db: SketchDB | null = null;
+  readonly available: boolean;
+
+  constructor() {
+    let ok = typeof indexedDB !== 'undefined';
+    if (ok) {
+      try {
+        this.db = new SketchDB();
+      } catch {
+        ok = false;
+      }
+    }
+    this.available = ok;
+  }
+
+  private get d(): SketchDB {
+    if (!this.db) throw new Error('Storage is not available in this browser.');
+    return this.db;
+  }
+
+  async open(): Promise<void> {
+    await this.d.open();
+  }
+
+  async save(doc: ProjectDocument, now = Date.now()): Promise<void> {
+    const d = this.d;
+    await d.transaction('rw', d.documents, d.snapshots, d.meta, async () => {
+      await d.documents.put({ id: doc.id, doc, title: doc.title, modifiedAt: doc.modifiedAt });
+      await d.meta.put({ key: 'currentDocId', value: doc.id });
+      const last = await d.snapshots.where('docId').equals(doc.id).reverse().sortBy('savedAt');
+      if (!last[0] || now - last[0].savedAt >= SNAPSHOT_EVERY_MS) {
+        await d.snapshots.add({ docId: doc.id, doc, savedAt: now });
+        const all = await d.snapshots.where('docId').equals(doc.id).sortBy('savedAt');
+        const old = all.slice(0, Math.max(0, all.length - SNAPSHOTS_KEPT)).map((r) => r.seq!);
+        if (old.length) await d.snapshots.bulkDelete(old);
+      }
+    });
+  }
+
+  /** Load the current document, validating it; recover from snapshots if it is invalid. */
+  async loadCurrent(): Promise<LoadResult | null> {
+    const d = this.d;
+    const meta = await d.meta.get('currentDocId');
+    if (!meta) return null;
+    return this.load(String(meta.value));
+  }
+
+  async load(id: string): Promise<LoadResult | null> {
+    const d = this.d;
+    const row = await d.documents.get(id);
+    if (!row) return null;
+    const r = validateDocument(row.doc);
+    if (r.ok && r.document) return { doc: r.document };
+    const reason = describeValidation(r);
+    await d.quarantine.add({ docId: id, raw: row.doc, reason, at: new Date().toISOString() });
+    const snaps = await d.snapshots.where('docId').equals(id).reverse().sortBy('savedAt');
+    for (const s of snaps) {
+      const v = validateDocument(s.doc);
+      if (v.ok && v.document)
+        return { doc: v.document, recovered: { reason, from: 'snapshot', snapshotAt: s.savedAt } };
+    }
+    return { doc: createDocument(), recovered: { reason, from: 'new' } };
+  }
+
+  async list(): Promise<DocSummary[]> {
+    const rows = await this.d.documents.orderBy('modifiedAt').reverse().toArray();
+    return rows.map((r) => ({ id: r.id, title: r.title, modifiedAt: r.modifiedAt }));
+  }
+
+  async quarantined(): Promise<QuarantineRow[]> {
+    return this.d.quarantine.toArray();
+  }
+
+  async putBlob(id: string, blob: Blob): Promise<void> {
+    await this.d.blobs.put({ id, blob, type: blob.type });
+  }
+
+  async getBlob(id: string): Promise<Blob | null> {
+    return (await this.d.blobs.get(id))?.blob ?? null;
+  }
+
+  async getPrefs<T>(): Promise<Partial<T> | null> {
+    const row = await this.d.meta.get('prefs');
+    return (row?.value as Partial<T>) ?? null;
+  }
+
+  async setPrefs<T>(prefs: T): Promise<void> {
+    await this.d.meta.put({ key: 'prefs', value: prefs });
+  }
+}
+
+/** Ask the browser to keep our storage (not evicted under pressure). Best effort. */
+export async function requestPersistence(): Promise<boolean> {
+  try {
+    return (await navigator.storage?.persist?.()) ?? false;
+  } catch {
+    return false;
+  }
+}

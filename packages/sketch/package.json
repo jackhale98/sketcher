@@ -1,0 +1,25 @@
+{
+  "name": "@mechsketch/sketch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DOM-free sketch processing: stroke sampling, ink outlines, simplification. Later: fitting and recognition (plan §10). MUST NOT import DOM, Canvas or Svelte.",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@mechsketch/schema": "workspace:*",
+    "perfect-freehand": "1.2.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

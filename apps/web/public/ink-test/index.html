@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>Ink &amp; input test — Mechanical Sketchbook</title>
+    <!--
+  Supernote browser test (plan §13.2, Gate G0). Deliberately a single static file in plain
+  ES2015 with no build step and no dependencies, so it runs in older embedded browsers.
+  Draws raw pointer samples (no smoothing) and records what the device actually delivers.
+-->
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #fff;
+        color: #000;
+        font:
+          15px/1.35 system-ui,
+          sans-serif;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        overscroll-behavior: none;
+      }
+      #bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 6px;
+        border-bottom: 2px solid #000;
+        align-items: center;
+      }
+      #bar button,
+      #bar label {
+        min-height: 44px;
+        min-width: 44px;
+        padding: 0 12px;
+        border: 2px solid #000;
+        background: #fff;
+        font: inherit;
+        border-radius: 4px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #bar button[aria-pressed='true'] {
+        background: #000;
+        color: #fff;
+      }
+      #wrap {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+      }
+      canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+      }
+      #panel {
+        position: absolute;
+        right: 6px;
+        top: 6px;
+        width: 380px;
+        max-width: calc(100% - 12px);
+        max-height: calc(100% - 12px);
+        box-sizing: border-box;
+        overflow: auto;
+        background: #fff;
+        border: 2px solid #000;
+        padding: 8px 10px;
+        font:
+          13px/1.35 ui-monospace,
+          Menlo,
+          Consolas,
+          monospace;
+      }
+      /* Narrow screens: keep the top half free for drawing. */
+      @media (max-width: 600px) {
+        #panel {
+          top: auto;
+          bottom: 6px;
+          max-height: 45%;
+        }
+      }
+      #panel[hidden] {
+        display: none;
+      }
+      #panel h2 {
+        font:
+          600 13px system-ui,
+          sans-serif;
+        margin: 8px 0 4px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      #panel h2:first-child {
+        margin-top: 0;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      td {
+        padding: 1px 0;
+        vertical-align: top;
+      }
+      td:first-child {
+        padding-right: 8px;
+        white-space: nowrap;
+      }
+      .no {
+        text-decoration: line-through;
+      }
+      textarea {
+        width: 100%;
+        box-sizing: border-box;
+        min-height: 64px;
+        font: inherit;
+        border: 2px solid #000;
+      }
+      #help {
+        font:
+          13px/1.4 system-ui,
+          sans-serif;
+      }
+      #help li {
+        margin-bottom: 3px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="bar">
+      <button id="clear">Clear</button>
+      <button id="black">Fill black</button>
+      <button id="pred" aria-pressed="false" title="Also draw predicted events where supported">
+        Predicted
+      </button>
+      <button id="press" aria-pressed="true" title="Vary line width with pressure">Pressure</button>
+      <button id="stats" aria-pressed="true">Stats</button>
+      <button id="copy">Copy report</button>
+      <button id="dl">Download</button>
+      <a href="../index.html" style="margin-left: auto">← App</a>
+    </div>
+    <div id="wrap">
+      <canvas id="c"></canvas>
+      <div id="panel">
+        <h2>Last stroke</h2>
+        <table id="last"></table>
+        <h2>Session</h2>
+        <table id="session"></table>
+        <h2>Platform support</h2>
+        <table id="features"></table>
+        <h2>Your notes</h2>
+        <textarea
+          id="notes"
+          placeholder="Latency feel (1–5), ghosting, palm rejection, anything odd…"
+        ></textarea>
+        <h2>How to run the test</h2>
+        <ol id="help">
+          <li>Draw slow and fast strokes, circles and small handwriting with the stylus.</li>
+          <li>Rest your palm on the screen while drawing; check "touch while pen down".</li>
+          <li>Draw with a finger; then mouse if available.</li>
+          <li>Tap "Fill black", then "Clear": note ghosting and how long the refresh takes.</li>
+          <li>
+            For latency: film the pen drawing a fast line in slow motion and count frames from tip movement to
+            ink.
+          </li>
+          <li>Type notes, then "Copy report" or "Download" and paste it into ADR-010.</li>
+        </ol>
+      </div>
+    </div>
+    <script>
+      (function () {
+        'use strict';
+        var canvas = document.getElementById('c');
+        var ctx = canvas.getContext('2d');
+        var dpr = 1;
+        var drawPredicted = false;
+        var usePressure = true;
+        var predictedSegs = [];
+
+        function resize() {
+          var r = canvas.getBoundingClientRect();
+          dpr = window.devicePixelRatio || 1;
+          var snapshot = null;
+          if (canvas.width > 0 && canvas.height > 0) {
+            try {
+              snapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            } catch (e) {
+              snapshot = null;
+            }
+          }
+          canvas.width = Math.max(1, Math.round(r.width * dpr));
+          canvas.height = Math.max(1, Math.round(r.height * dpr));
+          if (snapshot) ctx.putImageData(snapshot, 0, 0);
+          session.resizes++;
+        }
+
+        var session = {
+          startedAt: new Date().toISOString(),
+          strokes: { pen: 0, touch: 0, mouse: 0, other: 0 },
+          events: 0,
+          coalescedSamples: 0,
+          touchWhilePenDown: 0,
+          pointerCancels: 0,
+          lostCaptures: 0,
+          resizes: -1,
+          pressureSeen: { pen: false, touch: false, mouse: false },
+          tiltSeen: false,
+          inputToFrameMs: [],
+          strokeSummaries: [],
+        };
+
+        var active = {}; // pointerId -> stroke
+        var penDown = false;
+        var queue = []; // samples waiting to be drawn this frame
+        var frameRequested = false;
+
+        // A support check: shown as yes/NO plus an optional note.
+        function feature(name, ok, detail) {
+          return { name: name, ok: !!ok, detail: detail || '', info: false };
+        }
+        // A plain value about the device.
+        function info(name, value) {
+          return { name: name, ok: true, detail: String(value), info: true };
+        }
+
+        function detectFeatures() {
+          var f = [];
+          f.push(feature('PointerEvent', 'PointerEvent' in window));
+          var pe = window.PointerEvent && window.PointerEvent.prototype;
+          f.push(feature('getCoalescedEvents', pe && 'getCoalescedEvents' in pe));
+          f.push(feature('getPredictedEvents', pe && 'getPredictedEvents' in pe));
+          f.push(feature('WebAssembly', typeof WebAssembly === 'object'));
+          var refTypes = false;
+          try {
+            // (module (func (result externref) ref.null extern))
+            refTypes = WebAssembly.validate(
+              new Uint8Array([
+                0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 111, 3, 2, 1, 0, 10, 6, 1, 4, 0, 208, 111, 11,
+              ]),
+            );
+          } catch (e) {
+            refTypes = false;
+          }
+          f.push(feature('WASM reference types', refTypes, 'needed by the solver build'));
+          var bulk = false;
+          try {
+            bulk = WebAssembly.validate(
+              new Uint8Array([
+                0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 3, 1, 0, 1, 10, 14, 1, 12, 0,
+                65, 0, 65, 0, 65, 0, 252, 10, 0, 0, 11,
+              ]),
+            );
+          } catch (e) {
+            bulk = false;
+          }
+          f.push(feature('WASM bulk memory', bulk));
+          f.push(
+            feature('Module workers', moduleWorkerSupport, moduleWorkerSupport === null ? 'checking…' : ''),
+          );
+          f.push(feature('Service worker', 'serviceWorker' in navigator));
+          f.push(feature('IndexedDB', 'indexedDB' in window));
+          f.push(feature('OffscreenCanvas', 'OffscreenCanvas' in window));
+          f.push(feature('<dialog>', typeof HTMLDialogElement === 'function'));
+          f.push(feature('CSS dvh units', window.CSS && CSS.supports && CSS.supports('height', '100dvh')));
+          f.push(info('maxTouchPoints', navigator.maxTouchPoints));
+          f.push(info('devicePixelRatio', window.devicePixelRatio));
+          f.push(info('screen', screen.width + '×' + screen.height + ' css px'));
+          f.push(
+            info(
+              'prefers-reduced-motion',
+              window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches,
+            ),
+          );
+          f.push(info('user agent', navigator.userAgent));
+          return f;
+        }
+
+        var moduleWorkerSupport = null;
+        (function testModuleWorker() {
+          try {
+            var supports = false;
+            var opts = {
+              get type() {
+                supports = true;
+                return 'module';
+              },
+            };
+            var url = URL.createObjectURL(new Blob([''], { type: 'text/javascript' }));
+            var w = new Worker(url, opts);
+            w.terminate();
+            URL.revokeObjectURL(url);
+            moduleWorkerSupport = supports;
+          } catch (e) {
+            moduleWorkerSupport = false;
+          }
+        })();
+
+        function widthFor(s) {
+          var base = s.type === 'pen' ? 2.2 : s.type === 'touch' ? 3 : 2;
+          if (!usePressure || !s.hasPressure) return base * dpr;
+          return Math.max(0.6, base * (0.35 + 1.3 * s.p)) * dpr;
+        }
+
+        function pointFrom(e) {
+          var r = canvas.getBoundingClientRect();
+          return {
+            x: (e.clientX - r.left) * dpr,
+            y: (e.clientY - r.top) * dpr,
+            p: e.pressure,
+            t: e.timeStamp,
+            tiltX: e.tiltX || 0,
+            tiltY: e.tiltY || 0,
+            w: e.width || 0,
+            h: e.height || 0,
+          };
+        }
+
+        function flush() {
+          frameRequested = false;
+          var now = performance.now();
+          for (var i = 0; i < predictedSegs.length; i++) {
+            // Predicted segments are drawn faint; clear by redrawing white over the previous ones.
+            var s = predictedSegs[i];
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = s.w + 2 * dpr;
+            ctx.beginPath();
+            ctx.moveTo(s.a.x, s.a.y);
+            ctx.lineTo(s.b.x, s.b.y);
+            ctx.stroke();
+          }
+          predictedSegs = [];
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          for (var k = 0; k < queue.length; k++) {
+            var item = queue[k];
+            if (item.predicted) {
+              ctx.strokeStyle = '#888';
+              ctx.lineWidth = item.w;
+              predictedSegs.push({ a: item.a, b: item.b, w: item.w });
+            } else {
+              ctx.strokeStyle = '#000';
+              ctx.lineWidth = item.w;
+              session.inputToFrameMs.push(now - item.b.t);
+            }
+            ctx.beginPath();
+            ctx.moveTo(item.a.x, item.a.y);
+            ctx.lineTo(item.b.x, item.b.y);
+            ctx.stroke();
+          }
+          queue = [];
+          if (session.inputToFrameMs.length > 20000) session.inputToFrameMs.splice(0, 10000);
+        }
+
+        function request() {
+          if (!frameRequested) {
+            frameRequested = true;
+            requestAnimationFrame(flush);
+          }
+        }
+
+        canvas.addEventListener('pointerdown', function (e) {
+          session.events++;
+          if (e.pointerType === 'touch' && penDown) {
+            session.touchWhilePenDown++;
+            return;
+          }
+          if (e.pointerType === 'pen') penDown = true;
+          try {
+            canvas.setPointerCapture(e.pointerId);
+          } catch (err) {
+            /* ignore */
+          }
+          var p = pointFrom(e);
+          var type = e.pointerType || 'other';
+          active[e.pointerId] = {
+            type: type,
+            last: p,
+            samples: 1,
+            coalesced: 0,
+            t0: e.timeStamp,
+            tLast: e.timeStamp,
+            intervals: [],
+            pMin: e.pressure,
+            pMax: e.pressure,
+            hasPressure: false,
+            maxW: p.w,
+            maxH: p.h,
+            p: e.pressure,
+          };
+          e.preventDefault();
+        });
+
+        canvas.addEventListener('pointermove', function (e) {
+          session.events++;
+          if (e.pointerType === 'touch' && penDown) {
+            session.touchWhilePenDown++;
+            return;
+          }
+          var s = active[e.pointerId];
+          if (!s) return;
+          var list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+          if (!list || list.length === 0) list = [e];
+          s.coalesced += list.length;
+          session.coalescedSamples += list.length;
+          for (var i = 0; i < list.length; i++) {
+            var ce = list[i];
+            var p = pointFrom(ce);
+            if (ce.timeStamp > s.tLast) {
+              s.intervals.push(ce.timeStamp - s.tLast);
+              s.tLast = ce.timeStamp;
+            }
+            s.samples++;
+            s.pMin = Math.min(s.pMin, ce.pressure);
+            s.pMax = Math.max(s.pMax, ce.pressure);
+            // Devices without pressure report 0.5 while down (or 0 for some mice).
+            if (ce.pressure !== 0.5 && ce.pressure !== 0) {
+              s.hasPressure = true;
+              session.pressureSeen[s.type] = true;
+            }
+            if (p.tiltX || p.tiltY) session.tiltSeen = true;
+            s.maxW = Math.max(s.maxW, p.w);
+            s.maxH = Math.max(s.maxH, p.h);
+            s.p = ce.pressure;
+            queue.push({ a: s.last, b: p, w: widthFor(s) });
+            s.last = p;
+          }
+          if (drawPredicted && e.getPredictedEvents) {
+            var pred = e.getPredictedEvents();
+            var prev = s.last;
+            for (var j = 0; j < pred.length; j++) {
+              var pp = pointFrom(pred[j]);
+              queue.push({ a: prev, b: pp, w: widthFor(s), predicted: true });
+              prev = pp;
+            }
+          }
+          request();
+          e.preventDefault();
+        });
+
+        function end(e, cancelled) {
+          session.events++;
+          if (e.pointerType === 'pen') penDown = false;
+          var s = active[e.pointerId];
+          if (!s) return;
+          delete active[e.pointerId];
+          if (cancelled) session.pointerCancels++;
+          session.strokes[s.type in session.strokes ? s.type : 'other']++;
+          var iv = s.intervals.slice().sort(function (a, b) {
+            return a - b;
+          });
+          var dur = s.tLast - s.t0;
+          var summary = {
+            type: s.type,
+            samples: s.samples,
+            coalescedSamples: s.coalesced,
+            durationMs: round(dur),
+            sampleRateHz: dur > 0 ? round((s.samples - 1) / (dur / 1000)) : null,
+            medianIntervalMs: iv.length ? round(iv[Math.floor(iv.length / 2)]) : null,
+            maxGapMs: iv.length ? round(iv[iv.length - 1]) : null,
+            pressure: s.hasPressure ? round(s.pMin, 3) + '…' + round(s.pMax, 3) : 'none',
+            contactSizeMax: round(s.maxW) + '×' + round(s.maxH),
+            cancelled: !!cancelled,
+          };
+          session.strokeSummaries.push(summary);
+          if (session.strokeSummaries.length > 200) session.strokeSummaries.shift();
+          render(summary);
+        }
+        canvas.addEventListener('pointerup', function (e) {
+          end(e, false);
+        });
+        canvas.addEventListener('pointercancel', function (e) {
+          end(e, true);
+        });
+        canvas.addEventListener('lostpointercapture', function (e) {
+          if (active[e.pointerId]) {
+            session.lostCaptures++;
+            end(e, true);
+          }
+        });
+        canvas.addEventListener('contextmenu', function (e) {
+          e.preventDefault();
+        });
+
+        function round(v, d) {
+          var m = Math.pow(10, d === undefined ? 1 : d);
+          return Math.round(v * m) / m;
+        }
+
+        function rows(el, pairs) {
+          var html = '';
+          for (var i = 0; i < pairs.length; i++) {
+            html +=
+              '<tr><td>' +
+              esc(pairs[i][0]) +
+              '</td><td' +
+              (pairs[i][2] === false ? ' class="no"' : '') +
+              '>' +
+              esc(String(pairs[i][1])) +
+              '</td></tr>';
+          }
+          el.innerHTML = html;
+        }
+        function esc(s) {
+          return s.replace(/[&<>"]/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+          });
+        }
+
+        function latencyStats() {
+          var a = session.inputToFrameMs.slice().sort(function (x, y) {
+            return x - y;
+          });
+          if (!a.length) return { median: null, p95: null };
+          return { median: round(a[Math.floor(a.length / 2)]), p95: round(a[Math.floor(a.length * 0.95)]) };
+        }
+
+        function render(last) {
+          if (last) {
+            rows(document.getElementById('last'), [
+              ['pointer type', last.type],
+              ['samples', last.samples],
+              ['coalesced', last.coalescedSamples],
+              ['duration', last.durationMs + ' ms'],
+              ['sample rate', last.sampleRateHz + ' Hz'],
+              ['median interval', last.medianIntervalMs + ' ms'],
+              ['max gap', last.maxGapMs + ' ms'],
+              ['pressure', last.pressure],
+              ['contact size max', last.contactSizeMax],
+              ['cancelled', last.cancelled],
+            ]);
+          }
+          var lat = latencyStats();
+          rows(document.getElementById('session'), [
+            [
+              'strokes pen/touch/mouse',
+              session.strokes.pen + ' / ' + session.strokes.touch + ' / ' + session.strokes.mouse,
+            ],
+            ['events', session.events],
+            ['coalesced samples', session.coalescedSamples],
+            ['touch while pen down', session.touchWhilePenDown + ' (ignored)'],
+            ['pointer cancels', session.pointerCancels],
+            ['lost captures', session.lostCaptures],
+            ['pressure seen', 'pen ' + session.pressureSeen.pen + ', touch ' + session.pressureSeen.touch],
+            ['tilt seen', session.tiltSeen],
+            ['input→frame median', lat.median === null ? '—' : lat.median + ' ms'],
+            ['input→frame p95', lat.p95 === null ? '—' : lat.p95 + ' ms'],
+            ['note', 'excludes display/E Ink refresh; use video for true latency'],
+          ]);
+        }
+
+        function renderFeatures() {
+          var f = detectFeatures();
+          rows(
+            document.getElementById('features'),
+            f.map(function (x) {
+              if (x.info) return [x.name, x.detail, true];
+              return [x.name, (x.ok ? 'yes' : 'NO') + (x.detail ? ' — ' + x.detail : ''), x.ok];
+            }),
+          );
+        }
+
+        function report() {
+          var lat = latencyStats();
+          return JSON.stringify(
+            {
+              test: 'ink-input-v1',
+              at: new Date().toISOString(),
+              features: detectFeatures(),
+              session: {
+                startedAt: session.startedAt,
+                strokes: session.strokes,
+                events: session.events,
+                coalescedSamples: session.coalescedSamples,
+                touchWhilePenDown: session.touchWhilePenDown,
+                pointerCancels: session.pointerCancels,
+                lostCaptures: session.lostCaptures,
+                resizes: session.resizes,
+                pressureSeen: session.pressureSeen,
+                tiltSeen: session.tiltSeen,
+                inputToFrameMedianMs: lat.median,
+                inputToFrameP95Ms: lat.p95,
+              },
+              strokes: session.strokeSummaries,
+              notes: document.getElementById('notes').value,
+            },
+            null,
+            2,
+          );
+        }
+
+        function toggle(btn, on) {
+          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        document.getElementById('clear').onclick = function () {
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        };
+        document.getElementById('black').onclick = function () {
+          ctx.fillStyle = '#000';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        };
+        document.getElementById('pred').onclick = function () {
+          drawPredicted = !drawPredicted;
+          toggle(this, drawPredicted);
+        };
+        document.getElementById('press').onclick = function () {
+          usePressure = !usePressure;
+          toggle(this, usePressure);
+        };
+        document.getElementById('stats').onclick = function () {
+          var p = document.getElementById('panel');
+          p.hidden = !p.hidden;
+          toggle(this, !p.hidden);
+        };
+        document.getElementById('copy').onclick = function () {
+          var text = report();
+          var btn = this;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(
+              function () {
+                btn.textContent = 'Copied';
+                setTimeout(function () {
+                  btn.textContent = 'Copy report';
+                }, 1500);
+              },
+              function () {
+                window.prompt('Copy the report:', text);
+              },
+            );
+          } else {
+            window.prompt('Copy the report:', text);
+          }
+        };
+        document.getElementById('dl').onclick = function () {
+          var a = document.createElement('a');
+          a.href = URL.createObjectURL(new Blob([report()], { type: 'application/json' }));
+          a.download = 'ink-test-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        };
+
+        window.addEventListener('resize', resize);
+        document.addEventListener('visibilitychange', function () {
+          if (document.hidden) {
+            for (var id in active) {
+              end({ pointerId: Number(id), pointerType: active[id].type }, true);
+            }
+          }
+        });
+        resize();
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        render(null);
+        renderFeatures();
+        setTimeout(renderFeatures, 300);
+        window.__inkTest = { report: report };
+      })();
+    </script>
+  </body>
+</html>

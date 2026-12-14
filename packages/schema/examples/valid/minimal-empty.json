@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "01JFM8Q7ZX0000000000000002",
+  "title": "Untitled sketch",
+  "createdAt": "2026-12-14T18:00:00.000Z",
+  "modifiedAt": "2026-12-14T18:00:00.000Z",
+  "units": {
+    "length": "mm",
+    "lengthPrecision": 1,
+    "angle": "deg",
+    "anglePrecision": 1
+  },
+  "scale": {
+    "status": "uncalibrated",
+    "nominalMetresPerCssPx": 0.00025
+  },
+  "sketch": {
+    "strokes": [],
+    "primitives": []
+  },
+  "model": {
+    "groundBodyId": "01JFM8Q7ZX0000000000000001",
+    "bodies": [
+      {
+        "id": "01JFM8Q7ZX0000000000000001",
+        "name": "Ground",
+        "pose": {
+          "x": 0,
+          "y": 0,
+          "theta": 0
+        },
+        "referencePoints": []
+      }
+    ],
+    "joints": [],
+    "drivers": []
+  },
+  "measurements": [],
+  "studies": [],
+  "underlays": [],
+  "view": {
+    "center": {
+      "x": 0,
+      "y": 0
+    },
+    "zoom": 1
+  }
+}

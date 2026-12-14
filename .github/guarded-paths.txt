@@ -1,0 +1,10 @@
+^crates/kinematics-core/src/tolerances\.rs$
+^fixtures/
+^packages/schema/schema/
+^packages/schema/examples/
+^packages/app-core/src/solver/api\.ts$
+^crates/kinematics-wasm/src/lib\.rs$
+^docs/architecture/decisions/
+^docs/testing/budgets\.md$
+^apps/web/playwright\.config\.ts$
+^\.github/

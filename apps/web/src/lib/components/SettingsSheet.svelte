@@ -1,0 +1,395 @@
+<script lang="ts">
+  import { DECLARED_SCALES, metresToUnit, unitToMetres } from '@mechsketch/app-core';
+  import type { UnitSettings } from '@mechsketch/schema';
+  import type { Editor } from '../editor.svelte.ts';
+  import type { DocSummary } from '../persist/db.ts';
+  import { pwa } from '../pwa.svelte.ts';
+  import { build } from '../version.ts';
+  import Icon from './Icon.svelte';
+
+  let { editor, open, onclose }: { editor: Editor; open: boolean; onclose: () => void } = $props();
+
+  let dialog: HTMLDialogElement;
+  let docs = $state<DocSummary[]>([]);
+  let newScale = $state('later');
+  const base = import.meta.env.BASE_URL;
+
+  $effect(() => {
+    if (open && !dialog.open) {
+      dialog.showModal();
+      void editor.listDocuments().then((d) => (docs = d));
+    }
+    if (!open && dialog.open) dialog.close();
+  });
+
+  const u = $derived(editor.doc.units);
+  function setUnits(patch: Partial<UnitSettings>) {
+    editor.setUnits({ ...u, ...patch });
+  }
+
+  const lengthStep = $derived(Number(metresToUnit(editor.prefs.snap.lengthStep, u.length).toPrecision(6)));
+  const angleStepDeg = $derived(Math.round(((editor.prefs.snap.angleStep * 180) / Math.PI) * 1000) / 1000);
+
+  function setSnap(patch: Partial<typeof editor.prefs.snap>) {
+    editor.prefs.snap = { ...editor.prefs.snap, ...patch };
+    editor.savePrefs();
+  }
+
+  async function startNew() {
+    const ratio = newScale === 'later' ? undefined : Number(newScale);
+    await editor.newDocument(ratio === undefined ? { units: u } : { units: u, declaredRatio: ratio });
+    onclose();
+  }
+
+  async function open_(id: string) {
+    await editor.openDocument(id);
+    onclose();
+  }
+</script>
+
+<dialog bind:this={dialog} {onclose} aria-labelledby="settings-title" data-testid="settings">
+  <header>
+    <h2 id="settings-title">Sketch and settings</h2>
+    <button class="icon" onclick={onclose} aria-label="Close"><Icon name="close" size={18} /></button>
+  </header>
+
+  <section>
+    <h3>This sketch</h3>
+    <label class="row">
+      <span>Title</span>
+      <input
+        type="text"
+        value={editor.doc.title}
+        onchange={(e) => editor.rename((e.currentTarget as HTMLInputElement).value)}
+        onkeydown={(e) => e.stopPropagation()}
+      />
+    </label>
+    <div class="row">
+      <span>New</span>
+      <select bind:value={newScale} aria-label="Scale for the new sketch">
+        <option value="later">Calibrate later</option>
+        {#each DECLARED_SCALES as s (s.label)}<option value={String(s.ratio)}>
+            Drawn at {s.label}
+          </option>{/each}
+      </select>
+      <button onclick={startNew} data-testid="new-sketch">New sketch</button>
+    </div>
+    {#if docs.length > 1}
+      <h4>Recent sketches</h4>
+      <ul class="docs">
+        {#each docs as d (d.id)}
+          <li>
+            <button class="link" disabled={d.id === editor.doc.id} onclick={() => open_(d.id)}>
+              {d.title}
+              <span class="meta">{new Date(d.modifiedAt).toLocaleString()}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
+
+  <section>
+    <h3>Units</h3>
+    <div class="row">
+      <span>Length</span>
+      <select
+        value={u.length}
+        onchange={(e) =>
+          setUnits({ length: (e.currentTarget as HTMLSelectElement).value as UnitSettings['length'] })}
+        aria-label="Length unit"
+      >
+        <option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option><option
+          value="in"
+        >
+          in
+        </option>
+      </select>
+      <select
+        value={String(u.lengthPrecision)}
+        onchange={(e) => setUnits({ lengthPrecision: Number((e.currentTarget as HTMLSelectElement).value) })}
+        aria-label="Length decimals"
+      >
+        {#each [0, 1, 2, 3, 4] as n (n)}<option value={String(n)}>{n} decimals</option>{/each}
+      </select>
+    </div>
+    <div class="row">
+      <span>Angle</span>
+      <select
+        value={u.angle}
+        onchange={(e) =>
+          setUnits({ angle: (e.currentTarget as HTMLSelectElement).value as UnitSettings['angle'] })}
+        aria-label="Angle unit"
+      >
+        <option value="deg">degrees</option><option value="rad">radians</option>
+      </select>
+      <select
+        value={String(u.anglePrecision)}
+        onchange={(e) => setUnits({ anglePrecision: Number((e.currentTarget as HTMLSelectElement).value) })}
+        aria-label="Angle decimals"
+      >
+        {#each [0, 1, 2, 3] as n (n)}<option value={String(n)}>{n} decimals</option>{/each}
+      </select>
+    </div>
+    <p class="hint">Display only: stored values are always SI.</p>
+  </section>
+
+  <section>
+    <h3>Snapping</h3>
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={editor.prefs.snap.enabled}
+        onchange={(e) => setSnap({ enabled: (e.currentTarget as HTMLInputElement).checked })}
+      /> Snap (hold Alt to draw without)
+    </label>
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={editor.prefs.snap.endpoints}
+        onchange={(e) => setSnap({ endpoints: (e.currentTarget as HTMLInputElement).checked })}
+      /> Endpoints and centres
+    </label>
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={editor.prefs.snap.midpoints}
+        onchange={(e) => setSnap({ midpoints: (e.currentTarget as HTMLInputElement).checked })}
+      /> Midpoints
+    </label>
+    <label class="row">
+      <span>Length step</span>
+      <input
+        type="number"
+        min="0"
+        step="any"
+        class="num"
+        value={lengthStep}
+        onchange={(e) => {
+          const v = Number((e.currentTarget as HTMLInputElement).value);
+          if (v >= 0) setSnap({ lengthStep: unitToMetres(v, u.length) });
+        }}
+        onkeydown={(e) => e.stopPropagation()}
+      />
+      <span class="unit">{u.length} (0 = off)</span>
+    </label>
+    <label class="row">
+      <span>Angle step</span>
+      <input
+        type="number"
+        min="0"
+        step="any"
+        class="num"
+        value={angleStepDeg}
+        onchange={(e) => {
+          const v = Number((e.currentTarget as HTMLInputElement).value);
+          if (v >= 0) setSnap({ angleStep: (v * Math.PI) / 180 });
+        }}
+        onkeydown={(e) => e.stopPropagation()}
+      />
+      <span class="unit">° (0 = off)</span>
+    </label>
+  </section>
+
+  <section>
+    <h3>Input and display</h3>
+    <div class="row">
+      <span>One finger</span>
+      <select
+        value={editor.prefs.fingerMode}
+        onchange={(e) => {
+          editor.prefs.fingerMode = (e.currentTarget as HTMLSelectElement).value as 'auto';
+          editor.savePrefs();
+        }}
+        aria-label="What one finger does"
+      >
+        <option value="auto">Draws until a stylus is used, then pans</option>
+        <option value="always">Always draws</option>
+        <option value="never">Always pans</option>
+      </select>
+    </div>
+    <div class="row">
+      <span>Ink width</span>
+      <select
+        value={String(editor.prefs.inkWidthPx)}
+        onchange={(e) => {
+          editor.prefs.inkWidthPx = Number((e.currentTarget as HTMLSelectElement).value);
+          editor.savePrefs();
+        }}
+        aria-label="Ink width"
+      >
+        {#each [1, 1.5, 2, 3, 4] as w (w)}<option value={String(w)}>{w} px at the current zoom</option>{/each}
+      </select>
+    </div>
+    <div class="row">
+      <span>Readouts</span>
+      <select
+        value={editor.prefs.readoutTiming}
+        onchange={(e) => {
+          editor.prefs.readoutTiming = (e.currentTarget as HTMLSelectElement).value as 'live';
+          editor.savePrefs();
+        }}
+        aria-label="Readout timing"
+      >
+        <option value="live">Live while drawing</option>
+        <option value="strokeEnd">When a stroke ends (E Ink)</option>
+      </select>
+    </div>
+  </section>
+
+  <section>
+    <h3>About</h3>
+    <p class="num small">
+      <span data-testid="app-version">{build.version}</span> ·
+      <span data-testid="app-commit">{build.commit}</span>
+      · schema v{build.schemaVersion} · {build.milestone}
+    </p>
+    <p class="row">
+      <button onclick={() => pwa.checkNow()} disabled={!pwa.supported}>Check for update</button>
+      {#if pwa.needRefresh}<button class="primary" onclick={() => pwa.applyUpdate()}>
+          Reload to update
+        </button>{/if}
+    </p>
+    <p class="small">
+      Shortcuts: V select · P pen · L line · C circle · A arc · E erase · K set scale · Ctrl/⌘Z undo ·
+      ⇧Ctrl/⌘Z redo · Del delete · F fit · Space+drag pan
+    </p>
+    <ul class="links small">
+      <li><a href="#solver-check">Solver check and benchmark</a></li>
+      <li><a href="{base}ink-test/index.html" target="_blank" rel="noopener">Ink and input test page</a></li>
+      <li>
+        <a href="{base}spikes/rendering/index.html" target="_blank" rel="noopener">Rendering benchmark</a>
+      </li>
+    </ul>
+  </section>
+</dialog>
+
+<style>
+  dialog {
+    width: min(520px, calc(100vw - 16px));
+    max-height: calc(100dvh - 16px);
+    padding: 0;
+    border: 1px solid var(--ink);
+    border-radius: 10px;
+    background: var(--paper-raised);
+    color: var(--ink);
+  }
+  dialog::backdrop {
+    background: rgba(31, 29, 26, 0.25);
+  }
+  header {
+    position: sticky;
+    top: 0;
+    display: flex;
+    align-items: center;
+    padding: 4px 4px 4px 16px;
+    background: var(--paper-raised);
+    border-bottom: var(--hairline);
+  }
+  h2 {
+    flex: 1;
+    margin: 0;
+    font-size: var(--text-lg);
+  }
+  h3 {
+    margin: 0 0 8px;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+  h4 {
+    margin: 10px 0 4px;
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+  section {
+    padding: 12px 16px;
+    border-bottom: var(--hairline);
+  }
+  section:last-child {
+    border-bottom: 0;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0;
+  }
+  .row > span:first-child {
+    width: 88px;
+    color: var(--ink-3);
+    font-size: var(--text-sm);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    font-size: var(--text-sm);
+  }
+  .check input {
+    width: 20px;
+    height: 20px;
+    accent-color: var(--ink);
+  }
+  input[type='text'],
+  input[type='number'],
+  select {
+    min-height: 40px;
+    padding: 0 8px;
+    font-size: 16px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+    min-width: 0;
+  }
+  input[type='text'] {
+    flex: 1;
+  }
+  input[type='number'] {
+    width: 96px;
+  }
+  .unit,
+  .hint,
+  .small,
+  .meta {
+    color: var(--ink-3);
+    font-size: var(--text-sm);
+  }
+  .hint {
+    margin: 4px 0 0;
+  }
+  .icon {
+    min-width: 44px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border-color: transparent;
+  }
+  .docs {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .link {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    text-align: left;
+    background: transparent;
+    border-color: transparent;
+  }
+  .link:disabled {
+    font-weight: 600;
+    cursor: default;
+  }
+  .links {
+    margin: 6px 0 0;
+    padding-left: 18px;
+  }
+</style>

@@ -1,0 +1,129 @@
+# CI for every push and pull request (plan §17.2, §17.4).
+#  - rust:    fmt, clippy, tests (solver fixtures, Jacobian checks, schema round-trip)
+#  - web:     WASM build, contracts (generated types, boundaries), format, typecheck, unit tests,
+#             production build, Playwright E2E at three sizes, screenshots artifact
+#  - guarded: tolerance/threshold/fixture changes need the `owner-approved` label (plan §17.3, §19)
+#  - deploy:  GitHub Pages on every push to main, after rust and web pass
+#             (https://<owner>.github.io/<repo>/). Pull requests are tested but not deployed.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WASM_BINDGEN_VERSION: 0.2.130 # MUST match Cargo.toml and scripts/build-wasm.sh
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ env.WASM_BINDGEN_VERSION }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:wasm
+      - name: Generated TS types are up to date
+        run: pnpm check:generated
+      - run: pnpm check:boundaries
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm build:spikes
+      - name: Install Playwright Chromium
+        run: pnpm --filter @mechsketch/web exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - name: Screenshots (phone, tablet, desktop)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: apps/web/test-results/screenshots/
+          if-no-files-found: ignore
+      - name: Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report/
+      # Pages serves the site under /<repo>/: rebuild with that base path (the E2E run above
+      # tested the same code at /). The WASM is already built and is reused.
+      - name: Build for GitHub Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          BASE_PATH: /${{ github.event.repository.name }}/
+        run: |
+          pnpm build
+          pnpm build:spikes
+      - name: Upload Pages artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/web/dist/
+
+  guarded:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Guarded files need the owner-approved label
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          changed=$(git diff --name-only "$BASE"...HEAD | grep -E -f .github/guarded-paths.txt || true)
+          if [[ -n "$changed" ]]; then
+            echo "Guarded files changed:"; echo "$changed"
+            if [[ ",$LABELS," != *",owner-approved,"* ]]; then
+              echo "::error::These files hold tolerances, thresholds, fixtures or contracts. Add the 'owner-approved' label after owner review (plan §17.3)."
+              exit 1
+            fi
+          fi
+
+  deploy:
+    needs: [rust, web]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

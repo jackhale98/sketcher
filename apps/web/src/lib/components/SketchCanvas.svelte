@@ -1,0 +1,214 @@
+<script lang="ts">
+  import { partHandles, type PointerKind, type PointerSample } from '@mechsketch/app-core';
+  import type { Editor } from '../editor.svelte.ts';
+  import {
+    drawOverlay,
+    drawScene,
+    readPalette,
+    sizeCanvas,
+    type Palette,
+  } from '../render/sketch-renderer.ts';
+
+  let { editor }: { editor: Editor } = $props();
+
+  let host: HTMLDivElement;
+  let scene: HTMLCanvasElement;
+  let overlay: HTMLCanvasElement;
+  let dpr = 1;
+  let palette: Palette | null = null;
+  let sceneDirty = true;
+  let overlayDirty = true;
+  let frame = 0;
+
+  /** Rotate handle of the single selected part, when the select tool is active and nothing is moving. */
+  function handles() {
+    if (editor.toolName !== 'select' || editor.selection.size !== 1 || editor.activeStudyId) return null;
+    const id = [...editor.selection][0]!;
+    if (!editor.displayDoc.model.bodies.some((b) => b.id === id && b.id !== editor.doc.model.groundBodyId))
+      return null;
+    const ctx = { doc: editor.displayDoc, view: editor.view, pivotFor: (b: string) => editor.pivotFor(b) };
+    const h = partHandles(ctx, id);
+    return h ? { ...h, bodyId: id } : null;
+  }
+
+  function request(sceneToo: boolean) {
+    if (sceneToo) sceneDirty = true;
+    overlayDirty = true;
+    if (!frame) frame = requestAnimationFrame(render);
+  }
+
+  function render() {
+    frame = 0;
+    const v = editor.view;
+    if (!v.width || !palette) return;
+    if (sceneDirty) {
+      sceneDirty = false;
+      const ctx = scene.getContext('2d', { alpha: false });
+      if (ctx)
+        drawScene(ctx, {
+          doc: editor.doc,
+          display: editor.displayDoc,
+          index: editor.index,
+          view: v,
+          dpr,
+          selection: editor.selection,
+          hidden: editor.hidden,
+          palette,
+          images: editor.images,
+          evaluated: editor.evaluated,
+          handles: handles(),
+          study: editor.studyResult ? { result: editor.studyResult, index: editor.studyIndex } : null,
+        });
+    }
+    if (overlayDirty) {
+      overlayDirty = false;
+      const ctx = overlay.getContext('2d', { desynchronized: true });
+      if (ctx)
+        drawOverlay(ctx, {
+          view: v,
+          dpr,
+          preview: editor.tool.preview,
+          snap: editor.tool.snap,
+          palette,
+          units: editor.doc.units,
+          doc: editor.doc,
+        });
+    }
+  }
+
+  // Redraw the scene when the document, view, selection or hidden set change.
+  $effect(() => {
+    void editor.displayDoc;
+    void editor.view;
+    void editor.selection;
+    void editor.hidden;
+    void editor.images;
+    void editor.pivots;
+    void editor.toolName;
+    void editor.studyResult;
+    void editor.studyIndex;
+    request(true);
+  });
+  // Redraw the overlay on every tool update.
+  $effect(() => {
+    void editor.overlayTick;
+    request(false);
+  });
+
+  $effect(() => {
+    palette = readPalette(host);
+    const ro = new ResizeObserver(([e]) => {
+      if (!e) return;
+      dpr = window.devicePixelRatio || 1;
+      const { width, height } = e.contentRect;
+      sizeCanvas(scene, width, height, dpr);
+      sizeCanvas(overlay, width, height, dpr);
+      editor.resize(width, height);
+      request(true);
+    });
+    ro.observe(host);
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    const onScheme = () => {
+      palette = readPalette(host);
+      request(true);
+    };
+    mq.addEventListener('change', onScheme);
+    // Non-passive so preventDefault stops the browser's own zoom/scroll.
+    host.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      host.removeEventListener('wheel', onWheel);
+      ro.disconnect();
+      mq.removeEventListener('change', onScheme);
+      cancelAnimationFrame(frame);
+    };
+  });
+
+  function sample(e: PointerEvent): PointerSample {
+    const r = host.getBoundingClientRect();
+    return {
+      id: e.pointerId,
+      kind: (e.pointerType === 'pen' || e.pointerType === 'touch' ? e.pointerType : 'mouse') as PointerKind,
+      x: e.clientX - r.left,
+      y: e.clientY - r.top,
+      t: e.timeStamp,
+      pressure: e.pressure,
+      button: e.button,
+      shift: e.shiftKey,
+      alt: e.altKey,
+      meta: e.metaKey || e.ctrlKey,
+    };
+  }
+
+  function onDown(e: PointerEvent) {
+    if (e.pointerType === 'mouse' && e.button === 2) return;
+    try {
+      host.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic events have no capturable pointer */
+    }
+    editor.router.down(sample(e));
+    e.preventDefault();
+  }
+
+  function onMove(e: PointerEvent) {
+    const list = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+    editor.router.move(sample(e), list.length ? list.map(sample) : undefined);
+  }
+
+  function onUp(e: PointerEvent) {
+    editor.router.up(sample(e));
+  }
+
+  function onCancel(e: PointerEvent) {
+    editor.router.cancel({ id: e.pointerId });
+  }
+
+  function onWheel(e: WheelEvent) {
+    e.preventDefault();
+    const r = host.getBoundingClientRect();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    // Trackpad pinch arrives as wheel + ctrlKey with small deltas: zoom more per unit.
+    const k = e.ctrlKey ? 0.01 : 0.0015;
+    editor.zoomBy(Math.exp(-e.deltaY * unit * k), e.clientX - r.left, e.clientY - r.top);
+  }
+
+  const cursor = $derived(
+    editor.toolName === 'select' ? 'default' : editor.toolName === 'erase' ? 'cell' : 'crosshair',
+  );
+</script>
+
+<div
+  class="host"
+  bind:this={host}
+  style:cursor
+  role="application"
+  aria-label="Sketch canvas. Tool: {editor.toolName}."
+  onpointerdown={onDown}
+  onpointermove={onMove}
+  onpointerup={onUp}
+  onpointercancel={onCancel}
+  onlostpointercapture={onCancel}
+  oncontextmenu={(e) => e.preventDefault()}
+  data-testid="sketch-canvas"
+>
+  <canvas bind:this={scene} aria-hidden="true"></canvas>
+  <canvas bind:this={overlay} aria-hidden="true"></canvas>
+</div>
+
+<style>
+  .host {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+</style>

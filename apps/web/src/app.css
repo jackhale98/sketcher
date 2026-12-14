@@ -1,0 +1,127 @@
+/*
+ * Design tokens (plan §5.6). Quiet and precise: warm paper, graphite ink, one restrained
+ * accent. No shadows, gradients or glass. Numbers use tabular figures.
+ */
+:root {
+  --paper: #f3f0e8;
+  --paper-raised: #f8f6f0;
+  --paper-sunk: #ebe7dc;
+  --rule: #d6d0c2;
+  --rule-strong: #b9b1a0;
+  --ink: #1f1d1a;
+  --ink-2: #4a463f;
+  --ink-3: #7a7468;
+  --accent: #c8452c; /* selection, active input, warnings */
+  --accent-ink: #ffffff;
+  --ok: #2f6b4f;
+  --dim: #44576b; /* pinned dimensions: quiet slate, distinct from ink */
+  --grid-minor: rgba(31, 29, 26, 0.05);
+  --grid-major: rgba(31, 29, 26, 0.1);
+
+  --font-ui: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-num: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Roboto Mono', Menlo, Consolas, monospace;
+
+  --text-xs: 11px;
+  --text-sm: 12.5px;
+  --text-md: 14px;
+  --text-lg: 17px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+
+  --radius: 6px;
+  --hairline: 1px solid var(--rule);
+  --target: 44px; /* minimum touch target */
+  --bar-h: 48px;
+
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: 1.4;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#app {
+  height: 100dvh;
+}
+
+.num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  min-height: var(--target);
+  min-width: var(--target);
+  padding: 0 var(--space-3);
+  border: var(--hairline);
+  border-radius: var(--radius);
+  background: var(--paper-raised);
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--rule-strong);
+}
+
+button:focus-visible,
+input:focus-visible,
+a:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+
+button.primary {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+
+a {
+  color: var(--ink);
+  text-underline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

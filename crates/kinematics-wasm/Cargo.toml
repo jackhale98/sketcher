@@ -1,0 +1,15 @@
+[package]
+name = "kinematics-wasm"
+description = "wasm-bindgen bindings for kinematics-core. Built with the wasm-bindgen CLI (not wasm-pack); see scripts/build-wasm.sh."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kinematics-core = { path = "../kinematics-core" }
+serde_json.workspace = true
+wasm-bindgen.workspace = true

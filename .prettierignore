@@ -1,0 +1,8 @@
+pnpm-lock.yaml
+target/
+dist/
+docs/product/plan.md
+packages/schema/src/generated/
+apps/web/src/lib/solver/generated/
+fixtures/
+packages/schema/examples/

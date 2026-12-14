@@ -1,0 +1,19 @@
+{
+  "name": "@mechsketch/spike-rendering",
+  "version": "0.0.0",
+  "private": true,
+  "description": "THROWAWAY spike (plan §15 M0): custom Canvas 2D + spatial index vs Konva at 5,000 strokes. Never imported by app code.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --outDir ../../apps/web/dist/spikes/rendering --emptyOutDir",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3",
+    "vite": "^8.4.3"
+  },
+  "dependencies": {
+    "konva": "^10.14.0"
+  }
+}

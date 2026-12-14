@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rendering spike — Canvas 2D vs Konva</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font:
+          14px system-ui,
+          sans-serif;
+        background: #f3f0e8;
+        color: #1f1d1a;
+      }
+      body {
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 8px;
+        border-bottom: 1px solid #d6d0c2;
+        align-items: center;
+      }
+      button,
+      select {
+        min-height: 44px;
+        padding: 0 12px;
+        font: inherit;
+        border: 1px solid #b9b1a0;
+        border-radius: 6px;
+        background: #f8f6f0;
+      }
+      #stage {
+        position: relative;
+        overflow: hidden;
+      }
+      pre {
+        margin: 0;
+        padding: 8px;
+        max-height: 32vh;
+        overflow: auto;
+        font:
+          12px ui-monospace,
+          monospace;
+        border-top: 1px solid #d6d0c2;
+        white-space: pre-wrap;
+      }
+      .note {
+        color: #7a7468;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="bar">
+      <strong>Rendering spike</strong>
+      <select id="count" aria-label="Stroke count">
+        <option>1000</option>
+        <option selected>5000</option>
+        <option>10000</option>
+      </select>
+      <button id="runCanvas">Canvas 2D</button>
+      <button id="runKonva">Konva</button>
+      <button id="runBoth">Run both</button>
+      <button id="copy">Copy results</button>
+      <span class="note">Throwaway M0 spike · 240 frames of pan + zoom · run on real devices</span>
+    </div>
+    <div id="stage"></div>
+    <pre id="out"></pre>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,498 @@
+{
+  "expect": "integrity",
+  "reason": "a revolute joint is driven by angle, not displacement",
+  "document": {
+    "schemaVersion": 1,
+    "id": "01JFM8Q7ZX0000000000000004",
+    "title": "Four-bar crank-rocker",
+    "createdAt": "2026-12-14T18:00:00.000Z",
+    "modifiedAt": "2026-12-14T18:00:00.000Z",
+    "units": {
+      "length": "mm",
+      "lengthPrecision": 1,
+      "angle": "deg",
+      "anglePrecision": 1
+    },
+    "scale": {
+      "status": "calibrated",
+      "nominalMetresPerCssPx": 0.00025,
+      "calibration": {
+        "referenceIds": [
+          "01JFM8Q7ZX000000000000000P"
+        ],
+        "realLength": 0.04,
+        "appliedAt": "2026-12-14T18:00:00.000Z"
+      }
+    },
+    "sketch": {
+      "strokes": [
+        {
+          "id": "01JFM8Q7ZX000000000000000N",
+          "sampleLayout": "x,y,t,p",
+          "samples": [
+            0.0,
+            0.0,
+            0,
+            0.4,
+            0.01,
+            0.000505,
+            16,
+            0.45,
+            0.02,
+            0.000546,
+            32,
+            0.5,
+            0.03,
+            8.5e-05,
+            48,
+            0.55,
+            0.04,
+            -0.000454,
+            64,
+            0.6000000000000001
+          ],
+          "style": {
+            "color": "#1d1d1f",
+            "width": 0.0006
+          },
+          "ownerBodyId": "01JFM8Q7ZX0000000000000007",
+          "pointerType": "pen"
+        },
+        {
+          "id": "01JFM8Q7ZX000000000000000Q",
+          "sampleLayout": "x,y,t,p",
+          "samples": [
+            0.0,
+            0.0,
+            0,
+            0.4,
+            0.03,
+            0.000505,
+            16,
+            0.45,
+            0.06,
+            0.000546,
+            32,
+            0.5,
+            0.09,
+            8.5e-05,
+            48,
+            0.55,
+            0.12,
+            -0.000454,
+            64,
+            0.6000000000000001
+          ],
+          "style": {
+            "color": "#1d1d1f",
+            "width": 0.0006
+          },
+          "ownerBodyId": "01JFM8Q7ZX000000000000000A",
+          "pointerType": "pen"
+        },
+        {
+          "id": "01JFM8Q7ZX000000000000000S",
+          "sampleLayout": "x,y,t,p",
+          "samples": [
+            0.0,
+            0.0,
+            0,
+            0.4,
+            0.02,
+            0.000505,
+            16,
+            0.45,
+            0.04,
+            0.000546,
+            32,
+            0.5,
+            0.06,
+            8.5e-05,
+            48,
+            0.55,
+            0.08,
+            -0.000454,
+            64,
+            0.6000000000000001
+          ],
+          "style": {
+            "color": "#1d1d1f",
+            "width": 0.0006
+          },
+          "ownerBodyId": "01JFM8Q7ZX000000000000000D",
+          "pointerType": "pen"
+        },
+        {
+          "id": "01JFM8Q7ZX000000000000000V",
+          "sampleLayout": "x,y,t,p",
+          "samples": [
+            -0.01,
+            -0.004,
+            0,
+            -1,
+            0.11,
+            -0.004,
+            120,
+            -1
+          ],
+          "style": {
+            "color": "#1d1d1f",
+            "width": 0.0006
+          },
+          "pointerType": "mouse"
+        }
+      ],
+      "primitives": [
+        {
+          "kind": "segment",
+          "id": "01JFM8Q7ZX000000000000000P",
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "end": {
+            "x": 0.04,
+            "y": 0
+          },
+          "ownerBodyId": "01JFM8Q7ZX0000000000000007",
+          "sourceStrokeIds": [
+            "01JFM8Q7ZX000000000000000N"
+          ],
+          "typedLength": 0.04
+        },
+        {
+          "kind": "segment",
+          "id": "01JFM8Q7ZX000000000000000R",
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "end": {
+            "x": 0.12,
+            "y": 0
+          },
+          "ownerBodyId": "01JFM8Q7ZX000000000000000A",
+          "sourceStrokeIds": [
+            "01JFM8Q7ZX000000000000000Q"
+          ],
+          "typedLength": 0.12
+        },
+        {
+          "kind": "segment",
+          "id": "01JFM8Q7ZX000000000000000T",
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "end": {
+            "x": 0.08,
+            "y": 0
+          },
+          "ownerBodyId": "01JFM8Q7ZX000000000000000D",
+          "sourceStrokeIds": [
+            "01JFM8Q7ZX000000000000000S"
+          ],
+          "typedLength": 0.08
+        },
+        {
+          "kind": "point",
+          "id": "01JFM8Q7ZX000000000000000W",
+          "at": {
+            "x": 0.05,
+            "y": 0.06
+          }
+        },
+        {
+          "kind": "circle",
+          "id": "01JFM8Q7ZX000000000000000X",
+          "center": {
+            "x": 0,
+            "y": 0
+          },
+          "radius": 0.005,
+          "ownerBodyId": "01JFM8Q7ZX0000000000000003"
+        },
+        {
+          "kind": "arc",
+          "id": "01JFM8Q7ZX000000000000000Y",
+          "center": {
+            "x": 0.1,
+            "y": 0
+          },
+          "radius": 0.08,
+          "startAngle": 0.5,
+          "sweepAngle": 2.1
+        },
+        {
+          "kind": "polyline",
+          "id": "01JFM8Q7ZX000000000000000Z",
+          "points": [
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": 0.06,
+              "y": 0.02
+            },
+            {
+              "x": 0.12,
+              "y": 0
+            }
+          ],
+          "closed": false,
+          "ownerBodyId": "01JFM8Q7ZX000000000000000A"
+        }
+      ]
+    },
+    "model": {
+      "groundBodyId": "01JFM8Q7ZX0000000000000003",
+      "bodies": [
+        {
+          "id": "01JFM8Q7ZX0000000000000003",
+          "name": "Ground",
+          "pose": {
+            "x": 0,
+            "y": 0,
+            "theta": 0
+          },
+          "referencePoints": [
+            {
+              "id": "01JFM8Q7ZX0000000000000005",
+              "name": "O2",
+              "x": 0,
+              "y": 0
+            },
+            {
+              "id": "01JFM8Q7ZX0000000000000006",
+              "name": "O4",
+              "x": 0.1,
+              "y": 0
+            }
+          ]
+        },
+        {
+          "id": "01JFM8Q7ZX0000000000000007",
+          "name": "Crank",
+          "pose": {
+            "x": 0,
+            "y": 0,
+            "theta": 1.0471975511965976
+          },
+          "referencePoints": [
+            {
+              "id": "01JFM8Q7ZX0000000000000008",
+              "name": "start",
+              "x": 0,
+              "y": 0
+            },
+            {
+              "id": "01JFM8Q7ZX0000000000000009",
+              "name": "end",
+              "x": 0.04,
+              "y": 0
+            }
+          ]
+        },
+        {
+          "id": "01JFM8Q7ZX000000000000000A",
+          "name": "Coupler",
+          "pose": {
+            "x": 0.020000000000000004,
+            "y": 0.034641016151377546,
+            "theta": 0.2
+          },
+          "referencePoints": [
+            {
+              "id": "01JFM8Q7ZX000000000000000B",
+              "name": "start",
+              "x": 0,
+              "y": 0
+            },
+            {
+              "id": "01JFM8Q7ZX000000000000000C",
+              "name": "end",
+              "x": 0.12,
+              "y": 0
+            },
+            {
+              "id": "01JFM8Q7ZX0000000000000010",
+              "name": "Coupler point",
+              "x": 0.06,
+              "y": 0.03
+            }
+          ]
+        },
+        {
+          "id": "01JFM8Q7ZX000000000000000D",
+          "name": "Rocker",
+          "pose": {
+            "x": 0.1,
+            "y": 0,
+            "theta": 1.6
+          },
+          "referencePoints": [
+            {
+              "id": "01JFM8Q7ZX000000000000000E",
+              "name": "start",
+              "x": 0,
+              "y": 0
+            },
+            {
+              "id": "01JFM8Q7ZX000000000000000F",
+              "name": "end",
+              "x": 0.08,
+              "y": 0
+            }
+          ]
+        }
+      ],
+      "joints": [
+        {
+          "kind": "revolute",
+          "id": "01JFM8Q7ZX000000000000000G",
+          "bodyA": "01JFM8Q7ZX0000000000000003",
+          "bodyB": "01JFM8Q7ZX0000000000000007",
+          "purpose": "mechanism",
+          "pointA": "01JFM8Q7ZX0000000000000005",
+          "pointB": "01JFM8Q7ZX0000000000000008"
+        },
+        {
+          "kind": "revolute",
+          "id": "01JFM8Q7ZX000000000000000H",
+          "bodyA": "01JFM8Q7ZX0000000000000007",
+          "bodyB": "01JFM8Q7ZX000000000000000A",
+          "purpose": "mechanism",
+          "pointA": "01JFM8Q7ZX0000000000000009",
+          "pointB": "01JFM8Q7ZX000000000000000B"
+        },
+        {
+          "kind": "revolute",
+          "id": "01JFM8Q7ZX000000000000000J",
+          "bodyA": "01JFM8Q7ZX000000000000000A",
+          "bodyB": "01JFM8Q7ZX000000000000000D",
+          "purpose": "mechanism",
+          "pointA": "01JFM8Q7ZX000000000000000C",
+          "pointB": "01JFM8Q7ZX000000000000000F"
+        },
+        {
+          "kind": "revolute",
+          "id": "01JFM8Q7ZX000000000000000K",
+          "bodyA": "01JFM8Q7ZX000000000000000D",
+          "bodyB": "01JFM8Q7ZX0000000000000003",
+          "purpose": "mechanism",
+          "pointA": "01JFM8Q7ZX000000000000000E",
+          "pointB": "01JFM8Q7ZX0000000000000006",
+          "limits": {
+            "min": 0.5,
+            "max": 2.6
+          }
+        }
+      ],
+      "drivers": [
+        {
+          "id": "01JFM8Q7ZX000000000000000M",
+          "jointId": "01JFM8Q7ZX000000000000000G",
+          "coordinate": "displacement",
+          "law": {
+            "kind": "linear",
+            "start": 0,
+            "end": 6.283185307179586
+          },
+          "purpose": "mechanism"
+        }
+      ]
+    },
+    "measurements": [
+      {
+        "kind": "distance",
+        "id": "01JFM8Q7ZX0000000000000011",
+        "name": "Coupler point to O4",
+        "from": {
+          "kind": "bodyPoint",
+          "bodyId": "01JFM8Q7ZX000000000000000A",
+          "pointId": "01JFM8Q7ZX0000000000000010"
+        },
+        "to": {
+          "kind": "bodyPoint",
+          "bodyId": "01JFM8Q7ZX0000000000000003",
+          "pointId": "01JFM8Q7ZX0000000000000006"
+        },
+        "target": {
+          "op": ">=",
+          "value": 0.02
+        }
+      },
+      {
+        "kind": "angle",
+        "id": "01JFM8Q7ZX0000000000000012",
+        "name": "Transmission angle",
+        "between": {
+          "kind": "lines",
+          "lineA": {
+            "kind": "segment",
+            "primitiveId": "01JFM8Q7ZX000000000000000R"
+          },
+          "lineB": {
+            "kind": "segment",
+            "primitiveId": "01JFM8Q7ZX000000000000000T"
+          }
+        }
+      },
+      {
+        "kind": "position",
+        "id": "01JFM8Q7ZX0000000000000013",
+        "name": "Coupler point",
+        "point": {
+          "kind": "bodyPoint",
+          "bodyId": "01JFM8Q7ZX000000000000000A",
+          "pointId": "01JFM8Q7ZX0000000000000010"
+        }
+      },
+      {
+        "kind": "delta",
+        "id": "01JFM8Q7ZX0000000000000014",
+        "name": "Crank tip offset",
+        "from": {
+          "kind": "primitivePoint",
+          "primitiveId": "01JFM8Q7ZX000000000000000P",
+          "role": "end"
+        },
+        "to": {
+          "kind": "world",
+          "x": 0.1,
+          "y": 0.05
+        },
+        "hidden": true
+      }
+    ],
+    "studies": [
+      {
+        "id": "01JFM8Q7ZX0000000000000015",
+        "name": "Full crank cycle",
+        "kind": "motion",
+        "driverIds": [
+          "01JFM8Q7ZX000000000000000M"
+        ],
+        "range": [
+          0,
+          1
+        ],
+        "steps": 360,
+        "measurementIds": [
+          "01JFM8Q7ZX0000000000000011",
+          "01JFM8Q7ZX0000000000000012"
+        ],
+        "onInvalid": "stop"
+      }
+    ],
+    "underlays": [],
+    "view": {
+      "center": {
+        "x": 0.05,
+        "y": 0.03
+      },
+      "zoom": 2.5
+    }
+  }
+}

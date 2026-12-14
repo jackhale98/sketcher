@@ -1,0 +1,1166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mechsketch.app/schema/project.v1.schema.json",
+  "title": "ProjectDocument",
+  "description": "Mechanical Sketchbook project document, schema version 1. All stored lengths are metres, angles radians (CCW positive), in the world frame (x right, y up) unless a field says it is in a body's local frame. Referential integrity (ids that must exist) is checked by validateDocument(), not by this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "title",
+    "createdAt",
+    "modifiedAt",
+    "units",
+    "scale",
+    "sketch",
+    "model",
+    "measurements",
+    "studies",
+    "underlays"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "#/$defs/Id"
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "modifiedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "units": {
+      "$ref": "#/$defs/UnitSettings"
+    },
+    "scale": {
+      "$ref": "#/$defs/ScaleState"
+    },
+    "sketch": {
+      "$ref": "#/$defs/SketchModel"
+    },
+    "model": {
+      "$ref": "#/$defs/MechanismModel"
+    },
+    "measurements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Measurement"
+      }
+    },
+    "studies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Study"
+      }
+    },
+    "underlays": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Underlay"
+      }
+    },
+    "view": {
+      "$ref": "#/$defs/ViewState"
+    }
+  },
+  "$defs": {
+    "Id": {
+      "description": "ULID (Crockford base32, 26 characters).",
+      "type": "string",
+      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "Length": {
+      "description": "Metres.",
+      "type": "number"
+    },
+    "PositiveLength": {
+      "description": "Metres, > 0.",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "Angle": {
+      "description": "Radians, CCW positive.",
+      "type": "number"
+    },
+    "Vec2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/Length"
+        },
+        "y": {
+          "$ref": "#/$defs/Length"
+        }
+      }
+    },
+    "Pose2": {
+      "description": "Pose of a body frame in the world frame.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "theta"],
+      "properties": {
+        "x": {
+          "$ref": "#/$defs/Length"
+        },
+        "y": {
+          "$ref": "#/$defs/Length"
+        },
+        "theta": {
+          "$ref": "#/$defs/Angle"
+        }
+      }
+    },
+    "UnitSettings": {
+      "description": "Display settings only. Stored values are always SI.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["length", "lengthPrecision", "angle", "anglePrecision"],
+      "properties": {
+        "length": {
+          "enum": ["mm", "cm", "m", "in"]
+        },
+        "lengthPrecision": {
+          "description": "Decimal places shown for lengths.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
+        },
+        "angle": {
+          "enum": ["deg", "rad"]
+        },
+        "anglePrecision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6
+        }
+      }
+    },
+    "ScaleState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "nominalMetresPerCssPx"],
+      "properties": {
+        "status": {
+          "description": "uncalibrated: nominal scale in use, values shown with '~'. calibrated: set from a reference length. declared: user stated the scale at creation.",
+          "enum": ["uncalibrated", "calibrated", "declared"]
+        },
+        "nominalMetresPerCssPx": {
+          "description": "World metres per CSS pixel at 100% zoom, used to place input while uncalibrated. Default 0.00025 (0.25 mm).",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "calibration": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["referenceIds", "realLength", "appliedAt"],
+          "properties": {
+            "referenceIds": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/Id"
+              }
+            },
+            "realLength": {
+              "$ref": "#/$defs/PositiveLength"
+            },
+            "appliedAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "const": "calibrated"
+          }
+        }
+      },
+      "then": {
+        "required": ["calibration"],
+        "properties": {
+          "calibration": true
+        }
+      }
+    },
+    "SketchModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strokes", "primitives"],
+      "properties": {
+        "strokes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Stroke"
+          }
+        },
+        "primitives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Primitive"
+          }
+        }
+      }
+    },
+    "Stroke": {
+      "description": "Raw freehand ink. Samples are never modified destructively. Coordinates are world-frame, or the owner body's local frame when ownerBodyId is set.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sampleLayout", "samples", "style"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "sampleLayout": {
+          "description": "Flat sample layout: x (m), y (m), t (ms since stroke start), p (pressure 0..1, or -1 when the device gave none).",
+          "const": "x,y,t,p"
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "style": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["color", "width"],
+          "properties": {
+            "color": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "width": {
+              "description": "Nominal ink width in world metres.",
+              "$ref": "#/$defs/PositiveLength"
+            }
+          }
+        },
+        "ownerBodyId": {
+          "$ref": "#/$defs/Id"
+        },
+        "pointerType": {
+          "enum": ["mouse", "pen", "touch"]
+        }
+      }
+    },
+    "PrimitiveCommon": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "ownerBodyId": {
+          "$ref": "#/$defs/Id"
+        },
+        "sourceStrokeIds": {
+          "description": "Provenance: strokes this primitive was fitted from.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          }
+        }
+      }
+    },
+    "Primitive": {
+      "description": "Fitted or authored geometry. Coordinates are world-frame, or the owner body's local frame when ownerBodyId is set.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/PointPrimitive"
+        },
+        {
+          "$ref": "#/$defs/SegmentPrimitive"
+        },
+        {
+          "$ref": "#/$defs/CirclePrimitive"
+        },
+        {
+          "$ref": "#/$defs/ArcPrimitive"
+        },
+        {
+          "$ref": "#/$defs/PolylinePrimitive"
+        }
+      ]
+    },
+    "PointPrimitive": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/PrimitiveCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "at"],
+      "properties": {
+        "kind": {
+          "const": "point"
+        },
+        "at": {
+          "$ref": "#/$defs/Vec2"
+        }
+      }
+    },
+    "SegmentPrimitive": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/PrimitiveCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "start", "end"],
+      "properties": {
+        "kind": {
+          "const": "segment"
+        },
+        "start": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "end": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "typedLength": {
+          "description": "Length the user typed for this segment (exact).",
+          "$ref": "#/$defs/PositiveLength"
+        }
+      }
+    },
+    "CirclePrimitive": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/PrimitiveCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "center", "radius"],
+      "properties": {
+        "kind": {
+          "const": "circle"
+        },
+        "center": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "radius": {
+          "$ref": "#/$defs/PositiveLength"
+        }
+      }
+    },
+    "ArcPrimitive": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/PrimitiveCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "center", "radius", "startAngle", "sweepAngle"],
+      "properties": {
+        "kind": {
+          "const": "arc"
+        },
+        "center": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "radius": {
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "startAngle": {
+          "$ref": "#/$defs/Angle"
+        },
+        "sweepAngle": {
+          "description": "Signed sweep, CCW positive, non-zero, |sweep| <= 2π.",
+          "type": "number",
+          "minimum": -6.283185307179586,
+          "maximum": 6.283185307179586,
+          "not": {
+            "const": 0
+          }
+        }
+      }
+    },
+    "PolylinePrimitive": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/PrimitiveCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "points", "closed"],
+      "properties": {
+        "kind": {
+          "const": "polyline"
+        },
+        "points": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/Vec2"
+          }
+        },
+        "closed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "MechanismModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["groundBodyId", "bodies", "joints", "drivers"],
+      "properties": {
+        "groundBodyId": {
+          "$ref": "#/$defs/Id"
+        },
+        "bodies": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Body"
+          }
+        },
+        "joints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Joint"
+          }
+        },
+        "drivers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Driver"
+          }
+        }
+      }
+    },
+    "Body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "pose", "referencePoints"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "pose": {
+          "$ref": "#/$defs/Pose2"
+        },
+        "referencePoints": {
+          "description": "Named points in the body's local frame. Joints and measurements refer to these by id.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "x", "y"],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/Id"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "x": {
+                "$ref": "#/$defs/Length"
+              },
+              "y": {
+                "$ref": "#/$defs/Length"
+              }
+            }
+          }
+        }
+      }
+    },
+    "RangeLimit": {
+      "description": "One-sided or two-sided bound on the joint coordinate (radians or metres). Checked after solving, never solved as an equation.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        }
+      }
+    },
+    "JointCommon": {
+      "type": "object",
+      "required": ["id", "bodyA", "bodyB", "purpose"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "bodyA": {
+          "$ref": "#/$defs/Id"
+        },
+        "bodyB": {
+          "$ref": "#/$defs/Id"
+        },
+        "purpose": {
+          "enum": ["mechanism", "sweep"]
+        },
+        "limits": {
+          "$ref": "#/$defs/RangeLimit"
+        }
+      }
+    },
+    "Joint": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/RevoluteJoint"
+        },
+        {
+          "$ref": "#/$defs/PrismaticJoint"
+        },
+        {
+          "$ref": "#/$defs/FixedJoint"
+        },
+        {
+          "$ref": "#/$defs/PinInSlotJoint"
+        },
+        {
+          "$ref": "#/$defs/GearJoint"
+        }
+      ]
+    },
+    "RevoluteJoint": {
+      "description": "Point pointA on bodyA coincides with point pointB on bodyB. Coordinate: angle = θ_B − θ_A.",
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/JointCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "pointA", "pointB"],
+      "properties": {
+        "kind": {
+          "const": "revolute"
+        },
+        "pointA": {
+          "$ref": "#/$defs/Id"
+        },
+        "pointB": {
+          "$ref": "#/$defs/Id"
+        }
+      }
+    },
+    "PrismaticJoint": {
+      "description": "pointB on bodyB slides on the line through pointA along axisAngle (in bodyA's frame); relative rotation fixed. Coordinate: displacement along the axis.",
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/JointCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "pointA", "pointB", "axisAngle"],
+      "properties": {
+        "kind": {
+          "const": "prismatic"
+        },
+        "pointA": {
+          "$ref": "#/$defs/Id"
+        },
+        "pointB": {
+          "$ref": "#/$defs/Id"
+        },
+        "axisAngle": {
+          "$ref": "#/$defs/Angle"
+        }
+      }
+    },
+    "FixedJoint": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/JointCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "pointA", "pointB", "relativeAngle"],
+      "properties": {
+        "kind": {
+          "const": "fixed"
+        },
+        "pointA": {
+          "$ref": "#/$defs/Id"
+        },
+        "pointB": {
+          "$ref": "#/$defs/Id"
+        },
+        "relativeAngle": {
+          "$ref": "#/$defs/Angle"
+        }
+      }
+    },
+    "PinInSlotJoint": {
+      "description": "Pin point on bodyB lies on the line through slotStart and slotEnd on bodyA. Slot ends are range limits, not equations. Coordinate: displacement from slotStart.",
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/JointCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "pin", "slotStart", "slotEnd"],
+      "properties": {
+        "kind": {
+          "const": "pinInSlot"
+        },
+        "pin": {
+          "$ref": "#/$defs/Id"
+        },
+        "slotStart": {
+          "$ref": "#/$defs/Id"
+        },
+        "slotEnd": {
+          "$ref": "#/$defs/Id"
+        }
+      }
+    },
+    "GearJoint": {
+      "description": "Fixed-axis gear pair: r_A(θ_A − θ_A0) ± r_B(θ_B − θ_B0) = 0 (plus external, minus internal). Both gear bodies must be pinned to ground by revolutes (MVP).",
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/JointCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "radiusA", "radiusB", "mesh", "thetaA0", "thetaB0"],
+      "properties": {
+        "kind": {
+          "const": "gear"
+        },
+        "radiusA": {
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "radiusB": {
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "mesh": {
+          "enum": ["external", "internal"]
+        },
+        "thetaA0": {
+          "$ref": "#/$defs/Angle"
+        },
+        "thetaB0": {
+          "$ref": "#/$defs/Angle"
+        }
+      }
+    },
+    "Driver": {
+      "description": "Prescribes a joint coordinate as a function of the input parameter s.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "jointId", "coordinate", "law", "purpose"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "jointId": {
+          "$ref": "#/$defs/Id"
+        },
+        "coordinate": {
+          "enum": ["angle", "displacement"]
+        },
+        "law": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "start", "end"],
+              "properties": {
+                "kind": {
+                  "const": "linear"
+                },
+                "start": {
+                  "type": "number"
+                },
+                "end": {
+                  "type": "number"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "expr"],
+              "properties": {
+                "kind": {
+                  "const": "expression"
+                },
+                "expr": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              }
+            }
+          ]
+        },
+        "purpose": {
+          "enum": ["mechanism", "sweep"]
+        }
+      }
+    },
+    "PointRef": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "bodyId", "pointId"],
+          "properties": {
+            "kind": {
+              "const": "bodyPoint"
+            },
+            "bodyId": {
+              "$ref": "#/$defs/Id"
+            },
+            "pointId": {
+              "$ref": "#/$defs/Id"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "primitiveId", "role"],
+          "properties": {
+            "kind": {
+              "const": "primitivePoint"
+            },
+            "primitiveId": {
+              "$ref": "#/$defs/Id"
+            },
+            "role": {
+              "enum": ["start", "end", "center", "mid", "at"]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "x", "y"],
+          "properties": {
+            "kind": {
+              "const": "world"
+            },
+            "x": {
+              "$ref": "#/$defs/Length"
+            },
+            "y": {
+              "$ref": "#/$defs/Length"
+            }
+          }
+        }
+      ]
+    },
+    "LineRef": {
+      "description": "A segment primitive used as a line.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "primitiveId"],
+      "properties": {
+        "kind": {
+          "const": "segment"
+        },
+        "primitiveId": {
+          "$ref": "#/$defs/Id"
+        }
+      }
+    },
+    "Target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "value"],
+      "properties": {
+        "op": {
+          "enum": [">=", "<=", "=="]
+        },
+        "value": {
+          "type": "number"
+        },
+        "tolerance": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "MeasurementCommon": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "hidden": {
+          "type": "boolean"
+        }
+      }
+    },
+    "Measurement": {
+      "description": "References may dangle after deletion; such measurements are reported as broken, not removed.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DistanceMeasurement"
+        },
+        {
+          "$ref": "#/$defs/DeltaMeasurement"
+        },
+        {
+          "$ref": "#/$defs/AngleMeasurement"
+        },
+        {
+          "$ref": "#/$defs/PositionMeasurement"
+        },
+        {
+          "$ref": "#/$defs/ClearanceMeasurement"
+        }
+      ]
+    },
+    "DistanceMeasurement": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/MeasurementCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "from", "to"],
+      "properties": {
+        "kind": {
+          "const": "distance"
+        },
+        "from": {
+          "$ref": "#/$defs/PointRef"
+        },
+        "to": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PointRef"
+            },
+            {
+              "$ref": "#/$defs/LineRef"
+            }
+          ]
+        }
+      }
+    },
+    "DeltaMeasurement": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/MeasurementCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "from", "to"],
+      "properties": {
+        "kind": {
+          "const": "delta"
+        },
+        "from": {
+          "$ref": "#/$defs/PointRef"
+        },
+        "to": {
+          "$ref": "#/$defs/PointRef"
+        }
+      }
+    },
+    "AngleMeasurement": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/MeasurementCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "between"],
+      "properties": {
+        "kind": {
+          "const": "angle"
+        },
+        "between": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "lineA", "lineB"],
+              "properties": {
+                "kind": {
+                  "const": "lines"
+                },
+                "lineA": {
+                  "$ref": "#/$defs/LineRef"
+                },
+                "lineB": {
+                  "$ref": "#/$defs/LineRef"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "vertex", "armA", "armB"],
+              "properties": {
+                "kind": {
+                  "const": "points"
+                },
+                "vertex": {
+                  "$ref": "#/$defs/PointRef"
+                },
+                "armA": {
+                  "$ref": "#/$defs/PointRef"
+                },
+                "armB": {
+                  "$ref": "#/$defs/PointRef"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "PositionMeasurement": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/MeasurementCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "point"],
+      "properties": {
+        "kind": {
+          "const": "position"
+        },
+        "point": {
+          "$ref": "#/$defs/PointRef"
+        }
+      }
+    },
+    "ClearanceMeasurement": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/MeasurementCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "bodyA", "bodyB", "strokeTolerance"],
+      "properties": {
+        "kind": {
+          "const": "clearance"
+        },
+        "bodyA": {
+          "$ref": "#/$defs/Id"
+        },
+        "bodyB": {
+          "$ref": "#/$defs/Id"
+        },
+        "strokeTolerance": {
+          "description": "Polyline simplification tolerance applied to freehand strokes (m).",
+          "$ref": "#/$defs/PositiveLength"
+        }
+      }
+    },
+    "Study": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "kind", "driverIds", "range", "steps", "measurementIds", "onInvalid"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "kind": {
+          "enum": ["sweep", "motion"]
+        },
+        "driverIds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "range": {
+          "description": "Range of the input parameter s.",
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "measurementIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "onInvalid": {
+          "enum": ["stop", "continue"]
+        }
+      }
+    },
+    "Underlay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source", "imageSize", "transform", "opacity", "locked", "hidden"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "source": {
+          "oneOf": [
+            {
+              "description": "Image stored in IndexedDB (working copy).",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "blobId", "mediaType"],
+              "properties": {
+                "kind": {
+                  "const": "blob"
+                },
+                "blobId": {
+                  "$ref": "#/$defs/Id"
+                },
+                "mediaType": {
+                  "enum": ["image/png", "image/jpeg", "image/webp"]
+                }
+              }
+            },
+            {
+              "description": "Image embedded as base64 (exported file).",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "mediaType", "data"],
+              "properties": {
+                "kind": {
+                  "const": "embedded"
+                },
+                "mediaType": {
+                  "enum": ["image/png", "image/jpeg", "image/webp"]
+                },
+                "data": {
+                  "type": "string",
+                  "contentEncoding": "base64"
+                }
+              }
+            }
+          ]
+        },
+        "imageSize": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["width", "height"],
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "transform": {
+          "description": "Image pixel (0,0) is the top-left corner; image y runs down. The transform places the image's top-left at (x, y), rotated by theta, with metresPerImagePx scale.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x", "y", "theta", "metresPerImagePx"],
+          "properties": {
+            "x": {
+              "$ref": "#/$defs/Length"
+            },
+            "y": {
+              "$ref": "#/$defs/Length"
+            },
+            "theta": {
+              "$ref": "#/$defs/Angle"
+            },
+            "metresPerImagePx": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "calibrated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ViewState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["center", "zoom"],
+      "properties": {
+        "center": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "zoom": {
+          "description": "Multiplier on the nominal scale (1 = 100%).",
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    }
+  }
+}

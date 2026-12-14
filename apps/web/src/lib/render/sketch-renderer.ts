@@ -1,0 +1,732 @@
+/**
+ * Canvas 2D renderer for the sketch (ADR-005): a scene layer (images, grid, ink, primitives,
+ * parts, measurements, study ghosts) redrawn on document/view changes, and an overlay layer
+ * (tool preview, snap marker) redrawn on every input frame. Paths are cached by immutable
+ * object; only entities in view (spatial index) are drawn, except parts being moved or swept,
+ * which are drawn from their local geometry at the displayed pose.
+ */
+
+import {
+  arcBox,
+  formatAngle,
+  formatLength,
+  isApproximate,
+  partBox,
+  pxPerMetre,
+  studyPoseAt,
+  worldToDeviceMatrix,
+  worldToScreen,
+  type Evaluated,
+  type Point,
+  type SceneIndex,
+  type SnapTarget,
+  type StudyResult,
+  type ToolPreview,
+  type ViewTransform,
+} from '@mechsketch/app-core';
+import type { Pose2, Primitive, ProjectDocument, Stroke, UnitSettings } from '@mechsketch/schema';
+import { inkOutline } from '@mechsketch/sketch';
+
+export interface Palette {
+  paper: string;
+  ink: string;
+  geom: string;
+  accent: string;
+  ok: string;
+  dim: string;
+  muted: string;
+  gridMinor: string;
+  gridMajor: string;
+}
+
+export function readPalette(el: Element): Palette {
+  const cs = getComputedStyle(el);
+  const v = (n: string, d: string) => cs.getPropertyValue(n).trim() || d;
+  return {
+    paper: v('--paper', '#f3f0e8'),
+    ink: v('--ink-stroke', '#34312c'),
+    geom: v('--ink', '#1f1d1a'),
+    accent: v('--accent', '#c8452c'),
+    ok: v('--ok', '#2f6b4f'),
+    dim: v('--dim', '#3d5a80'),
+    muted: v('--ink-3', '#7a7468'),
+    gridMinor: v('--grid-minor', 'rgba(31,29,26,0.05)'),
+    gridMajor: v('--grid-major', 'rgba(31,29,26,0.1)'),
+  };
+}
+
+const pathCache = new WeakMap<object, Path2D>();
+
+function outlinePath(flat: number[]): Path2D {
+  const p = new Path2D();
+  if (flat.length < 4) return p;
+  p.moveTo(flat[0]!, flat[1]!);
+  for (let i = 2; i < flat.length; i += 2) p.lineTo(flat[i]!, flat[i + 1]!);
+  p.closePath();
+  return p;
+}
+
+function strokePath(s: Stroke): Path2D {
+  let p = pathCache.get(s);
+  if (!p) {
+    p = outlinePath(inkOutline(s.samples, s.style.width));
+    pathCache.set(s, p);
+  }
+  return p;
+}
+
+/** World-space path for curves only (straight lines are drawn in device pixels; see drawEntity). */
+function primitivePath(p: Primitive & { kind: 'circle' | 'arc' }): Path2D {
+  let path = pathCache.get(p);
+  if (path) return path;
+  path = new Path2D();
+  if (p.kind === 'circle') {
+    path.moveTo(p.center.x + p.radius, p.center.y);
+    path.arc(p.center.x, p.center.y, p.radius, 0, 2 * Math.PI);
+  } else {
+    path.arc(p.center.x, p.center.y, p.radius, p.startAngle, p.startAngle + p.sweepAngle, p.sweepAngle < 0);
+  }
+  pathCache.set(p, path);
+  return path;
+}
+
+export function gridStep(view: ViewTransform, minPx = 16): number {
+  const k = pxPerMetre(view);
+  for (let e = -6; e < 6; e++) for (const m of [1, 2, 5]) if (m * 10 ** e * k >= minPx) return m * 10 ** e;
+  return 1e6;
+}
+
+function drawGrid(ctx: CanvasRenderingContext2D, v: ViewTransform, dpr: number, pal: Palette): void {
+  const step = gridStep(v);
+  const k = pxPerMetre(v);
+  const halfW = v.width / 2 / k;
+  const halfH = v.height / 2 / k;
+  const x0 = Math.floor((v.centerX - halfW) / step);
+  const x1 = Math.ceil((v.centerX + halfW) / step);
+  const y0 = Math.floor((v.centerY - halfH) / step);
+  const y1 = Math.ceil((v.centerY + halfH) / step);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.lineWidth = 1;
+  for (const major of [false, true]) {
+    ctx.strokeStyle = major ? pal.gridMajor : pal.gridMinor;
+    ctx.beginPath();
+    for (let i = x0; i <= x1; i++) {
+      if ((i % 5 === 0) !== major) continue;
+      const sx = Math.round(worldToScreen(v, i * step, 0).x) + 0.5;
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, v.height);
+    }
+    for (let j = y0; j <= y1; j++) {
+      if ((j % 5 === 0) !== major) continue;
+      const sy = Math.round(worldToScreen(v, 0, j * step).y) + 0.5;
+      ctx.moveTo(0, sy);
+      ctx.lineTo(v.width, sy);
+    }
+    ctx.stroke();
+  }
+}
+
+export interface SceneState {
+  /** Committed document (the index is synced to it). */
+  doc: ProjectDocument;
+  /** Document as displayed (drag and study poses applied). */
+  display: ProjectDocument;
+  index: SceneIndex;
+  view: ViewTransform;
+  dpr: number;
+  selection: ReadonlySet<string>;
+  hidden: ReadonlySet<string>;
+  palette: Palette;
+  images: ReadonlyMap<string, HTMLImageElement>;
+  evaluated: ReadonlyMap<string, Evaluated>;
+  /** Rotate handle and pivot of the single selected part (select tool only). */
+  handles: { pivot: Point; rotate: Point; bodyId: string } | null;
+  study: { result: StudyResult; index: number } | null;
+}
+
+function setWorld(ctx: CanvasRenderingContext2D, v: ViewTransform, dpr: number): void {
+  const [a, b, c, d, e, f] = worldToDeviceMatrix(v, dpr);
+  ctx.setTransform(a, b, c, d, e, f);
+}
+
+function drawEntity(
+  ctx: CanvasRenderingContext2D,
+  e: { kind: 'stroke'; value: Stroke } | { kind: 'primitive'; value: Primitive },
+  k: number,
+  pal: Palette,
+  sel: boolean,
+): void {
+  if (e.kind === 'stroke') {
+    const path = strokePath(e.value);
+    if (sel) {
+      ctx.strokeStyle = pal.accent;
+      ctx.lineWidth = 3 / k;
+      ctx.globalAlpha *= 0.35;
+      ctx.stroke(path);
+      ctx.globalAlpha /= 0.35;
+    }
+    ctx.fillStyle = sel ? pal.accent : e.value.style.color || pal.ink;
+    ctx.fill(path);
+    return;
+  }
+  const p = e.value;
+  ctx.strokeStyle = sel ? pal.accent : pal.geom;
+  ctx.fillStyle = sel ? pal.accent : pal.geom;
+  const width = (sel ? 2.5 : 1.5) / k;
+  if (p.kind === 'circle' || p.kind === 'arc') {
+    ctx.lineWidth = width;
+    ctx.stroke(primitivePath(p));
+  }
+  // Straight lines, dots and the centre cross are drawn in device pixels. WebKit (iPhone, iPad,
+  // Safari) drops single straight segments stroked in metre-sized coordinates under a large
+  // transform; the in-progress preview, already in pixels, was unaffected. Curves and ink fills in
+  // world units render correctly everywhere, so they stay as they are.
+  const M = ctx.getTransform();
+  const scale = Math.hypot(M.a, M.b);
+  const dev = (x: number, y: number) => ({ x: M.a * x + M.c * y + M.e, y: M.b * x + M.d * y + M.f });
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.lineWidth = width * scale;
+  const line = (pts: Point[], closed = false) => {
+    ctx.beginPath();
+    pts.forEach((q, i) => {
+      const d = dev(q.x, q.y);
+      if (i) ctx.lineTo(d.x, d.y);
+      else ctx.moveTo(d.x, d.y);
+    });
+    if (closed) ctx.closePath();
+    ctx.stroke();
+  };
+  const dot = (q: Point) => {
+    const d = dev(q.x, q.y);
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, ((sel ? 3 : 2) / k) * scale, 0, 2 * Math.PI);
+    ctx.fill();
+  };
+  if (p.kind === 'segment') {
+    line([p.start, p.end]);
+    dot(p.start);
+    dot(p.end);
+  } else if (p.kind === 'polyline') {
+    line(p.points, p.closed);
+  } else if (p.kind === 'point') {
+    dot(p.at);
+  } else {
+    const cs = 4 / k;
+    ctx.lineWidth = (1 / k) * scale;
+    const c = p.center;
+    line([
+      { x: c.x - cs, y: c.y },
+      { x: c.x + cs, y: c.y },
+    ]);
+    line([
+      { x: c.x, y: c.y - cs },
+      { x: c.x, y: c.y + cs },
+    ]);
+  }
+  ctx.restore();
+}
+
+/** Draw a part's own (local) geometry at `pose`. */
+function drawPartAt(
+  ctx: CanvasRenderingContext2D,
+  d: ProjectDocument,
+  bodyId: string,
+  pose: Pose2,
+  k: number,
+  pal: Palette,
+  sel: boolean,
+): void {
+  ctx.save();
+  const c = Math.cos(pose.theta);
+  const s = Math.sin(pose.theta);
+  ctx.transform(c, s, -s, c, pose.x, pose.y);
+  for (const value of d.sketch.strokes)
+    if (value.ownerBodyId === bodyId) drawEntity(ctx, { kind: 'stroke', value }, k, pal, sel);
+  for (const value of d.sketch.primitives)
+    if (value.ownerBodyId === bodyId) drawEntity(ctx, { kind: 'primitive', value }, k, pal, sel);
+  ctx.restore();
+}
+
+export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number {
+  placed = [];
+  const { view: v, dpr, palette: pal, display } = s;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = pal.paper;
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+
+  // Images under everything.
+  for (const u of display.underlays) {
+    if (u.hidden || u.source.kind !== 'blob') continue;
+    const img = s.images.get(u.source.blobId);
+    if (!img) continue;
+    setWorld(ctx, v, dpr);
+    const t = u.transform;
+    ctx.translate(t.x, t.y);
+    ctx.rotate(t.theta);
+    ctx.scale(t.metresPerImagePx, -t.metresPerImagePx);
+    ctx.globalAlpha = u.opacity;
+    ctx.drawImage(img, 0, 0);
+    ctx.globalAlpha = 1;
+    if (s.selection.has(u.id)) {
+      ctx.strokeStyle = pal.accent;
+      ctx.lineWidth = 2 / (t.metresPerImagePx * pxPerMetre(v));
+      ctx.setLineDash([6 / (t.metresPerImagePx * pxPerMetre(v))]);
+      ctx.strokeRect(0, 0, u.imageSize.width, u.imageSize.height);
+      ctx.setLineDash([]);
+    }
+  }
+
+  drawGrid(ctx, v, dpr, pal);
+
+  const k = pxPerMetre(v);
+  const pad = 8 / k;
+  const committedPose = new Map(s.doc.model.bodies.map((b) => [b.id, b.pose]));
+  const moved = new Map<string, Pose2>();
+  for (const b of display.model.bodies) if (committedPose.get(b.id) !== b.pose) moved.set(b.id, b.pose);
+  const selectedParts = new Set(display.model.bodies.filter((b) => s.selection.has(b.id)).map((b) => b.id));
+
+  const ids = s.index.query({
+    minX: v.centerX - v.width / 2 / k - pad,
+    minY: v.centerY - v.height / 2 / k - pad,
+    maxX: v.centerX + v.width / 2 / k + pad,
+    maxY: v.centerY + v.height / 2 / k + pad,
+  });
+  setWorld(ctx, v, dpr);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Study ghosts: the swept part at the neighbouring samples, and the trace of its origin.
+  const st = s.study;
+  if (st?.result.bodyId) {
+    const r = st.result;
+    ctx.globalAlpha = 0.18;
+    for (const j of [st.index - 1, st.index + 1]) {
+      const p = studyPoseAt(r, j);
+      if (p) drawPartAt(ctx, display, r.bodyId!, p, k, pal, false);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  let drawn = 0;
+  for (const id of ids) {
+    if (s.hidden.has(id)) continue;
+    const owner = s.index.owner(id);
+    if (owner && moved.has(owner)) continue;
+    const ent = s.index.entity(id);
+    if (!ent) continue;
+    drawEntity(ctx, ent, k, pal, s.selection.has(id) || (!!owner && selectedParts.has(owner)));
+    drawn++;
+  }
+  for (const [bodyId, pose] of moved)
+    drawPartAt(ctx, display, bodyId, pose, k, pal, selectedParts.has(bodyId));
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const scr = (p: Point) => worldToScreen(v, p.x, p.y);
+
+  if (st?.result.bodyId) {
+    const pts = st.result.poses.filter((p): p is Pose2 => !!p).map((p) => scr(p));
+    ctx.strokeStyle = pal.dim;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 4]);
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Selected parts: dashed bounds.
+  for (const id of selectedParts) {
+    const b = partBox(display, id);
+    if (!(b.minX <= b.maxX)) continue;
+    const a = scr({ x: b.minX, y: b.maxY });
+    const c = scr({ x: b.maxX, y: b.minY });
+    ctx.strokeStyle = pal.accent;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.strokeRect(a.x - 6.5, a.y - 6.5, c.x - a.x + 13, c.y - a.y + 13);
+    ctx.setLineDash([]);
+  }
+  if (s.handles) {
+    const p = scr(s.handles.pivot);
+    const r = scr(s.handles.rotate);
+    ctx.strokeStyle = pal.accent;
+    ctx.fillStyle = pal.paper;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(r.x, r.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, 9, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, 4, -Math.PI * 0.9, Math.PI * 0.5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(p.x - 7, p.y);
+    ctx.lineTo(p.x + 7, p.y);
+    ctx.moveTo(p.x, p.y - 7);
+    ctx.lineTo(p.x, p.y + 7);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 3.5, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
+
+  drawMeasurements(ctx, s);
+
+  // Minimum clearance over the study.
+  if (st?.result.minClearance) {
+    const mc = st.result.minClearance;
+    const e = st.result.probes.get(mc.measurementId)?.[mc.index];
+    if (e?.value?.kind === 'clearance') {
+      const a = scr(e.value.result.a);
+      const b = scr(e.value.result.b);
+      ctx.strokeStyle = pal.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      for (const q of [a, b]) {
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, 4, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+      const text = mc.overlap
+        ? 'min: overlap'
+        : `min ${formatLength(mc.value, display.units, { approximate: isApproximate(display) })}`;
+      label(ctx, text, (a.x + b.x) / 2 + 10, (a.y + b.y) / 2 + 14, pal.accent, pal);
+    }
+  }
+  return drawn;
+}
+
+/** Label boxes already drawn this frame, so later labels can step aside instead of overlapping. */
+let placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+const LABEL_H = 20;
+const NUDGES = [0, 22, -22, 44, -44, 66];
+
+function label(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  color: string,
+  pal: Palette,
+  center = false,
+): void {
+  ctx.font = '600 12px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+  const w = ctx.measureText(text).width + 10;
+  const x0 = center ? x - w / 2 : x;
+  const clash = (yy: number) =>
+    placed.some(
+      (b) => x0 < b.x1 + 2 && x0 + w > b.x0 - 2 && yy - LABEL_H / 2 < b.y1 + 2 && yy + LABEL_H / 2 > b.y0 - 2,
+    );
+  const dy = NUDGES.find((n) => !clash(y + n)) ?? 0;
+  y += dy;
+  placed.push({ x0, y0: y - LABEL_H / 2, x1: x0 + w, y1: y + LABEL_H / 2 });
+  ctx.fillStyle = pal.paper;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x0, y - LABEL_H / 2, w, LABEL_H, 4);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x0 + 5, y + 0.5);
+}
+
+function drawMeasurements(ctx: CanvasRenderingContext2D, s: SceneState): void {
+  const { view: v, palette: pal, display } = s;
+  const approx = isApproximate(display);
+  const L = (m: number) => formatLength(m, display.units, { approximate: approx });
+  const scr = (p: Point) => worldToScreen(v, p.x, p.y);
+  for (const m of display.measurements) {
+    if (m.hidden) continue;
+    const e = s.evaluated.get(m.id);
+    if (!e?.value) continue;
+    const sel = s.selection.has(m.id);
+    const color = sel
+      ? pal.accent
+      : e.status === 'fail'
+        ? pal.accent
+        : e.status === 'pass'
+          ? pal.ok
+          : pal.dim;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = sel ? 2 : 1.25;
+    const val = e.value;
+    const mark = e.status === 'fail' ? ' ✕' : e.status === 'pass' ? ' ✓' : '';
+    switch (val.kind) {
+      case 'distance': {
+        const a = scr(val.from);
+        const b = scr(val.to);
+        if (val.toLine) {
+          // Extension of the target line to the foot of the perpendicular, dashed.
+          const la = scr(val.toLine.a);
+          const lb = scr(val.toLine.b);
+          const near = Math.hypot(la.x - b.x, la.y - b.y) < Math.hypot(lb.x - b.x, lb.y - b.y) ? la : lb;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(near.x, near.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        dimLine(ctx, a, b);
+        const nx = -(b.y - a.y);
+        const ny = b.x - a.x;
+        const nl = Math.hypot(nx, ny) || 1;
+        label(
+          ctx,
+          `${L(val.value)}${mark}`,
+          (a.x + b.x) / 2 + (nx / nl) * 14,
+          (a.y + b.y) / 2 + (ny / nl) * 14,
+          color,
+          pal,
+          true,
+        );
+        break;
+      }
+      case 'delta': {
+        const a = scr(val.from);
+        const b = scr(val.to);
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        label(ctx, `Δx ${L(val.dx)}`, (a.x + b.x) / 2, a.y + (b.y < a.y ? 14 : -14), color, pal, true);
+        label(ctx, `Δy ${L(val.dy)}`, b.x + 8, (a.y + b.y) / 2, color, pal);
+        break;
+      }
+      case 'angle': {
+        const c = scr(val.vertex);
+        const ra = scr(val.rayA);
+        const rb = scr(val.rayB);
+        const a0 = Math.atan2(ra.y - c.y, ra.x - c.x);
+        const a1 = Math.atan2(rb.y - c.y, rb.x - c.x);
+        let d = a1 - a0;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, 26, a0, a0 + d, d < 0);
+        ctx.stroke();
+        const mid = a0 + d / 2;
+        label(
+          ctx,
+          `${formatAngle(val.value, display.units)}${mark}`,
+          c.x + 42 * Math.cos(mid),
+          c.y + 42 * Math.sin(mid),
+          color,
+          pal,
+          true,
+        );
+        break;
+      }
+      case 'position': {
+        const p = scr({ x: val.x, y: val.y });
+        ctx.beginPath();
+        ctx.moveTo(p.x - 6, p.y);
+        ctx.lineTo(p.x + 6, p.y);
+        ctx.moveTo(p.x, p.y - 6);
+        ctx.lineTo(p.x, p.y + 6);
+        ctx.stroke();
+        label(ctx, `${L(val.x)}, ${L(val.y)}`, p.x + 10, p.y - 12, color, pal);
+        break;
+      }
+      case 'clearance': {
+        const a = scr(val.result.a);
+        const b = scr(val.result.b);
+        ctx.setLineDash([3, 3]);
+        dimLine(ctx, a, b);
+        ctx.setLineDash([]);
+        const text = val.result.overlap ? `overlap${mark}` : `${L(val.value)}${mark}`;
+        label(
+          ctx,
+          text,
+          (a.x + b.x) / 2 + 10,
+          (a.y + b.y) / 2 - 14,
+          val.result.overlap ? pal.accent : color,
+          pal,
+        );
+        break;
+      }
+    }
+  }
+}
+
+function dimLine(ctx: CanvasRenderingContext2D, a: Point, b: Point): void {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const l = Math.hypot(dx, dy) || 1;
+  const nx = (-dy / l) * 5;
+  const ny = (dx / l) * 5;
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.moveTo(a.x - nx, a.y - ny);
+  ctx.lineTo(a.x + nx, a.y + ny);
+  ctx.moveTo(b.x - nx, b.y - ny);
+  ctx.lineTo(b.x + nx, b.y + ny);
+  ctx.stroke();
+}
+
+export interface OverlayState {
+  view: ViewTransform;
+  dpr: number;
+  preview: ToolPreview | null;
+  snap: SnapTarget | null;
+  palette: Palette;
+  units: UnitSettings;
+  doc: Pick<ProjectDocument, 'scale'>;
+}
+
+export function drawOverlay(ctx: CanvasRenderingContext2D, o: OverlayState): void {
+  const { view: v, dpr, palette: pal } = o;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  const k = pxPerMetre(v);
+  const approx = isApproximate(o.doc);
+  const len = (m: number) => formatLength(m, o.units, { approximate: approx });
+  const scr = (x: number, y: number) => worldToScreen(v, x, y);
+  const p = o.preview;
+  if (p) {
+    if (p.kind === 'ink') {
+      setWorld(ctx, v, dpr);
+      ctx.fillStyle = pal.ink;
+      ctx.fill(outlinePath(inkOutline(p.samples, p.width, false)));
+    } else {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.strokeStyle = pal.accent;
+      ctx.fillStyle = pal.accent;
+      ctx.lineWidth = 1.5;
+      ctx.lineCap = 'round';
+      if (p.kind === 'segment') {
+        const a = scr(p.start.x, p.start.y);
+        const b = scr(p.end.x, p.end.y);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        for (const q of [a, b]) {
+          ctx.beginPath();
+          ctx.arc(q.x, q.y, 3, 0, 2 * Math.PI);
+          ctx.fill();
+        }
+        const Ln = Math.hypot(p.end.x - p.start.x, p.end.y - p.start.y);
+        if (Ln > 0) label(ctx, len(Ln), b.x + 12, b.y - 14, pal.accent, pal);
+      } else if (p.kind === 'circle' || p.kind === 'arc') {
+        const c = scr(p.center.x, p.center.y);
+        const r = p.radius * k;
+        const start = p.kind === 'arc' ? p.startAngle : 0;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(c.x, c.y);
+        ctx.lineTo(c.x + r * Math.cos(start), c.y - r * Math.sin(start));
+        if (p.kind === 'arc' && p.stage === 2) {
+          const end = start + p.sweep;
+          ctx.moveTo(c.x, c.y);
+          ctx.lineTo(c.x + r * Math.cos(end), c.y - r * Math.sin(end));
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        if (p.kind === 'circle') ctx.arc(c.x, c.y, r, 0, 2 * Math.PI);
+        else if (p.stage === 2) ctx.arc(c.x, c.y, r, -start, -(start + p.sweep), p.sweep > 0);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, 3, 0, 2 * Math.PI);
+        ctx.fill();
+        if (p.radius > 0) {
+          const box = p.kind === 'arc' && p.stage === 2 ? arcBox(p.center, p.radius, start, p.sweep) : null;
+          const lx = box ? worldToScreen(v, box.maxX, 0).x : c.x + r * Math.cos(start);
+          const ly = c.y - r * Math.sin(start);
+          label(ctx, `R ${len(p.radius)}`, lx + 12, ly - 14, pal.accent, pal);
+        }
+      } else if (p.kind === 'erase') {
+        const c = scr(p.at.x, p.at.y);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, p.radius * k, 0, 2 * Math.PI);
+        ctx.stroke();
+      } else if (p.kind === 'marquee') {
+        const a = scr(p.a.x, p.a.y);
+        const b = scr(p.b.x, p.b.y);
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(
+          Math.min(a.x, b.x) + 0.5,
+          Math.min(a.y, b.y) + 0.5,
+          Math.abs(b.x - a.x),
+          Math.abs(b.y - a.y),
+        );
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 0.06;
+        ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+        ctx.globalAlpha = 1;
+      } else if (p.kind === 'picks') {
+        for (const l of p.lines) {
+          const a = scr(l.a.x, l.a.y);
+          const b = scr(l.b.x, l.b.y);
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+        ctx.lineWidth = 1.5;
+        if (p.rubber) {
+          const a = scr(p.rubber.a.x, p.rubber.a.y);
+          const b = scr(p.rubber.b.x, p.rubber.b.y);
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        for (const q of p.points) {
+          const s = scr(q.x, q.y);
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, 5, 0, 2 * Math.PI);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, 1.5, 0, 2 * Math.PI);
+          ctx.fill();
+        }
+      }
+    }
+  }
+  if (o.snap) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const s = scr(o.snap.point.x, o.snap.point.y);
+    ctx.strokeStyle = pal.accent;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    if (o.snap.kind === 'endpoint') ctx.rect(s.x - 5, s.y - 5, 10, 10);
+    else if (o.snap.kind === 'midpoint') {
+      ctx.moveTo(s.x, s.y - 6);
+      ctx.lineTo(s.x + 6, s.y + 5);
+      ctx.lineTo(s.x - 6, s.y + 5);
+      ctx.closePath();
+    } else ctx.arc(s.x, s.y, 6, 0, 2 * Math.PI);
+    ctx.stroke();
+  }
+}
+
+export function sizeCanvas(c: HTMLCanvasElement, w: number, h: number, dpr: number): boolean {
+  const W = Math.max(1, Math.round(w * dpr));
+  const H = Math.max(1, Math.round(h * dpr));
+  if (c.width === W && c.height === H) return false;
+  c.width = W;
+  c.height = H;
+  return true;
+}

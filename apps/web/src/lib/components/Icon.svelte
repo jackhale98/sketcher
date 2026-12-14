@@ -1,0 +1,47 @@
+<script lang="ts" module>
+  // Line icons, 24×24 viewBox, drawn with currentColor. Own set: no icon dependency.
+  export const ICONS = {
+    select: 'M5 3l13 8-6 1.5L9.5 19z',
+    pen: 'M4 20c3-1 5-3 7-6s4-7 6-9c1-1 3 0 2 2-2 3-6 6-9 9-2 2-4 3-6 4z',
+    line: 'M5 19L19 5',
+    circle: 'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
+    arc: 'M4 19A15 15 0 0 1 19 4',
+    erase: 'M8 20h12M4.5 14.5l8-8a2 2 0 0 1 3 0l3 3a2 2 0 0 1 0 3l-6.5 6.5H9z',
+    calibrate: 'M3 15l12-12 6 6-12 12zM7 11l2 2M10 8l2 2M13 5l2 2',
+    undo: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+    redo: 'M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
+    fit: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
+    menu: 'M4 7h16M4 12h16M4 17h16',
+    trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
+    close: 'M6 6l12 12M18 6L6 18',
+    plus: 'M12 5v14M5 12h14',
+    minus: 'M5 12h14',
+    measure: 'M3 12h18M3 8v8M21 8v8M6.5 10L4 12l2.5 2M17.5 10L20 12l-2.5 2',
+    pick: 'M12 3v4M12 17v4M3 12h4M17 12h4M12 9a3 3 0 1 0 0.01 0z',
+    list: 'M8 6h12M8 12h12M8 18h12M4 6h0.01M4 12h0.01M4 18h0.01',
+    part: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',
+    image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h0.01',
+    play: 'M8 5l11 7-11 7z',
+    prev: 'M15 6l-6 6 6 6',
+    next: 'M9 6l6 6-6 6',
+  } as const;
+  export type IconName = keyof typeof ICONS;
+</script>
+
+<script lang="ts">
+  let { name, size = 22 }: { name: IconName; size?: number } = $props();
+</script>
+
+<svg
+  viewBox="0 0 24 24"
+  width={size}
+  height={size}
+  fill="none"
+  stroke="currentColor"
+  stroke-width="1.7"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+>
+  <path d={ICONS[name]} />
+</svg>

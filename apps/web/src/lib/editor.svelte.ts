@@ -1,0 +1,812 @@
+/**
+ * Editor state for the sketch view. Owns the history, spatial index, active tool, view,
+ * selection, studies and autosave; the document itself lives in app-core's History (single
+ * source of truth). UI components read reactive fields and call methods; they contain no geometry.
+ */
+
+import {
+  AutosaveScheduler,
+  bodyById,
+  calibrateUnderlayCommand,
+  createDocument,
+  createSweepCommand,
+  createTool,
+  DEFAULT_SNAP,
+  deletionClosure,
+  dissolvePartCommand,
+  entityBox,
+  entities,
+  evaluateAll,
+  evaluateStudy,
+  fitBox,
+  History,
+  InputRouter,
+  makePartCommand,
+  MeasureTool,
+  newUnderlay,
+  panBy,
+  partPivot,
+  PickTool,
+  pointInUnderlay,
+  rotatePoseAbout,
+  scaleView,
+  SceneIndex,
+  screenToWorld,
+  studyPoseAt,
+  unionBox,
+  withPoses,
+  worldEntity,
+  zoomAbout,
+  EMPTY_BOX,
+  type CalibrationRequest,
+  type Change,
+  type Command,
+  type Evaluated,
+  type FingerMode,
+  type MeasureMode,
+  type NewDocumentOptions,
+  type Point,
+  type PointerSample,
+  type Readout,
+  type SaveStatus,
+  type SnapSettings,
+  type StudyResult,
+  type SweepSpec,
+  type Tool,
+  type ToolContext,
+  type ToolName,
+  type ViewTransform,
+  type WorldSample,
+  ulid,
+} from '@mechsketch/app-core';
+import type { Measurement, Pose2, ProjectDocument, Underlay, UnitSettings } from '@mechsketch/schema';
+import { requestPersistence, Store, type DocSummary } from './persist/db.ts';
+
+export interface Prefs {
+  snap: SnapSettings;
+  fingerMode: FingerMode;
+  /** 'strokeEnd' suits E Ink: readouts update when a gesture ends (plan §13.1). */
+  readoutTiming: 'live' | 'strokeEnd';
+  inkWidthPx: number;
+}
+
+export const DEFAULT_PREFS: Prefs = {
+  snap: DEFAULT_SNAP,
+  fingerMode: 'auto',
+  readoutTiming: 'live',
+  inkWidthPx: 2,
+};
+
+export const TOOL_HINTS: Record<ToolName, string> = {
+  select: 'Tap to select · drag a part to move it · drag a box around items',
+  pen: 'Draw freehand',
+  line: 'Drag a line, or tap two points',
+  circle: 'Drag from the centre out',
+  arc: 'Drag from the centre to the start point',
+  erase: 'Drag over ink or geometry to erase',
+  measure: 'Tap points to pin a measurement',
+  calibrate: 'Tap a line or stroke of known length, or draw one',
+  pick: 'Tap a point',
+};
+
+export type PanelTab = 'measurements' | 'studies' | 'images';
+
+const EMPTY: ReadonlySet<string> = new Set();
+
+export interface ImageCalibration {
+  underlayId: string;
+  a: Point;
+  b: Point;
+  currentLength: number;
+}
+
+export class Editor {
+  doc = $state.raw<ProjectDocument>(createDocument());
+  view = $state.raw<ViewTransform>({
+    centerX: 0,
+    centerY: 0,
+    zoom: 1,
+    metresPerCssPx: 0.00025,
+    width: 0,
+    height: 0,
+  });
+  toolName = $state<ToolName>('pen');
+  measureMode = $state<MeasureMode>('distance');
+  selection = $state.raw<ReadonlySet<string>>(EMPTY);
+  /** Bumped whenever the tool preview changes, to redraw the overlay. */
+  overlayTick = $state(0);
+  readout = $state.raw<Readout | null>(null);
+  lastReadout = $state.raw<Readout | null>(null);
+  hint = $state(TOOL_HINTS.pen);
+  canUndo = $state(false);
+  canRedo = $state(false);
+  undoLabel = $state<string | null>(null);
+  redoLabel = $state<string | null>(null);
+  saveStatus = $state<SaveStatus | 'unavailable'>('saved');
+  saveError = $state<string | null>(null);
+  notice = $state<string | null>(null);
+  pendingCalibration = $state.raw<CalibrationRequest | null>(null);
+  pendingImageCalibration = $state.raw<ImageCalibration | null>(null);
+  prefs = $state<Prefs>(structuredClone(DEFAULT_PREFS));
+  ready = $state(false);
+  /** Ids hidden while a tool runs (eraser preview). */
+  hidden = $state.raw<ReadonlySet<string>>(EMPTY);
+  /** Part being dragged, and image being dragged (not yet committed). */
+  posePreview = $state.raw<{ bodyId: string; pose: Pose2 } | null>(null);
+  underlayPreview = $state.raw<Underlay | null>(null);
+  /** User-set rotation centres per part (session only). */
+  pivots = $state.raw<ReadonlyMap<string, Point>>(new Map());
+  panel = $state<PanelTab | null>(null);
+  sweepFor = $state<string | null>(null);
+  activeStudyId = $state<string | null>(null);
+  studyResult = $state.raw<StudyResult | null>(null);
+  studyIndex = $state(0);
+  /** Loaded underlay images by blob id. */
+  images = $state.raw<ReadonlyMap<string, HTMLImageElement>>(new Map());
+
+  /** The document as displayed: committed state plus drag previews and the study sample pose. */
+  displayDoc = $derived.by(() => {
+    let d = this.doc;
+    const poses = new Map<string, Pose2>();
+    const r = this.studyResult;
+    if (r?.bodyId) {
+      const p = studyPoseAt(r, this.studyIndex);
+      if (p) poses.set(r.bodyId, p);
+    }
+    if (this.posePreview) poses.set(this.posePreview.bodyId, this.posePreview.pose);
+    d = withPoses(d, poses);
+    const u = this.underlayPreview;
+    if (u) d = { ...d, underlays: d.underlays.map((x) => (x.id === u.id ? u : x)) };
+    return d;
+  });
+
+  /** Measurement values for the displayed document. */
+  evaluated = $derived.by((): Map<string, Evaluated> => evaluateAll(this.displayDoc));
+
+  readonly index = new SceneIndex();
+  readonly router: InputRouter;
+  tool: Tool = createTool('pen');
+  private history = new History(this.doc);
+  private store = new Store();
+  private autosave: AutosaveScheduler<ProjectDocument>;
+  private persisted = false;
+  private loadingImages = new Set<string>();
+
+  constructor() {
+    this.index.sync(this.doc);
+    this.autosave = new AutosaveScheduler<ProjectDocument>(
+      async (doc) => {
+        await this.store.save(doc);
+        if (!this.persisted) this.persisted = await requestPersistence();
+      },
+      (s) => {
+        this.saveStatus = s;
+        this.saveError = s === 'error' ? describeError(this.autosave?.lastError) : null;
+      },
+    );
+    this.router = new InputRouter({
+      toolDown: (p) => this.toolEvent(() => this.tool.down(this.ctx(), this.world(p))),
+      toolMove: (ps) =>
+        this.toolEvent(() =>
+          this.tool.move(
+            this.ctx(),
+            ps.map((p) => this.world(p)),
+          ),
+        ),
+      toolUp: (p, reason) =>
+        this.toolEvent(() => {
+          const r = this.tool.readout;
+          this.tool.up(this.ctx(), p ? this.world(p) : null, reason);
+          const after = this.tool.readout;
+          if (after || r) this.lastReadout = after ?? r;
+        }),
+      toolAbort: () => this.toolEvent(() => this.tool.abort(this.ctx())),
+      hover: (p) => this.toolEvent(() => this.tool.hover(this.ctx(), this.world(p))),
+      pan: (dx, dy) => this.setView(panBy(this.view, dx, dy)),
+      zoom: (f, cx, cy) => this.setView(zoomAbout(this.view, cx, cy, f)),
+      wantsTap: () => this.tool.wantsTap,
+    });
+  }
+
+  // ---------- lifecycle ----------
+
+  async init(): Promise<void> {
+    if (!this.store.available) {
+      this.saveStatus = 'unavailable';
+      this.ready = true;
+      return;
+    }
+    try {
+      await this.store.open();
+      const prefs = await this.store.getPrefs<Prefs>();
+      if (prefs)
+        this.prefs = {
+          ...structuredClone(DEFAULT_PREFS),
+          ...prefs,
+          snap: { ...DEFAULT_SNAP, ...prefs.snap },
+        };
+      this.router.fingerMode = this.prefs.fingerMode;
+      const loaded = await this.store.loadCurrent();
+      if (loaded) {
+        this.resetTo(loaded.doc);
+        if (loaded.recovered) {
+          this.notice =
+            loaded.recovered.from === 'snapshot'
+              ? `The saved sketch could not be read, so an earlier copy from ${new Date(loaded.recovered.snapshotAt!).toLocaleString()} was opened. The unreadable copy is kept.`
+              : 'The saved sketch could not be read, and there was no earlier copy, so a new sketch was started. The unreadable copy is kept.';
+          this.autosave.schedule(this.docForSave());
+        }
+      } else {
+        this.autosave.schedule(this.docForSave());
+      }
+    } catch (e) {
+      this.saveStatus = 'unavailable';
+      this.saveError = describeError(e);
+    }
+    this.ready = true;
+  }
+
+  flush(): Promise<void> {
+    if (this.saveStatus === 'unavailable') return Promise.resolve();
+    return this.autosave.flush();
+  }
+
+  interrupt(): void {
+    this.router.interrupt();
+    void this.flush();
+  }
+
+  // ---------- view ----------
+
+  resize(width: number, height: number): void {
+    this.view = { ...this.view, width, height };
+  }
+
+  setView(v: ViewTransform): void {
+    this.view = v;
+    this.scheduleSave();
+  }
+
+  zoomBy(factor: number, cx = this.view.width / 2, cy = this.view.height / 2): void {
+    this.setView(zoomAbout(this.view, cx, cy, factor));
+  }
+
+  resetZoom(): void {
+    this.setView({ ...this.view, zoom: 1 });
+  }
+
+  fit(): void {
+    let box = EMPTY_BOX;
+    for (const e of entities(this.doc)) box = unionBox(box, entityBox(worldEntity(this.doc, e)));
+    if (!(box.minX <= box.maxX)) {
+      this.setView({ ...this.view, centerX: 0, centerY: 0, zoom: 1 });
+      return;
+    }
+    const pad = 0.05 * Math.max(box.maxX - box.minX, box.maxY - box.minY, 1e-6);
+    const v = fitBox(
+      this.view,
+      { minX: box.minX - pad, minY: box.minY - pad, maxX: box.maxX + pad, maxY: box.maxY + pad },
+      32,
+    );
+    this.setView({ ...v, zoom: Math.min(v.zoom, 8) });
+  }
+
+  get zoomPercent(): number {
+    return Math.round(this.view.zoom * 100);
+  }
+
+  // ---------- tools ----------
+
+  setTool(name: ToolName): void {
+    if (name === 'pick') return;
+    this.useTool(name === 'measure' ? new MeasureTool(this.measureMode) : createTool(name));
+  }
+
+  private useTool(t: Tool): void {
+    if (this.router.toolActive) this.router.interrupt();
+    this.tool.escape(this.ctx());
+    this.tool = t;
+    this.toolName = t.name;
+    this.readout = null;
+    this.hidden = EMPTY;
+    this.posePreview = null;
+    this.underlayPreview = null;
+    this.syncTool();
+  }
+
+  setMeasureMode(mode: MeasureMode): void {
+    this.measureMode = mode;
+    if (this.tool instanceof MeasureTool) {
+      this.tool.setMode(mode);
+      this.syncTool();
+    } else this.setTool('measure');
+  }
+
+  escape(): void {
+    if (this.tool.preview || this.tool.name === 'pick') {
+      this.tool.escape(this.ctx());
+      if (this.tool.name === 'pick') this.setTool('select');
+      else this.syncTool();
+    } else if (this.selection.size) {
+      this.selection = EMPTY;
+    }
+  }
+
+  private toolEvent(fn: () => void): void {
+    fn();
+    this.syncTool();
+  }
+
+  private syncTool(): void {
+    this.hidden = this.tool.hidden;
+    this.readout = this.tool.readout;
+    if (this.posePreview !== this.tool.posePreview) this.posePreview = this.tool.posePreview;
+    if (this.underlayPreview !== this.tool.underlayPreview) this.underlayPreview = this.tool.underlayPreview;
+    const p = this.tool.preview;
+    if (this.tool.prompt) this.hint = this.tool.prompt;
+    else if (this.toolName === 'arc')
+      this.hint =
+        p?.kind === 'arc' && p.stage === 2
+          ? 'Move round to set the sweep · tap to finish · Esc cancels'
+          : TOOL_HINTS.arc;
+    else if (this.toolName === 'line')
+      this.hint = p && !this.router.toolActive ? 'Tap the end point · Esc cancels' : TOOL_HINTS.line;
+    else this.hint = TOOL_HINTS[this.toolName];
+    this.overlayTick++;
+  }
+
+  private world(p: PointerSample): WorldSample {
+    const w = screenToWorld(this.view, p.x, p.y);
+    return { ...p, wx: w.x, wy: w.y };
+  }
+
+  ctx(): ToolContext {
+    return {
+      doc: this.doc,
+      index: this.index,
+      view: this.view,
+      snap: this.prefs.snap,
+      selection: this.selection,
+      inkWidthPx: this.prefs.inkWidthPx,
+      inkColor: '#34312c',
+      commit: (cmd, label) => this.execute(cmd, label),
+      select: (ids, mode) => this.select(ids, mode),
+      requestCalibration: (req) => (this.pendingCalibration = req),
+      pivotFor: (id) => this.pivotFor(id),
+      setPivot: (id, p) => this.setPivot(id, p),
+    };
+  }
+
+  pivotFor(bodyId: string): Point {
+    return this.pivots.get(bodyId) ?? partPivot(this.displayDoc, bodyId);
+  }
+
+  setPivot(bodyId: string, p: Point): void {
+    this.pivots = new Map(this.pivots).set(bodyId, p);
+  }
+
+  // ---------- document changes ----------
+
+  execute(cmd: Command, label: string): boolean {
+    try {
+      this.applyChange(this.history.execute(cmd, label));
+      return true;
+    } catch (e) {
+      this.notice = `Could not ${label.toLowerCase()}: ${describeError(e)}`;
+      return false;
+    }
+  }
+
+  undo(): void {
+    if (this.router.toolActive) return;
+    this.tool.escape(this.ctx());
+    const c = this.history.undo();
+    if (c) this.applyChange(c);
+  }
+
+  redo(): void {
+    if (this.router.toolActive) return;
+    const c = this.history.redo();
+    if (c) this.applyChange(c);
+  }
+
+  private applyChange(c: Change): void {
+    if (c.viewHint) this.view = scaleView(this.view, c.viewHint.origin, c.viewHint.factor);
+    if (this.view.metresPerCssPx !== c.doc.scale.nominalMetresPerCssPx) {
+      this.view = { ...this.view, metresPerCssPx: c.doc.scale.nominalMetresPerCssPx };
+    }
+    this.doc = c.doc;
+    this.index.sync(c.doc);
+    if (this.selection.size) {
+      const alive = new Set([...this.selection].filter((id) => this.exists(id)));
+      if (alive.size !== this.selection.size) this.selection = alive;
+    }
+    if (c.viewHint) this.pivots = new Map();
+    if (this.activeStudyId) this.refreshStudy();
+    this.loadImages();
+    this.syncHistoryFlags();
+    this.scheduleSave();
+  }
+
+  private exists(id: string): boolean {
+    const d = this.doc;
+    return (
+      !!this.index.entity(id) ||
+      d.model.bodies.some((b) => b.id === id) ||
+      d.measurements.some((m) => m.id === id) ||
+      d.underlays.some((u) => u.id === id)
+    );
+  }
+
+  private syncHistoryFlags(): void {
+    this.canUndo = this.history.canUndo;
+    this.canRedo = this.history.canRedo;
+    this.undoLabel = this.history.undoLabel;
+    this.redoLabel = this.history.redoLabel;
+  }
+
+  private resetTo(doc: ProjectDocument): void {
+    this.history.reset(doc);
+    this.doc = doc;
+    this.index.sync(doc);
+    this.selection = EMPTY;
+    this.pivots = new Map();
+    this.closeStudy();
+    this.view = {
+      ...this.view,
+      centerX: doc.view?.center.x ?? 0,
+      centerY: doc.view?.center.y ?? 0,
+      zoom: doc.view?.zoom ?? 1,
+      metresPerCssPx: doc.scale.nominalMetresPerCssPx,
+    };
+    this.lastReadout = null;
+    this.loadImages();
+    this.syncHistoryFlags();
+  }
+
+  private docForSave(): ProjectDocument {
+    return {
+      ...this.doc,
+      view: { center: { x: this.view.centerX, y: this.view.centerY }, zoom: this.view.zoom },
+    };
+  }
+
+  private scheduleSave(): void {
+    if (this.saveStatus !== 'unavailable') this.autosave.schedule(this.docForSave());
+  }
+
+  // ---------- selection ----------
+
+  select(ids: string[], mode: 'replace' | 'add' | 'toggle'): void {
+    if (mode === 'replace') this.selection = new Set(ids);
+    else {
+      const s = new Set(this.selection);
+      for (const id of ids) {
+        if (mode === 'toggle' && s.has(id)) s.delete(id);
+        else s.add(id);
+      }
+      this.selection = s;
+    }
+  }
+
+  deleteSelection(): void {
+    if (!this.selection.size) return;
+    const ids = deletionClosure(this.doc, this.selection);
+    if (!ids.size) return;
+    const n = this.selection.size;
+    if (this.execute({ type: 'remove', ids: [...ids] }, n === 1 ? 'Delete item' : `Delete ${n} items`)) {
+      this.selection = EMPTY;
+    }
+  }
+
+  setSegmentLength(id: string, metres: number): void {
+    const p = this.doc.sketch.primitives.find((x) => x.id === id);
+    if (p?.kind !== 'segment' || !(metres > 0)) return;
+    const L = Math.hypot(p.end.x - p.start.x, p.end.y - p.start.y);
+    const ux = L > 0 ? (p.end.x - p.start.x) / L : 1;
+    const uy = L > 0 ? (p.end.y - p.start.y) / L : 0;
+    this.execute(
+      {
+        type: 'replacePrimitive',
+        value: { ...p, end: { x: p.start.x + ux * metres, y: p.start.y + uy * metres }, typedLength: metres },
+      },
+      'Set length',
+    );
+  }
+
+  setRadius(id: string, metres: number): void {
+    const p = this.doc.sketch.primitives.find((x) => x.id === id);
+    if ((p?.kind !== 'circle' && p?.kind !== 'arc') || !(metres > 0)) return;
+    this.execute({ type: 'replacePrimitive', value: { ...p, radius: metres } }, 'Set radius');
+  }
+
+  // ---------- parts ----------
+
+  makePart(): void {
+    const r = makePartCommand(this.doc, this.selection);
+    if (!r) {
+      this.notice = 'Select loose ink or geometry first (items already in a part stay in their part).';
+      return;
+    }
+    if (this.execute(r.command, 'Make part')) {
+      this.selection = new Set([r.bodyId]);
+      this.setTool('select');
+    }
+  }
+
+  dissolvePart(bodyId: string): void {
+    const cmd = dissolvePartCommand(this.doc, bodyId);
+    if (cmd && this.execute(cmd, 'Ungroup part')) this.selection = EMPTY;
+  }
+
+  renameBody(bodyId: string, name: string): void {
+    const b = bodyById(this.doc, bodyId);
+    const n = name.trim().slice(0, 100);
+    if (b && n && n !== b.name)
+      this.execute({ type: 'replace', items: { bodies: [{ ...b, name: n }] } }, 'Rename part');
+  }
+
+  movePart(bodyId: string, dx: number, dy: number): void {
+    const b = bodyById(this.doc, bodyId);
+    if (!b || (!dx && !dy)) return;
+    this.execute(
+      {
+        type: 'replace',
+        items: { bodies: [{ ...b, pose: { ...b.pose, x: b.pose.x + dx, y: b.pose.y + dy } }] },
+      },
+      'Move part',
+    );
+  }
+
+  rotatePart(bodyId: string, dTheta: number): void {
+    const b = bodyById(this.doc, bodyId);
+    if (!b || !dTheta) return;
+    const pose = rotatePoseAbout(b.pose, this.pivotFor(bodyId), dTheta);
+    this.execute({ type: 'replace', items: { bodies: [{ ...b, pose }] } }, 'Rotate part');
+  }
+
+  pickPivot(bodyId: string): void {
+    this.useTool(
+      new PickTool(['Tap the new rotation centre'], ([p]) => {
+        if (p) this.setPivot(bodyId, p);
+        this.setTool('select');
+        this.selection = new Set([bodyId]);
+      }),
+    );
+  }
+
+  // ---------- measurements ----------
+
+  updateMeasurement(m: Measurement): void {
+    this.execute({ type: 'replace', items: { measurements: [m] } }, 'Edit measurement');
+  }
+
+  reattach(m: Measurement): void {
+    const mode: MeasureMode = m.kind === 'angle' ? (m.between.kind === 'lines' ? 'angle' : 'angle3') : m.kind;
+    this.measureMode = mode;
+    this.useTool(new MeasureTool(mode, m.id));
+  }
+
+  // ---------- studies ----------
+
+  createSweep(spec: SweepSpec): boolean {
+    try {
+      const { command, studyId } = createSweepCommand(this.doc, spec);
+      if (!this.execute(command, 'Add sweep')) return false;
+      this.openStudy(studyId);
+      return true;
+    } catch (e) {
+      this.notice = describeError(e);
+      return false;
+    }
+  }
+
+  openStudy(id: string): void {
+    this.activeStudyId = id;
+    this.studyIndex = 0;
+    this.refreshStudy();
+    if (this.studyResult?.message) this.notice = this.studyResult.message;
+    this.panel = null;
+  }
+
+  private refreshStudy(): void {
+    const id = this.activeStudyId;
+    if (!id || !this.doc.studies.some((s) => s.id === id)) {
+      this.closeStudy();
+      return;
+    }
+    this.studyResult = evaluateStudy(this.doc, id);
+    this.studyIndex = Math.min(this.studyIndex, Math.max(0, this.studyResult.params.length - 1));
+  }
+
+  closeStudy(): void {
+    this.activeStudyId = null;
+    this.studyResult = null;
+    this.studyIndex = 0;
+  }
+
+  setStudyIndex(i: number): void {
+    const n = this.studyResult?.params.length ?? 0;
+    if (n) this.studyIndex = Math.max(0, Math.min(n - 1, Math.round(i)));
+  }
+
+  deleteStudy(id: string): void {
+    const ids = deletionClosure(this.doc, [id]);
+    if (this.execute({ type: 'remove', ids: [...ids] }, 'Delete study') && this.activeStudyId === id)
+      this.closeStudy();
+  }
+
+  pickSweepCentre(bodyId: string, then: (p: Point) => void): void {
+    this.useTool(
+      new PickTool(['Tap the rotation centre for the sweep'], ([p]) => {
+        this.setTool('select');
+        this.selection = new Set([bodyId]);
+        if (p) then(p);
+      }),
+    );
+  }
+
+  // ---------- underlays ----------
+
+  async importImage(file: File): Promise<void> {
+    const type = file.type as 'image/png' | 'image/jpeg' | 'image/webp';
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) {
+      this.notice = 'Use a PNG, JPEG or WebP image.';
+      return;
+    }
+    try {
+      const img = await loadImage(URL.createObjectURL(file));
+      const u = newUnderlay(this.view, ulid(), type, img.naturalWidth, img.naturalHeight, file.name);
+      const blobId = (u.source as { blobId: string }).blobId;
+      if (this.saveStatus !== 'unavailable') await this.store.putBlob(blobId, file);
+      this.images = new Map(this.images).set(blobId, img);
+      if (this.execute({ type: 'add', underlays: [u] }, 'Add image')) this.selection = new Set([u.id]);
+    } catch (e) {
+      this.notice = `Could not add the image: ${describeError(e)}`;
+    }
+  }
+
+  updateUnderlay(u: Underlay, label = 'Edit image'): void {
+    this.execute({ type: 'replace', items: { underlays: [u] } }, label);
+  }
+
+  calibrateImage(underlayId: string): void {
+    this.useTool(
+      new PickTool(
+        ['Tap the first point of a known length on the image', 'Tap the second point'],
+        ([a, b]) => {
+          this.setTool('select');
+          const u = this.doc.underlays.find((x) => x.id === underlayId);
+          if (!u || !a || !b) return;
+          if (!pointInUnderlay(u, a) || !pointInUnderlay(u, b)) {
+            this.notice = 'Both points must be on the image.';
+            return;
+          }
+          this.pendingImageCalibration = {
+            underlayId,
+            a,
+            b,
+            currentLength: Math.hypot(b.x - a.x, b.y - a.y),
+          };
+        },
+      ),
+    );
+  }
+
+  applyImageCalibration(realLength: number): boolean {
+    const r = this.pendingImageCalibration;
+    if (!r) return false;
+    const cmd = calibrateUnderlayCommand(this.doc, r.underlayId, r.a, r.b, realLength);
+    if (!cmd || !this.execute(cmd, 'Calibrate image')) return false;
+    this.pendingImageCalibration = null;
+    this.selection = new Set([r.underlayId]);
+    return true;
+  }
+
+  private loadImages(): void {
+    if (this.saveStatus === 'unavailable') return;
+    for (const u of this.doc.underlays) {
+      if (u.source.kind !== 'blob') continue;
+      const id = u.source.blobId;
+      if (this.images.has(id) || this.loadingImages.has(id)) continue;
+      this.loadingImages.add(id);
+      void this.store
+        .getBlob(id)
+        .then(async (b) => {
+          if (!b) return;
+          const img = await loadImage(URL.createObjectURL(b));
+          this.images = new Map(this.images).set(id, img);
+        })
+        .catch(() => {})
+        .finally(() => this.loadingImages.delete(id));
+    }
+  }
+
+  // ---------- calibration ----------
+
+  applyCalibration(realLength: number): boolean {
+    const req = this.pendingCalibration;
+    if (!req) return false;
+    const cal: Command = {
+      type: 'calibrate',
+      referenceId: req.referenceId,
+      realLength,
+      appliedAt: new Date().toISOString(),
+    };
+    const cmd: Command = req.newSegment
+      ? { type: 'batch', commands: [{ type: 'add', primitives: [req.newSegment] }, cal] }
+      : cal;
+    const ok = this.execute(cmd, 'Set scale');
+    if (ok) {
+      this.pendingCalibration = null;
+      this.setTool('select');
+      this.select([req.referenceId], 'replace');
+    }
+    return ok;
+  }
+
+  cancelCalibration(): void {
+    this.pendingCalibration = null;
+    this.pendingImageCalibration = null;
+  }
+
+  // ---------- document-level ----------
+
+  rename(title: string): void {
+    const t = title.trim().slice(0, 200) || 'Untitled sketch';
+    if (t !== this.doc.title) this.execute({ type: 'replaceParts', parts: { title: t } }, 'Rename');
+  }
+
+  setUnits(units: UnitSettings): void {
+    this.execute({ type: 'replaceParts', parts: { units } }, 'Change units');
+  }
+
+  async newDocument(opts: NewDocumentOptions): Promise<void> {
+    await this.flush();
+    this.resetTo(createDocument(opts));
+    this.setView({ ...this.view, centerX: 0, centerY: 0, zoom: 1 });
+    this.setTool('pen');
+  }
+
+  async openDocument(id: string): Promise<void> {
+    await this.flush();
+    const r = await this.store.load(id);
+    if (!r) return;
+    this.resetTo(r.doc);
+    if (r.recovered)
+      this.notice = 'That sketch could not be read; an earlier copy was opened. The unreadable copy is kept.';
+    this.scheduleSave();
+  }
+
+  async listDocuments(): Promise<DocSummary[]> {
+    if (this.saveStatus === 'unavailable') return [];
+    try {
+      return await this.store.list();
+    } catch {
+      return [];
+    }
+  }
+
+  savePrefs(): void {
+    this.router.fingerMode = this.prefs.fingerMode;
+    if (this.saveStatus !== 'unavailable')
+      void this.store.setPrefs($state.snapshot(this.prefs)).catch(() => {});
+  }
+}
+
+function describeError(e: unknown): string {
+  if (e instanceof Error) {
+    if (e.name === 'QuotaExceededError') return 'storage is full';
+    return e.message;
+  }
+  return String(e ?? 'unknown error');
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('the image could not be decoded'));
+    img.src = src;
+  });
+}

@@ -1,0 +1,31 @@
+{
+  "name": "mech-sketchbook",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Offline-first measured mechanical sketchbook and planar kinematics explorer (PWA).",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:wasm": "bash scripts/build-wasm.sh",
+    "gen:types": "pnpm --filter @mechsketch/schema gen",
+    "check:generated": "pnpm gen:types && git diff --exit-code -- packages/schema/src/generated",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "dev": "pnpm --filter @mechsketch/web dev",
+    "build": "pnpm --filter @mechsketch/web build",
+    "build:spikes": "pnpm --filter @mechsketch/spike-rendering build",
+    "test": "pnpm -r --if-present test",
+    "test:rust": "cargo test --workspace",
+    "test:e2e": "pnpm --filter @mechsketch/web test:e2e",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3",
+    "prettier-plugin-svelte": "^4.2.0",
+    "typescript": "~6.0.3"
+  }
+}

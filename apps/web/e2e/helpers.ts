@@ -1,0 +1,143 @@
+import type { Page } from '@playwright/test';
+
+export type Kind = 'pen' | 'touch' | 'mouse';
+
+/** Dispatch a pointer gesture on the sketch canvas at CSS-pixel points relative to its top-left. */
+export async function gesture(
+  page: Page,
+  points: [number, number][],
+  opts: {
+    kind?: Kind;
+    id?: number;
+    pressure?: number;
+    alt?: boolean;
+    shift?: boolean;
+    upType?: 'pointerup' | 'pointercancel';
+  } = {},
+): Promise<void> {
+  await page.evaluate(
+    ({ points, kind, id, pressure, alt, shift, upType }) => {
+      const el = document.querySelector('[data-testid="sketch-canvas"]') as HTMLElement;
+      const r = el.getBoundingClientRect();
+      const fire = (type: string, [x, y]: [number, number], buttons: number) =>
+        el.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: id,
+            pointerType: kind,
+            isPrimary: true,
+            clientX: r.left + x,
+            clientY: r.top + y,
+            pressure: type === 'pointerup' ? 0 : pressure,
+            button: type === 'pointermove' ? -1 : 0,
+            buttons,
+            altKey: alt,
+            shiftKey: shift,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      fire('pointerdown', points[0]!, 1);
+      for (const p of points.slice(1)) fire('pointermove', p, 1);
+      fire(upType, points[points.length - 1]!, 0);
+    },
+    {
+      points,
+      kind: opts.kind ?? 'pen',
+      id: opts.id ?? 11,
+      pressure: opts.pressure ?? 0.5,
+      alt: opts.alt ?? false,
+      shift: opts.shift ?? false,
+      upType: opts.upType ?? 'pointerup',
+    },
+  );
+}
+
+export function line(a: [number, number], b: [number, number], n = 12): [number, number][] {
+  return Array.from({ length: n + 1 }, (_, i) => [
+    a[0] + ((b[0] - a[0]) * i) / n,
+    a[1] + ((b[1] - a[1]) * i) / n,
+  ]);
+}
+
+export async function tool(page: Page, name: string): Promise<void> {
+  await page.locator(`[data-tool="${name}"]`).click();
+}
+
+export async function canvasSize(page: Page): Promise<{ w: number; h: number }> {
+  const b = (await page.getByTestId('sketch-canvas').boundingBox())!;
+  return { w: b.width, h: b.height };
+}
+
+/** The current document as saved in IndexedDB (after waiting for autosave). */
+export async function savedDoc(page: Page): Promise<{
+  scale: { status: string; nominalMetresPerCssPx: number };
+  sketch: { strokes: { samples: number[]; pointerType?: string }[]; primitives: { kind: string }[] };
+  units: { length: string };
+  title: string;
+} | null> {
+  await page
+    .getByTestId('save-status')
+    .filter({ hasText: /^Saved$/ })
+    .waitFor({ timeout: 10_000 });
+  return page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open('mechsketch');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['meta', 'documents'], 'readonly');
+          const m = tx.objectStore('meta').get('currentDocId');
+          m.onsuccess = () => {
+            const id = (m.result as { value?: string } | undefined)?.value;
+            if (!id) return resolve(null);
+            const d = tx.objectStore('documents').get(id);
+            d.onsuccess = () => {
+              resolve(((d.result as { doc?: unknown } | undefined)?.doc ?? null) as never);
+              db.close();
+            };
+          };
+        };
+      }),
+  );
+}
+
+/** Overwrite the stored current document (to test recovery). */
+export async function corruptSavedDoc(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open('mechsketch');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['meta', 'documents'], 'readwrite');
+          const m = tx.objectStore('meta').get('currentDocId');
+          m.onsuccess = () => {
+            const id = (m.result as { value: string }).value;
+            const store = tx.objectStore('documents');
+            const g = store.get(id);
+            g.onsuccess = () => {
+              const row = g.result as { doc: Record<string, unknown> };
+              row.doc = { ...row.doc, schemaVersion: 99 };
+              store.put(row);
+            };
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      }),
+  );
+}
+
+export const tap = (page: Page, x: number, y: number, o: { shift?: boolean } = {}) =>
+  gesture(
+    page,
+    [
+      [x, y],
+      [x, y],
+    ],
+    { kind: 'mouse', id: 1, ...o },
+  );

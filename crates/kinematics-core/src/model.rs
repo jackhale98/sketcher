@@ -1,0 +1,767 @@
+//! Solver model: the compact, solver-facing description of a mechanism.
+//!
+//! This is *not* the project document. `app-core` derives a `SolverModel` from the
+//! project document (see docs/architecture/solver-api.md). All values are SI in the
+//! world frame (x right, y up, metres, radians, CCW positive).
+//!
+//! Layout of the coordinate vector `q`: for moving body `i` (in `bodies` order),
+//! `q[3i] = x`, `q[3i+1] = y`, `q[3i+2] = theta`. Ground is not part of `q`.
+//!
+//! Every joint and driver compiles to a small set of primitive equations (see
+//! `constraints.rs`): coincident points, a relative angle, a point-on-line projection and a
+//! gear ratio. There are no special paths for named mechanism types (plan §8.6).
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+use crate::error::SolverError;
+
+/// Planar pose of a body frame in the world frame.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pose2 {
+    pub x: f64,
+    pub y: f64,
+    pub theta: f64,
+}
+
+/// Body geometry in the body's local frame, used only for clearance (plan §9.9).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Geom {
+    Segment {
+        a: [f64; 2],
+        b: [f64; 2],
+    },
+    Circle {
+        center: [f64; 2],
+        radius: f64,
+    },
+    /// Counter-clockwise for positive `sweep`.
+    Arc {
+        center: [f64; 2],
+        radius: f64,
+        start: f64,
+        sweep: f64,
+    },
+    Polyline {
+        points: Vec<[f64; 2]>,
+        #[serde(default)]
+        closed: bool,
+    },
+}
+
+/// The fixed ground body. Its pose is constant and not part of `q`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroundDef {
+    pub id: String,
+    #[serde(default)]
+    pub pose: Pose2,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub geometry: Vec<Geom>,
+}
+
+/// A moving rigid body. `pose` is the authored pose, used as the default initial guess.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BodyDef {
+    pub id: String,
+    pub pose: Pose2,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub geometry: Vec<Geom>,
+}
+
+/// One- or two-sided bound on a joint coordinate (radians or metres). Checked after every
+/// solve and reported in the status; never added as an equation (plan §9.3).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RangeLimit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+}
+
+/// Revolute joint: a point fixed in body A coincides with a point fixed in body B.
+/// Points are given in each body's local frame. Coordinate: angle `θ_B − θ_A`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RevoluteDef {
+    pub id: String,
+    pub body_a: String,
+    pub body_b: String,
+    pub point_a: [f64; 2],
+    pub point_b: [f64; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<RangeLimit>,
+}
+
+/// Prismatic joint: `point_b` (on B) lies on the line through `point_a` (on A) with direction
+/// `axis_angle` in A's frame, and `θ_B − θ_A = relative_angle`.
+/// Coordinate: displacement of `point_b` from `point_a` along the axis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrismaticDef {
+    pub id: String,
+    pub body_a: String,
+    pub body_b: String,
+    pub point_a: [f64; 2],
+    pub point_b: [f64; 2],
+    pub axis_angle: f64,
+    pub relative_angle: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<RangeLimit>,
+}
+
+/// Fixed joint: points coincide and `θ_B − θ_A = relative_angle`. No coordinate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FixedDef {
+    pub id: String,
+    pub body_a: String,
+    pub body_b: String,
+    pub point_a: [f64; 2],
+    pub point_b: [f64; 2],
+    pub relative_angle: f64,
+}
+
+/// Pin-in-slot: `pin` (on B) lies on the line through `slot_start` and `slot_end` (on A).
+/// The slot ends are range limits `[0, |slot_end − slot_start|]`, never equations.
+/// Coordinate: displacement of the pin from `slot_start` along the slot.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PinInSlotDef {
+    pub id: String,
+    pub body_a: String,
+    pub body_b: String,
+    pub slot_start: [f64; 2],
+    pub slot_end: [f64; 2],
+    pub pin: [f64; 2],
+    /// Extra limits on the coordinate, intersected with the slot ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<RangeLimit>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GearMesh {
+    External,
+    Internal,
+}
+
+/// Fixed-axis gear pair: `r_A(θ_A − θ_A0) ± r_B(θ_B − θ_B0) = 0` (plus for an external mesh,
+/// minus for internal), with angles measured from the ground frame. MVP: both gear bodies
+/// must be pinned to ground by revolutes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GearDef {
+    pub id: String,
+    pub body_a: String,
+    pub body_b: String,
+    pub radius_a: f64,
+    pub radius_b: f64,
+    pub mesh: GearMesh,
+    pub theta_a0: f64,
+    pub theta_b0: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum JointDef {
+    Revolute(RevoluteDef),
+    Prismatic(PrismaticDef),
+    Fixed(FixedDef),
+    PinInSlot(PinInSlotDef),
+    Gear(GearDef),
+}
+
+impl JointDef {
+    pub fn id(&self) -> &str {
+        match self {
+            JointDef::Revolute(j) => &j.id,
+            JointDef::Prismatic(j) => &j.id,
+            JointDef::Fixed(j) => &j.id,
+            JointDef::PinInSlot(j) => &j.id,
+            JointDef::Gear(j) => &j.id,
+        }
+    }
+
+    fn bodies(&self) -> (&str, &str) {
+        match self {
+            JointDef::Revolute(j) => (&j.body_a, &j.body_b),
+            JointDef::Prismatic(j) => (&j.body_a, &j.body_b),
+            JointDef::Fixed(j) => (&j.body_a, &j.body_b),
+            JointDef::PinInSlot(j) => (&j.body_a, &j.body_b),
+            JointDef::Gear(j) => (&j.body_a, &j.body_b),
+        }
+    }
+}
+
+/// Which joint coordinate a driver prescribes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DriverCoordinate {
+    /// Relative rotation `θ_B − θ_A` of a revolute joint.
+    Angle,
+    /// Displacement along a prismatic axis or a slot.
+    Displacement,
+}
+
+/// A driver prescribes one joint coordinate to equal one entry of the input vector.
+/// The driver law (input parameter `s` -> coordinate value) is evaluated by the caller;
+/// the solver receives coordinate values directly, one per driver, in `drivers` order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DriverDef {
+    pub id: String,
+    pub joint_id: String,
+    pub coordinate: DriverCoordinate,
+}
+
+/// The complete solver-facing model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SolverModel {
+    pub ground: GroundDef,
+    pub bodies: Vec<BodyDef>,
+    pub joints: Vec<JointDef>,
+    #[serde(default)]
+    pub drivers: Vec<DriverDef>,
+    /// Characteristic length in metres used to scale tolerances. If absent it is
+    /// derived from the model geometry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub characteristic_length: Option<f64>,
+}
+
+impl SolverModel {
+    pub fn from_json(json: &str) -> Result<Self, SolverError> {
+        serde_json::from_str(json).map_err(|e| SolverError::InvalidModel(e.to_string()))
+    }
+}
+
+/// Reference to a body: ground or a moving body index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyIdx {
+    Ground,
+    Moving(usize),
+}
+
+/// Right-hand side of a one-row equation: a constant or the k-th input.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Rhs {
+    Const(f64),
+    Input(usize),
+}
+
+/// Primitive equations. See constraints.rs for residuals and derivatives.
+#[derive(Debug, Clone)]
+pub(crate) enum CConstraint {
+    /// `P_A − P_B = 0` (2 rows).
+    Coincident {
+        a: BodyIdx,
+        b: BodyIdx,
+        pa: [f64; 2],
+        pb: [f64; 2],
+    },
+    /// `θ_B − θ_A − rhs = 0`.
+    RelAngle { a: BodyIdx, b: BodyIdx, rhs: Rhs },
+    /// `(R(θ_A) w) · (P_B − P_A) − rhs = 0`, `w` a unit vector in A's frame.
+    LineProj {
+        a: BodyIdx,
+        b: BodyIdx,
+        pa: [f64; 2],
+        w: [f64; 2],
+        pb: [f64; 2],
+        rhs: Rhs,
+    },
+    /// `r_A(θ_A − θ_A0) + sign·r_B(θ_B − θ_B0) = 0`.
+    Gear {
+        a: BodyIdx,
+        b: BodyIdx,
+        ra: f64,
+        rb: f64,
+        sign: f64,
+        ta0: f64,
+        tb0: f64,
+    },
+}
+
+/// What a residual row measures, used for scaling and diagnostics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowKind {
+    Length,
+    Angle,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ConstraintEntry {
+    pub c: CConstraint,
+    pub first_row: usize,
+}
+
+/// A joint's scalar coordinate, used for limits and drivers.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum JointCoord {
+    Angle {
+        a: BodyIdx,
+        b: BodyIdx,
+    },
+    Displacement {
+        a: BodyIdx,
+        b: BodyIdx,
+        pa: [f64; 2],
+        e: [f64; 2],
+        pb: [f64; 2],
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CJoint {
+    pub id: String,
+    pub coord: Option<JointCoord>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+/// A validated model with ids resolved to indices. Construct with [`CompiledModel::compile`].
+#[derive(Debug, Clone)]
+pub struct CompiledModel {
+    pub(crate) ground_pose: Pose2,
+    pub(crate) body_ids: Vec<String>,
+    pub(crate) body_index: HashMap<String, BodyIdx>,
+    pub(crate) geometry: Vec<Vec<Geom>>,
+    pub(crate) ground_geometry: Vec<Geom>,
+    pub(crate) initial_q: Vec<f64>,
+    pub(crate) constraints: Vec<ConstraintEntry>,
+    pub(crate) owner_ids: Vec<String>,
+    pub(crate) joints: Vec<CJoint>,
+    /// Joint index driven by each driver, in driver order.
+    pub(crate) driver_joint: Vec<usize>,
+    pub(crate) row_kinds: Vec<RowKind>,
+    pub(crate) row_owner: Vec<usize>,
+    pub(crate) n_inputs: usize,
+    /// Joint equations come first; driver rows are `n_joint_rows..n_rows`.
+    pub(crate) n_joint_rows: usize,
+    pub(crate) char_length: f64,
+}
+
+fn finite2(p: [f64; 2]) -> bool {
+    p[0].is_finite() && p[1].is_finite()
+}
+
+fn finite_pose(p: &Pose2) -> bool {
+    p.x.is_finite() && p.y.is_finite() && p.theta.is_finite()
+}
+
+fn norm2(p: [f64; 2]) -> f64 {
+    p[0].hypot(p[1])
+}
+
+fn geom_ok(g: &Geom) -> bool {
+    match g {
+        Geom::Segment { a, b } => finite2(*a) && finite2(*b),
+        Geom::Circle { center, radius } => finite2(*center) && radius.is_finite() && *radius > 0.0,
+        Geom::Arc {
+            center,
+            radius,
+            start,
+            sweep,
+        } => finite2(*center) && radius.is_finite() && *radius > 0.0 && start.is_finite() && sweep.is_finite(),
+        Geom::Polyline { points, .. } => !points.is_empty() && points.iter().all(|p| finite2(*p)),
+    }
+}
+
+fn limits_of(l: Option<RangeLimit>, id: &str) -> Result<(Option<f64>, Option<f64>), SolverError> {
+    let Some(l) = l else { return Ok((None, None)) };
+    if l.min.is_some_and(|v| !v.is_finite()) || l.max.is_some_and(|v| !v.is_finite()) {
+        return Err(SolverError::InvalidModel(format!(
+            "joint '{id}' has a non-finite limit"
+        )));
+    }
+    if let (Some(a), Some(b)) = (l.min, l.max)
+        && a > b
+    {
+        return Err(SolverError::InvalidModel(format!(
+            "joint '{id}' has min limit above max"
+        )));
+    }
+    Ok((l.min, l.max))
+}
+
+struct Builder {
+    constraints: Vec<ConstraintEntry>,
+    row_kinds: Vec<RowKind>,
+    row_owner: Vec<usize>,
+}
+
+impl Builder {
+    fn push(&mut self, owner: usize, c: CConstraint) {
+        let first_row = self.row_kinds.len();
+        let kinds: &[RowKind] = match &c {
+            CConstraint::Coincident { .. } => &[RowKind::Length, RowKind::Length],
+            CConstraint::RelAngle { .. } => &[RowKind::Angle],
+            CConstraint::LineProj { .. } | CConstraint::Gear { .. } => &[RowKind::Length],
+        };
+        for k in kinds {
+            self.row_kinds.push(*k);
+            self.row_owner.push(owner);
+        }
+        self.constraints.push(ConstraintEntry { c, first_row });
+    }
+}
+
+impl CompiledModel {
+    pub fn compile(model: &SolverModel) -> Result<Self, SolverError> {
+        let invalid = |m: String| Err(SolverError::InvalidModel(m));
+
+        if !finite_pose(&model.ground.pose) {
+            return invalid("ground pose contains a non-finite value".into());
+        }
+        if !model.ground.geometry.iter().all(geom_ok) {
+            return invalid("ground has invalid geometry".into());
+        }
+
+        let mut index: HashMap<String, BodyIdx> = HashMap::new();
+        index.insert(model.ground.id.clone(), BodyIdx::Ground);
+        let mut body_ids = Vec::with_capacity(model.bodies.len());
+        let mut initial_q = Vec::with_capacity(model.bodies.len() * 3);
+        let mut geometry = Vec::with_capacity(model.bodies.len());
+        for (i, b) in model.bodies.iter().enumerate() {
+            if index.insert(b.id.clone(), BodyIdx::Moving(i)).is_some() {
+                return invalid(format!("duplicate body id '{}'", b.id));
+            }
+            if !finite_pose(&b.pose) {
+                return invalid(format!("body '{}' pose contains a non-finite value", b.id));
+            }
+            if !b.geometry.iter().all(geom_ok) {
+                return invalid(format!("body '{}' has invalid geometry", b.id));
+            }
+            body_ids.push(b.id.clone());
+            geometry.push(b.geometry.clone());
+            initial_q.extend_from_slice(&[b.pose.x, b.pose.y, b.pose.theta]);
+        }
+
+        let resolve = |id: &str, ctx: &str| -> Result<BodyIdx, SolverError> {
+            index
+                .get(id)
+                .copied()
+                .ok_or_else(|| SolverError::InvalidModel(format!("{ctx} references unknown body '{id}'")))
+        };
+
+        let mut seen_ids: HashMap<&str, ()> = HashMap::new();
+        let mut joint_index: HashMap<&str, usize> = HashMap::new();
+        let mut owner_ids: Vec<String> = Vec::new();
+        let mut joints: Vec<CJoint> = Vec::new();
+        let mut b = Builder {
+            constraints: Vec::new(),
+            row_kinds: Vec::new(),
+            row_owner: Vec::new(),
+        };
+        let mut extent: f64 = 0.0;
+        let mut gears: Vec<(String, BodyIdx, BodyIdx)> = Vec::new();
+
+        for j in &model.joints {
+            let id = j.id();
+            if seen_ids.insert(id, ()).is_some() {
+                return invalid(format!("duplicate joint/driver id '{id}'"));
+            }
+            let ctx = format!("joint '{id}'");
+            let (ba, bb) = j.bodies();
+            let a = resolve(ba, &ctx)?;
+            let bi = resolve(bb, &ctx)?;
+            if a == bi {
+                return invalid(format!("joint '{id}' connects a body to itself"));
+            }
+            let owner = owner_ids.len();
+            owner_ids.push(id.to_string());
+            joint_index.insert(id, joints.len());
+            let mut cj = CJoint {
+                id: id.to_string(),
+                coord: None,
+                min: None,
+                max: None,
+            };
+            match j {
+                JointDef::Revolute(r) => {
+                    if !finite2(r.point_a) || !finite2(r.point_b) {
+                        return invalid(format!("joint '{id}' has a non-finite point"));
+                    }
+                    extent = extent.max(norm2(r.point_a)).max(norm2(r.point_b));
+                    b.push(
+                        owner,
+                        CConstraint::Coincident {
+                            a,
+                            b: bi,
+                            pa: r.point_a,
+                            pb: r.point_b,
+                        },
+                    );
+                    cj.coord = Some(JointCoord::Angle { a, b: bi });
+                    (cj.min, cj.max) = limits_of(r.limits, id)?;
+                }
+                JointDef::Prismatic(p) => {
+                    if !finite2(p.point_a)
+                        || !finite2(p.point_b)
+                        || !p.axis_angle.is_finite()
+                        || !p.relative_angle.is_finite()
+                    {
+                        return invalid(format!("joint '{id}' has a non-finite value"));
+                    }
+                    extent = extent.max(norm2(p.point_a)).max(norm2(p.point_b));
+                    let (s, c) = p.axis_angle.sin_cos();
+                    let e = [c, s];
+                    let n = [-s, c];
+                    b.push(
+                        owner,
+                        CConstraint::LineProj {
+                            a,
+                            b: bi,
+                            pa: p.point_a,
+                            w: n,
+                            pb: p.point_b,
+                            rhs: Rhs::Const(0.0),
+                        },
+                    );
+                    b.push(
+                        owner,
+                        CConstraint::RelAngle {
+                            a,
+                            b: bi,
+                            rhs: Rhs::Const(p.relative_angle),
+                        },
+                    );
+                    cj.coord = Some(JointCoord::Displacement {
+                        a,
+                        b: bi,
+                        pa: p.point_a,
+                        e,
+                        pb: p.point_b,
+                    });
+                    (cj.min, cj.max) = limits_of(p.limits, id)?;
+                }
+                JointDef::Fixed(f) => {
+                    if !finite2(f.point_a) || !finite2(f.point_b) || !f.relative_angle.is_finite() {
+                        return invalid(format!("joint '{id}' has a non-finite value"));
+                    }
+                    extent = extent.max(norm2(f.point_a)).max(norm2(f.point_b));
+                    b.push(
+                        owner,
+                        CConstraint::Coincident {
+                            a,
+                            b: bi,
+                            pa: f.point_a,
+                            pb: f.point_b,
+                        },
+                    );
+                    b.push(
+                        owner,
+                        CConstraint::RelAngle {
+                            a,
+                            b: bi,
+                            rhs: Rhs::Const(f.relative_angle),
+                        },
+                    );
+                }
+                JointDef::PinInSlot(p) => {
+                    if !finite2(p.slot_start) || !finite2(p.slot_end) || !finite2(p.pin) {
+                        return invalid(format!("joint '{id}' has a non-finite point"));
+                    }
+                    let d = [p.slot_end[0] - p.slot_start[0], p.slot_end[1] - p.slot_start[1]];
+                    let len = norm2(d);
+                    if len <= 0.0 {
+                        return invalid(format!("joint '{id}' has a zero-length slot"));
+                    }
+                    extent = extent.max(norm2(p.slot_start)).max(norm2(p.slot_end)).max(norm2(p.pin));
+                    let e = [d[0] / len, d[1] / len];
+                    let n = [-e[1], e[0]];
+                    b.push(
+                        owner,
+                        CConstraint::LineProj {
+                            a,
+                            b: bi,
+                            pa: p.slot_start,
+                            w: n,
+                            pb: p.pin,
+                            rhs: Rhs::Const(0.0),
+                        },
+                    );
+                    cj.coord = Some(JointCoord::Displacement {
+                        a,
+                        b: bi,
+                        pa: p.slot_start,
+                        e,
+                        pb: p.pin,
+                    });
+                    let (lo, hi) = limits_of(p.limits, id)?;
+                    cj.min = Some(lo.map_or(0.0, |v| v.max(0.0)));
+                    cj.max = Some(hi.map_or(len, |v| v.min(len)));
+                }
+                JointDef::Gear(g) => {
+                    let vals = [g.radius_a, g.radius_b, g.theta_a0, g.theta_b0];
+                    if vals.iter().any(|v| !v.is_finite()) || g.radius_a <= 0.0 || g.radius_b <= 0.0 {
+                        return invalid(format!(
+                            "joint '{id}' needs positive finite radii and finite reference angles"
+                        ));
+                    }
+                    extent = extent.max(g.radius_a).max(g.radius_b);
+                    let sign = match g.mesh {
+                        GearMesh::External => 1.0,
+                        GearMesh::Internal => -1.0,
+                    };
+                    b.push(
+                        owner,
+                        CConstraint::Gear {
+                            a,
+                            b: bi,
+                            ra: g.radius_a,
+                            rb: g.radius_b,
+                            sign,
+                            ta0: g.theta_a0,
+                            tb0: g.theta_b0,
+                        },
+                    );
+                    gears.push((id.to_string(), a, bi));
+                }
+            }
+            joints.push(cj);
+        }
+
+        // MVP rule: gear bodies turn about fixed axes (each pinned to ground by a revolute).
+        for (gid, ga, gb) in &gears {
+            for body in [ga, gb] {
+                if *body == BodyIdx::Ground {
+                    continue;
+                }
+                let pinned = model.joints.iter().any(|j| match j {
+                    JointDef::Revolute(r) => {
+                        let ra = index.get(&r.body_a).copied();
+                        let rb = index.get(&r.body_b).copied();
+                        (ra == Some(*body) && rb == Some(BodyIdx::Ground))
+                            || (rb == Some(*body) && ra == Some(BodyIdx::Ground))
+                    }
+                    _ => false,
+                });
+                if !pinned {
+                    return invalid(format!(
+                        "gear '{gid}': each gear body must be pinned to ground by a revolute"
+                    ));
+                }
+            }
+        }
+        let n_joint_rows = b.row_kinds.len();
+
+        let mut driven_joints: HashMap<&str, ()> = HashMap::new();
+        let mut driver_joint = Vec::with_capacity(model.drivers.len());
+        for (k, d) in model.drivers.iter().enumerate() {
+            if seen_ids.insert(d.id.as_str(), ()).is_some() {
+                return invalid(format!("duplicate joint/driver id '{}'", d.id));
+            }
+            let Some(&ji) = joint_index.get(d.joint_id.as_str()) else {
+                return invalid(format!("driver '{}' references unknown joint '{}'", d.id, d.joint_id));
+            };
+            if driven_joints.insert(d.joint_id.as_str(), ()).is_some() {
+                return invalid(format!("joint '{}' has more than one driver", d.joint_id));
+            }
+            let c = match (joints[ji].coord, d.coordinate) {
+                (Some(JointCoord::Angle { a, b: bi }), DriverCoordinate::Angle) => CConstraint::RelAngle {
+                    a,
+                    b: bi,
+                    rhs: Rhs::Input(k),
+                },
+                (Some(JointCoord::Displacement { a, b: bi, pa, e, pb }), DriverCoordinate::Displacement) => {
+                    CConstraint::LineProj {
+                        a,
+                        b: bi,
+                        pa,
+                        w: e,
+                        pb,
+                        rhs: Rhs::Input(k),
+                    }
+                }
+                _ => {
+                    return invalid(format!(
+                        "driver '{}' coordinate is not valid for joint '{}'",
+                        d.id, d.joint_id
+                    ));
+                }
+            };
+            let owner = owner_ids.len();
+            owner_ids.push(d.id.clone());
+            b.push(owner, c);
+            driver_joint.push(ji);
+        }
+
+        for body in &model.bodies {
+            extent = extent.max((body.pose.x - model.ground.pose.x).hypot(body.pose.y - model.ground.pose.y));
+        }
+        let char_length = match model.characteristic_length {
+            Some(l) if l.is_finite() && l > 0.0 => l,
+            Some(l) => return invalid(format!("characteristicLength must be positive and finite, got {l}")),
+            None if extent > 0.0 => extent,
+            None => 1.0,
+        };
+
+        Ok(CompiledModel {
+            ground_pose: model.ground.pose,
+            body_ids,
+            body_index: index,
+            geometry,
+            ground_geometry: model.ground.geometry.clone(),
+            initial_q,
+            constraints: b.constraints,
+            owner_ids,
+            joints,
+            driver_joint,
+            row_kinds: b.row_kinds,
+            row_owner: b.row_owner,
+            n_inputs: model.drivers.len(),
+            n_joint_rows,
+            char_length,
+        })
+    }
+
+    /// Number of coordinates (3 per moving body).
+    pub fn n_coords(&self) -> usize {
+        self.initial_q.len()
+    }
+
+    /// Number of constraint equations including drivers.
+    pub fn n_rows(&self) -> usize {
+        self.row_kinds.len()
+    }
+
+    /// Number of joint equations (drivers excluded). Driver rows follow them.
+    pub fn n_joint_rows(&self) -> usize {
+        self.n_joint_rows
+    }
+
+    /// Number of driver inputs expected by [`crate::solve_pose`].
+    pub fn n_inputs(&self) -> usize {
+        self.n_inputs
+    }
+
+    /// Moving body ids in `q` order.
+    pub fn body_ids(&self) -> &[String] {
+        &self.body_ids
+    }
+
+    /// Resolve a body id (ground or moving).
+    pub fn body(&self, id: &str) -> Option<BodyIdx> {
+        self.body_index.get(id).copied()
+    }
+
+    /// Joint ids in model order.
+    pub fn joint_ids(&self) -> Vec<&str> {
+        self.joints.iter().map(|j| j.id.as_str()).collect()
+    }
+
+    /// The authored poses as a coordinate vector, usable as an initial guess.
+    pub fn initial_q(&self) -> &[f64] {
+        &self.initial_q
+    }
+
+    pub fn characteristic_length(&self) -> f64 {
+        self.char_length
+    }
+}
