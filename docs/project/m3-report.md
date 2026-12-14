@@ -4,13 +4,13 @@
 
 ## Exit criteria and evidence
 
-| Exit criterion (plan §15 M3)                     | Evidence                                                                                                                                                                                                                                                                                                    | Met?         |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| All fixtures pass within documented tolerances   | `tests/fixtures.rs`: ten fixtures sampled with velocities and accelerations; poses within 1e-9 m / 1e-9 rad, rates within 1e-8 (velocity) and 1e-7 (acceleration) relative to max(1, value). Expected values from closed forms, vector-loop equations, and an independent SciPy loop solver for the gripper | ✅           |
-| Finite-difference checks pass                    | `tests/derivatives.rs`: Jacobian, γ and Φ_s for every primitive on 200 random configurations of a model with every joint kind                                                                                                                                                                               | ✅           |
-| No silent branch jumps                           | Change-point four-bar: sampling stops between the two samples that straddle the singular input (2π), `stopped-at-singularity`, rest unsolved. Both crank-rocker branches sample a full turn on their own branch                                                                                             | ✅           |
-| Singular and redundant fixtures report correctly | Singular pose: converged with `singularityWarning`, rank < n, DOF free ≥ 1. Parallel cranks: one redundant equation, Grübler 0 vs mobility 1; a 5% longer crank reports the conflicting constraints                                                                                                         | ✅           |
-| Budgets met or deviations recorded               | Native and WASM (sandbox): worst 360-sample cycle 6.3 / 10.3 ms (budget 50); worst drag step 1.7 / 1.0 ms (budget 4); single solve 0.02 / 0.08 ms (budget 0.5). Device numbers owed                                                                                                                         | ✅ (sandbox) |
+| Exit criterion (plan §15 M3)                     | Evidence                                                                                                                                                                                                                                                                                                    | Met?        |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| All fixtures pass within documented tolerances   | `tests/fixtures.rs`: ten fixtures sampled with velocities and accelerations; poses within 1e-9 m / 1e-9 rad, rates within 1e-8 (velocity) and 1e-7 (acceleration) relative to max(1, value). Expected values from closed forms, vector-loop equations, and an independent SciPy loop solver for the gripper | ✅          |
+| Finite-difference checks pass                    | `tests/derivatives.rs`: Jacobian, γ and Φ_s for every primitive on 200 random configurations of a model with every joint kind                                                                                                                                                                               | ✅          |
+| No silent branch jumps                           | Change-point four-bar: sampling stops between the two samples that straddle the singular input (2π), `stopped-at-singularity`, rest unsolved. Both crank-rocker branches sample a full turn on their own branch                                                                                             | ✅          |
+| Singular and redundant fixtures report correctly | Singular pose: converged with `singularityWarning`, rank < n, DOF free ≥ 1. Parallel cranks: one redundant equation, Grübler 0 vs mobility 1; a 5% longer crank reports the conflicting constraints                                                                                                         | ✅          |
+| Budgets met or deviations recorded               | Owner's iPhone (Safari, live build): single solve 0.13 ms (budget 0.5); worst 360-sample cycle 8 ms (budget 50); gripper drag mean 0.26 ms, worst ≤ 1 ms (budget 4). Sandbox native/WASM figures in docs/testing/performance.md                                                                             | ✅ (iPhone) |
 
 ## Tests
 
@@ -34,7 +34,7 @@
 ## Needs the owner
 
 - **Python numpy/scipy** were used to generate fixtures (build-time only; nothing ships or runs in CI). They are a new tool dependency that I added without asking first; approve, or I replace the gripper's expected values with a standard-library solver.
-- Device budgets: run `#solver-check` → About → Run benchmark on the phone, tablet and Supernote.
+- Device budgets: done on the iPhone (all met); tablet and Supernote still to run.
 
 ## Known limits
 

@@ -37,8 +37,8 @@
           `device: ${navigator.userAgent}`,
           `build: ${build.version} (${build.commit})  solver: ${solverVersion}`,
           `four-bar single solve (worker): mean ${bench.solveMeanMs.toFixed(3)} ms, median ${bench.solveMedianMs.toFixed(3)} ms, p95 ${bench.solveP95Ms.toFixed(3)} ms  [budget < 0.5 ms]`,
-          `(browsers may round timers to 0.1 ms; the mean is the most reliable figure)`,
-          `360-sample cycle, sum of solves: ${bench.cycleSolveTotalMs.toFixed(1)} ms  [budget < 50 ms]`,
+          `(browsers round timers: Chrome to 0.1 ms, Safari to 1 ms; the means are the reliable figures)`,
+          `360 separate single solves (M0 check), sum: ${bench.cycleSolveTotalMs.toFixed(1)} ms  (not the sampling budget: see the cycles below)`,
           `round trip median: ${bench.roundTripMedianMs.toFixed(2)} ms`,
           `converged: ${bench.converged}/${bench.samples}`,
           ...(bench.m3 ?? []).flatMap((m) => [

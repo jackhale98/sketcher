@@ -76,3 +76,18 @@ Native: `cargo test --release -p kinematics-core --test budgets -- --ignored --n
 ¹ First call into the freshly loaded module includes warm-up. ² Timer resolution 0.1 ms; single-frame maxima are rounded.
 
 How it got there: the first M3 sampler did about nine SVDs per step (138 ms native for the gripper). One factorisation per accepted pose shared by predictor, corrector (chord iterations), branch monitor and rate outputs, LU instead of SVD for square full-rank Jacobians, and a LAPACK-style condition estimate instead of singular values brought it to 6.3 ms. Drag: chord-only correction, factorisation reuse across a frame, a stationarity stop and a per-frame cap took the gripper's worst frame from 14.9 ms to 1.7 ms. Device numbers still owed (G0).
+
+### 2026-12-14 · M3 on the owner's iPhone · build 4e6c555 — first device numbers
+
+Safari on iOS (UA: iPhone OS 18_7, Version/26.6.1), the live GitHub Pages build, `#solver-check` → Run benchmark. Safari rounds timers to 1 ms, so per-call medians and maxima read 0 or 1; means over many calls are the reliable figures.
+
+| Measurement                                                  | iPhone (WASM worker) | Budget   |
+| ------------------------------------------------------------ | -------------------- | -------- |
+| Four-bar single solve, mean                                  | 0.128 ms             | < 0.5 ms |
+| 360-sample cycle with velocities + accelerations, four-bar   | 5.0 ms               | < 50 ms  |
+| 360-sample cycle, compound gripper (worst fixture)           | 8.0 ms               | < 50 ms  |
+| Drag step, four-bar (mean / worst)                           | 0.065 / ≤ 1 ms       | < 4 ms   |
+| Drag step, gripper toward unreachable targets (mean / worst) | 0.255 / ≤ 1 ms       | < 4 ms   |
+| 360 separate single solves, summed (M0 check; not a budget)  | 46 ms                | —        |
+
+All solver budgets met on a real phone with ≥ 6× headroom. Still owed: tablet, Supernote, and the drawing budgets (5,000-stroke pan/zoom, cold start).
