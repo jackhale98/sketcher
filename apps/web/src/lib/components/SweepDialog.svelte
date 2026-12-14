@@ -1,8 +1,30 @@
 <script lang="ts">
-  import { formatLength, partPivot, unitToMetres, type Point } from '@mechsketch/app-core';
+  import {
+    describePath,
+    formatLength,
+    isApproximate,
+    metresToUnit,
+    partPivot,
+    unitToMetres,
+    type Point,
+  } from '@mechsketch/app-core';
+  import type { PathRef } from '@mechsketch/schema';
   import type { Editor } from '../editor.svelte.ts';
 
-  let { editor, bodyId, onclose }: { editor: Editor; bodyId: string | null; onclose: () => void } = $props();
+  type Kind = 'slide' | 'rotate' | 'path';
+
+  let {
+    editor,
+    bodyId,
+    preset = null,
+    onclose,
+  }: {
+    editor: Editor;
+    bodyId: string | null;
+    /** Open on "Path" with this path already chosen (e.g. from "Sweep a part along this…"). */
+    preset?: { path: PathRef } | null;
+    onclose: () => void;
+  } = $props();
 
   const DIRS = [
     { deg: '0', arrow: '→' },
@@ -12,7 +34,11 @@
   ];
 
   let dialog: HTMLDialogElement;
-  let kind = $state<'slide' | 'rotate'>('slide');
+  let kind = $state<Kind>('slide');
+  // Raw: these go into the document, which must hold plain (cloneable) objects.
+  let path = $state.raw<PathRef | null>(null);
+  let orientation = $state<'fixed' | 'tangent'>('fixed');
+  let pin = $state.raw<Point | null>(null);
   let direction = $state('0');
   let from = $state('0');
   let to = $state('20');
@@ -20,40 +46,103 @@
   let centre = $state<Point | null>(null);
   let error = $state<string | null>(null);
   let selected = $state<Set<string>>(new Set());
-  /** True while the dialog is hidden for picking a centre on the canvas. */
+  /**
+   * True while the dialog is hidden for picking on the canvas. The dialog's close event can
+   * arrive after it has been reopened, so the handler also ignores it while the dialog is open.
+   */
   let picking = false;
 
   const body = $derived(bodyId ? editor.doc.model.bodies.find((b) => b.id === bodyId) : undefined);
   const u = $derived(editor.doc.units);
 
+  const pathInfo = $derived(path ? describePath(editor.doc, path) : null);
+
   $effect(() => {
-    if (bodyId && !dialog.open) {
+    if (bodyId && !dialog.open && !picking) {
       error = null;
+      pin = null;
       selected = new Set(editor.doc.measurements.map((m) => m.id));
+      if (preset) {
+        path = preset.path;
+        setKind('path');
+      }
       dialog.showModal();
     } else if (!bodyId && dialog.open) dialog.close();
   });
 
-  function setKind(k: 'slide' | 'rotate') {
+  /** Range defaults: the whole path, in display units. */
+  function wholePath() {
+    from = '0';
+    const info = path ? describePath(editor.doc, path) : null;
+    to =
+      info && typeof info !== 'string'
+        ? String(+metresToUnit(info.length, u.length).toFixed(u.lengthPrecision))
+        : '20';
+  }
+
+  function setKind(k: Kind) {
     kind = k;
     if (k === 'rotate') {
       from = '0';
       to = '90';
-    } else {
+    } else if (k === 'path') wholePath();
+    else {
       from = '0';
       to = '20';
     }
   }
 
-  function pickCentre() {
-    const id = bodyId!;
+  /** Hide the dialog while the person taps the canvas, then come back. */
+  function pickOnCanvas(start: (resume: () => void) => void) {
     picking = true;
     dialog.close();
-    editor.pickSweepCentre(id, (p) => {
+    start(() => {
       picking = false;
-      centre = p;
+      error = editor.notice;
+      editor.notice = null;
       dialog.showModal();
     });
+  }
+
+  function pickPath() {
+    const id = bodyId!;
+    pickOnCanvas((resume) =>
+      editor.pickSweepPath(id, (ref) => {
+        if (ref) {
+          path = ref;
+          wholePath();
+        }
+        resume();
+      }),
+    );
+  }
+
+  function pickPin() {
+    const id = bodyId!;
+    pickOnCanvas((resume) =>
+      editor.pickSweepCentre(
+        id,
+        (p) => {
+          pin = p;
+          resume();
+        },
+        'Tap the point of the part that rides the path',
+      ),
+    );
+  }
+
+  function reverse() {
+    if (path) path = { ...path, reversed: !path.reversed };
+  }
+
+  function pickCentre() {
+    const id = bodyId!;
+    pickOnCanvas((resume) =>
+      editor.pickSweepCentre(id, (p) => {
+        centre = p;
+        resume();
+      }),
+    );
   }
 
   function run(e: SubmitEvent) {
@@ -66,42 +155,84 @@
       error = 'Enter numbers for the range and steps.';
       return;
     }
+    if (kind === 'path' && !path) {
+      error = 'Pick the path to follow first.';
+      return;
+    }
     const ok =
-      kind === 'slide'
+      kind === 'path'
         ? editor.createSweep({
             bodyId,
             kind,
-            axisAngle: (Number(direction) * Math.PI) / 180,
+            path: path!,
+            orientation,
+            ...(pin ? { pin } : {}),
             from: unitToMetres(a, u.length),
             to: unitToMetres(b, u.length),
             steps: n,
             measurementIds: [...selected],
           })
-        : editor.createSweep({
-            bodyId,
-            kind,
-            ...(centre ? { centre } : {}),
-            from: (a * Math.PI) / 180,
-            to: (b * Math.PI) / 180,
-            steps: n,
-            measurementIds: [...selected],
-          });
+        : kind === 'slide'
+          ? editor.createSweep({
+              bodyId,
+              kind,
+              axisAngle: (Number(direction) * Math.PI) / 180,
+              from: unitToMetres(a, u.length),
+              to: unitToMetres(b, u.length),
+              steps: n,
+              measurementIds: [...selected],
+            })
+          : editor.createSweep({
+              bodyId,
+              kind,
+              ...(centre ? { centre } : {}),
+              from: (a * Math.PI) / 180,
+              to: (b * Math.PI) / 180,
+              steps: n,
+              measurementIds: [...selected],
+            });
     if (ok) {
       centre = null;
+      path = null;
+      pin = null;
       onclose();
-    } else error = editor.notice;
+    } else {
+      error = editor.notice;
+      editor.notice = null;
+    }
   }
+
+  const pinText = $derived.by(() => {
+    if (!bodyId) return '';
+    const c = pin ?? partPivot(editor.doc, bodyId);
+    const o = { approximate: isApproximate(editor.doc) };
+    return `${pin ? 'picked point' : 'part centre'} (${formatLength(c.x, u, o)}, ${formatLength(c.y, u, o)})`;
+  });
+
+  const pathText = $derived.by(() => {
+    if (!pathInfo) return 'none chosen';
+    if (typeof pathInfo === 'string') return pathInfo;
+    const what =
+      pathInfo.kind === 'stroke'
+        ? 'freehand stroke (smoothed)'
+        : pathInfo.pieces === 1
+          ? '1 piece'
+          : `${pathInfo.pieces} pieces`;
+    const len = formatLength(pathInfo.length, u, { approximate: isApproximate(editor.doc) });
+    return `${what}, ${len}${pathInfo.closed ? ', closed loop' : ''}${path?.reversed ? ', reversed' : ''}`;
+  });
 
   const centreText = $derived.by(() => {
     if (!bodyId) return '';
     const c = centre ?? partPivot(editor.doc, bodyId);
-    return `${centre ? 'picked point' : 'part centre'} (${formatLength(c.x, u)}, ${formatLength(c.y, u)})`;
+    const o = { approximate: isApproximate(editor.doc) };
+    return `${centre ? 'picked point' : 'part centre'} (${formatLength(c.x, u, o)}, ${formatLength(c.y, u, o)})`;
   });
 </script>
 
 <dialog
   bind:this={dialog}
-  onclose={() => (picking ? null : onclose())}
+  onclose={() => (picking || dialog.open ? null : onclose())}
   aria-labelledby="sweep-title"
   data-testid="sweep-dialog"
 >
@@ -130,6 +261,16 @@
       >
         Rotate
       </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={kind === 'path'}
+        class:on={kind === 'path'}
+        onclick={() => setKind('path')}
+        data-testid="sweep-kind-path"
+      >
+        Along a path
+      </button>
     </div>
     {#if kind === 'slide'}
       <div class="row">
@@ -154,6 +295,47 @@
         />
         <span class="unit">°</span>
       </div>
+    {:else if kind === 'path'}
+      <div class="row">
+        <span>Path</span>
+        <span class="small" data-testid="sweep-path">{pathText}</span>
+        <button type="button" onclick={pickPath} data-testid="pick-path">{path ? 'Change…' : 'Pick…'}</button>
+        {#if path}<button type="button" onclick={reverse} aria-label="Reverse the path direction">
+            ⇄ Reverse
+          </button>{/if}
+      </div>
+      <div class="row">
+        <span>Part</span>
+        <div class="seg inline" role="radiogroup" aria-label="How the part turns">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={orientation === 'fixed'}
+            class:on={orientation === 'fixed'}
+            onclick={() => (orientation = 'fixed')}
+          >
+            Stays upright
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={orientation === 'tangent'}
+            class:on={orientation === 'tangent'}
+            onclick={() => (orientation = 'tangent')}
+            data-testid="orientation-tangent"
+          >
+            Turns with path
+          </button>
+        </div>
+      </div>
+      <div class="row">
+        <span>Rides on</span>
+        <span class="small">{pinText}</span>
+        <button type="button" onclick={pickPin}>Pick…</button>
+      </div>
+      <p class="hint">
+        The point snaps onto the path at the start; distances are measured along the path from its start.
+      </p>
     {:else}
       <div class="row">
         <span>Centre</span>
@@ -180,7 +362,7 @@
         aria-label="Range end"
         data-testid="sweep-to"
       />
-      <span class="unit">{kind === 'slide' ? u.length : '°'}</span>
+      <span class="unit">{kind === 'rotate' ? '°' : u.length}</span>
     </div>
     <div class="row">
       <span>Steps</span>
@@ -245,8 +427,12 @@
   }
   .seg {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
     margin-bottom: 8px;
+  }
+  .seg.inline {
+    margin-bottom: 0;
   }
   .seg button,
   .dir {

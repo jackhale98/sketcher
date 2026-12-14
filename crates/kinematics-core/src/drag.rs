@@ -195,10 +195,17 @@ pub fn drag_solve(
             // Chord only: a failure means the step went too far (or the factorisation is
             // stale, which the outer loop handles by refreshing once). At a fold, where the
             // mechanism cannot go further, full Newton fallbacks would only waste the frame.
-            let o = match &fac {
+            let mut o = match &fac {
                 Some(f) => chord(model, &sc, f, &free, &mut qt, opts, opts.corrector_iterations),
                 None => newton(model, &sc, rows, &free, &mut qt, opts, 1),
             };
+            // Across a path corner the Jacobian jumps and no reused factorisation can correct
+            // the step: re-linearise (only models with such a corner pay for this).
+            if !o.converged && model.has_corners {
+                iterations += o.iterations;
+                qt = (0..n).map(|c| q[c] + sc.col_d[c] * dz[c]).collect();
+                o = newton(model, &sc, rows, &free, &mut qt, opts, opts.corrector_iterations);
+            }
             iterations += o.iterations;
             if o.converged {
                 let et = point_and_error(model, &qt, bidx, drag.point, drag.target);

@@ -1,7 +1,7 @@
 //! Every mechanism fixture (plan §9.10): sampled poses, velocities and accelerations against the
 //! independently computed expected values, validity codes, stop behaviour, and fixture-specific
-//! checks. Expected values come from scripts/gen_mechanism_fixtures.py and
-//! scripts/gen_fourbar_fixture.py, never from this solver.
+//! checks. Expected values come from scripts/gen_mechanism_fixtures.py,
+//! scripts/gen_fourbar_fixture.py and scripts/gen_path_fixtures.py, never from this solver.
 
 use kinematics_core::{
     BranchEvent, CURVE_TOLERANCE, CompiledModel, JointDef, SAMPLE_LIMIT, SAMPLE_UNSOLVED, SAMPLE_VALID, SampleSpec,
@@ -50,6 +50,22 @@ const FIXTURES: &[(&str, &str)] = &[
     (
         "free-body-sweep-clearance",
         include_str!("../../../fixtures/mechanisms/free-body-sweep-clearance.json"),
+    ),
+    (
+        "path-sweep-line-arc-tangent",
+        include_str!("../../../fixtures/mechanisms/path-sweep-line-arc-tangent.json"),
+    ),
+    (
+        "path-sweep-cubic-tangent",
+        include_str!("../../../fixtures/mechanisms/path-sweep-cubic-tangent.json"),
+    ),
+    (
+        "path-sweep-cubic-fixed",
+        include_str!("../../../fixtures/mechanisms/path-sweep-cubic-fixed.json"),
+    ),
+    (
+        "path-on-turning-disc-closed",
+        include_str!("../../../fixtures/mechanisms/path-on-turning-disc-closed.json"),
     ),
 ];
 
@@ -110,9 +126,18 @@ fn wrap(t: f64) -> f64 {
 
 /// Compare a coordinate vector. Poses: positions absolutely, angles modulo 2π. Rates
 /// (`relative`): tolerance × max(1, |expected|), as documented in the fixture generator.
-fn compare(label: &str, got: &[f64], want: &[f64], pos_tol: f64, ang_tol: f64, relative: bool) -> Result<(), String> {
+/// `body_coords` = 3 × moving bodies; later columns are path coordinates (lengths).
+fn compare(
+    label: &str,
+    got: &[f64],
+    want: &[f64],
+    body_coords: usize,
+    (pos_tol, ang_tol): (f64, f64),
+    relative: bool,
+) -> Result<(), String> {
+    assert_eq!(got.len(), want.len(), "{label}: coordinate count");
     for (c, (g, w)) in got.iter().zip(want).enumerate() {
-        let is_angle = c % 3 == 2;
+        let is_angle = c < body_coords && c % 3 == 2;
         let err = if is_angle && !relative {
             wrap(g - w).abs()
         } else {
@@ -140,6 +165,7 @@ fn run_case(name: &str, f: &Fixture, c: &Case) {
     };
     let r = sample(&m, &spec, &c.start, &SolveOptions::default()).unwrap();
     let n = m.n_coords();
+    let nb = 3 * f.model.bodies.len();
     let t = &f.tolerances;
     let label = format!("{name}/{}", c.name);
     let qd = r.qd.as_ref().unwrap();
@@ -207,8 +233,8 @@ fn run_case(name: &str, f: &Fixture, c: &Case) {
             &format!("{label} sample {k} q"),
             &r.q[row.clone()],
             e.q.as_ref().unwrap(),
-            t.position,
-            t.angle,
+            nb,
+            (t.position, t.angle),
             false,
         )
         .and_then(|_| {
@@ -216,8 +242,8 @@ fn run_case(name: &str, f: &Fixture, c: &Case) {
                 &format!("{label} sample {k} qd"),
                 &qd[row.clone()],
                 e.qd.as_ref().unwrap(),
-                t.velocity,
-                t.velocity,
+                nb,
+                (t.velocity, t.velocity),
                 true,
             )
         })
@@ -226,8 +252,8 @@ fn run_case(name: &str, f: &Fixture, c: &Case) {
                 &format!("{label} sample {k} qdd"),
                 &qdd[row.clone()],
                 e.qdd.as_ref().unwrap(),
-                t.acceleration,
-                t.acceleration,
+                nb,
+                (t.acceleration, t.acceleration),
                 true,
             )
         });

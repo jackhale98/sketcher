@@ -539,6 +539,9 @@
         },
         {
           "$ref": "#/$defs/GearJoint"
+        },
+        {
+          "$ref": "#/$defs/PinOnPathJoint"
         }
       ]
     },
@@ -637,6 +640,69 @@
           "$ref": "#/$defs/Id"
         }
       }
+    },
+    "PinOnPathJoint": {
+      "description": "Pin point on bodyB follows a drawn path owned by bodyA (ADR-013). Coordinate: distance along the path from its start (m); on an open path the ends are range limits, a closed path wraps. orientation 'fixed': θ_B − θ_A = relativeAngle; 'tangent': θ_B − θ_A − φ(s) = relativeAngle, φ the path direction.",
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/JointCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "pin", "path", "orientation", "relativeAngle"],
+      "properties": {
+        "kind": {
+          "const": "pinOnPath"
+        },
+        "pin": {
+          "$ref": "#/$defs/Id"
+        },
+        "path": {
+          "$ref": "#/$defs/PathRef"
+        },
+        "orientation": {
+          "enum": ["fixed", "tangent"]
+        },
+        "relativeAngle": {
+          "$ref": "#/$defs/Angle"
+        }
+      }
+    },
+    "PathRef": {
+      "description": "Drawn geometry used as a path, owned by the joint's bodyA (loose geometry when bodyA is ground). Either a chain of primitives in path order, joined end to end (segments, arcs, polylines, or a single circle), or one freehand stroke (smoothed when used; the ink is never changed). reversed flips the direction.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["primitiveIds"],
+          "properties": {
+            "primitiveIds": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/Id"
+              }
+            },
+            "reversed": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["strokeId"],
+          "properties": {
+            "strokeId": {
+              "$ref": "#/$defs/Id"
+            },
+            "reversed": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
     },
     "GearJoint": {
       "description": "Fixed-axis gear pair: r_A(θ_A − θ_A0) ± r_B(θ_B − θ_B0) = 0 (plus external, minus internal). Both gear bodies must be pinned to ground by revolutes (MVP).",

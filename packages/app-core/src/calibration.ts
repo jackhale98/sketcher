@@ -149,6 +149,7 @@ function scaleJoint(j: Joint, k: number): Joint {
       return { ...j, radiusA: j.radiusA * k, radiusB: j.radiusB * k };
     case 'prismatic':
     case 'pinInSlot':
+    case 'pinOnPath':
       return j.limits
         ? {
             ...j,

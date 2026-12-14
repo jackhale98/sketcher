@@ -137,7 +137,8 @@ pub(crate) fn scaling(model: &CompiledModel) -> Scaling {
         })
         .collect();
     let col_d = (0..model.n_coords())
-        .map(|c| if c % 3 == 2 { 1.0 } else { l })
+        // Angle columns are θ of each body; x, y and path coordinates are lengths.
+        .map(|c| if c < model.n_body_coords && c % 3 == 2 { 1.0 } else { l })
         .collect();
     Scaling { row_w, col_d }
 }

@@ -133,11 +133,16 @@ export function makePartCommand(
   const pose: Pose2 = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, theta: 0 };
   const bodyId = ulid();
   const body: Body = { id: bodyId, name: name ?? `Part ${parts(doc).length + 1}`, pose, referencePoints: [] };
+  // Paths drawn on ground stop being ground geometry: joints following them go (ADR-013).
+  const moved = new Set([...strokes.map((x) => x.id), ...prims.map((x) => x.id)]);
+  const orphaned = jointsUsingGeometry(doc, moved);
+  const drop = orphaned.length ? [...deletionClosure(doc, orphaned)] : [];
   return {
     bodyId,
     command: {
       type: 'batch',
       commands: [
+        ...(drop.length ? [{ type: 'remove' as const, ids: drop }] : []),
         { type: 'add', bodies: [body] },
         {
           type: 'replace',
@@ -163,6 +168,8 @@ export function deletionClosure(doc: ProjectDocument, ids: Iterable<string>): Se
   for (const s of doc.sketch.strokes) if (s.ownerBodyId && bodies.has(s.ownerBodyId)) out.add(s.id);
   for (const p of doc.sketch.primitives) if (p.ownerBodyId && bodies.has(p.ownerBodyId)) out.add(p.id);
   for (const j of doc.model.joints) if (bodies.has(j.bodyA) || bodies.has(j.bodyB)) out.add(j.id);
+  // A path joint goes with any geometry its path uses (ADR-013).
+  for (const id of jointsUsingGeometry(doc, out)) out.add(id);
   for (const d of doc.model.drivers) if (out.has(d.jointId)) out.add(d.id);
   for (const st of doc.studies) if (st.driverIds.some((id) => out.has(id))) out.add(st.id);
   // A study's own joints/drivers go with it.
@@ -175,6 +182,17 @@ export function deletionClosure(doc: ProjectDocument, ids: Iterable<string>): Se
     }
   }
   return out;
+}
+
+/** Path joints whose path uses any of the given stroke or primitive ids. */
+export function jointsUsingGeometry(doc: ProjectDocument, ids: ReadonlySet<string>): string[] {
+  return doc.model.joints
+    .filter(
+      (j) =>
+        j.kind === 'pinOnPath' &&
+        ('strokeId' in j.path ? ids.has(j.path.strokeId) : j.path.primitiveIds.some((id) => ids.has(id))),
+    )
+    .map((j) => j.id);
 }
 
 /** Ungroup a part: its geometry returns to world coordinates and the part (and its sweeps) go. */

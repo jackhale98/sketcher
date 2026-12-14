@@ -8,11 +8,15 @@
 
 import {
   arcBox,
+  bodyPointToWorld,
+  buildPath,
   formatAngle,
   formatLength,
   isApproximate,
   partBox,
   pxPerMetre,
+  PathCurve,
+  PathError,
   studyPoseAt,
   worldToDeviceMatrix,
   worldToScreen,
@@ -154,6 +158,73 @@ function drawGrid(ctx: CanvasRenderingContext2D, v: ViewTransform, dpr: number, 
     }
     ctx.stroke();
   }
+}
+
+/**
+ * A path sweep's path (ADR-013): highlighted, with its start, its direction and where the pin is
+ * at the current sample. Nothing is drawn for other studies or when the path cannot be built.
+ */
+function drawStudyPath(
+  ctx: CanvasRenderingContext2D,
+  doc: ProjectDocument,
+  display: ProjectDocument,
+  st: { result: StudyResult; index: number },
+  scr: (p: Point) => Point,
+  pal: Palette,
+): void {
+  const study = doc.studies.find((x) => x.id === st.result.studyId);
+  const driver = study && doc.model.drivers.find((d) => d.id === study.driverIds[0]);
+  const joint = driver && doc.model.joints.find((j) => j.id === driver.jointId);
+  if (joint?.kind !== 'pinOnPath') return;
+  const owner = display.model.bodies.find((b) => b.id === joint.bodyA);
+  if (!owner) return;
+  let curve: PathCurve;
+  try {
+    curve = new PathCurve(buildPath(doc, joint.path, joint.bodyA));
+  } catch (e) {
+    if (e instanceof PathError) return;
+    throw e;
+  }
+  const at = (c: [number, number]) => scr(bodyPointToWorld(owner.pose, c[0], c[1]));
+  const pts = curve.polyline().map(at);
+  ctx.save();
+  ctx.strokeStyle = pal.accent;
+  ctx.globalAlpha = 0.35;
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  // Start: a ring. End (open paths): an arrowhead along the path direction.
+  const a = pts[0]!;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(a.x, a.y, 5, 0, 2 * Math.PI);
+  ctx.stroke();
+  if (!curve.path.closed && pts.length > 1) {
+    const e = pts[pts.length - 1]!;
+    const { phi } = curve.at(curve.total);
+    const ang = -(phi + owner.pose.theta); // screen y points down
+    ctx.fillStyle = pal.accent;
+    ctx.beginPath();
+    ctx.moveTo(e.x + 9 * Math.cos(ang), e.y + 9 * Math.sin(ang));
+    ctx.lineTo(e.x + 9 * Math.cos(ang + 2.5), e.y + 9 * Math.sin(ang + 2.5));
+    ctx.lineTo(e.x + 9 * Math.cos(ang - 2.5), e.y + 9 * Math.sin(ang - 2.5));
+    ctx.closePath();
+    ctx.fill();
+  }
+  // The pin at the current sample.
+  const s = st.result.coords[st.index];
+  if (s !== undefined && st.result.frames[st.index]) {
+    const p = at(curve.at(s).c);
+    ctx.fillStyle = pal.accent;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 export interface SceneState {
@@ -376,6 +447,8 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
     ctx.stroke();
     ctx.setLineDash([]);
   }
+
+  if (st) drawStudyPath(ctx, s.doc, display, st, scr, pal);
 
   // Selected parts: dashed bounds.
   for (const id of selectedParts) {

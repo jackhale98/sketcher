@@ -3,9 +3,9 @@
 
 use kinematics_core::constraints::{eval_gamma, eval_jacobian, eval_joint_coords, eval_residual, world_point};
 use kinematics_core::{
-    BodyDef, CompiledModel, DriverCoordinate, DriverDef, FixedDef, GearDef, GearMesh, GroundDef, JointDef,
-    PinInSlotDef, Pose2, PrismaticDef, RangeLimit, RevoluteDef, SolveOptions, SolverError, SolverModel, accelerations,
-    velocities,
+    BodyDef, CompiledModel, DriverCoordinate, DriverDef, FixedDef, GearDef, GearMesh, GroundDef, JointDef, PathDef,
+    PathOrientation, PathSeg, PinInSlotDef, PinOnPathDef, Pose2, PrismaticDef, RangeLimit, RevoluteDef, SolveOptions,
+    SolverError, SolverModel, accelerations, velocities,
 };
 use proptest::prelude::*;
 
@@ -36,6 +36,61 @@ fn drv(id: &str, joint: &str, c: DriverCoordinate) -> DriverDef {
     }
 }
 
+fn on_path(id: &str, a: &str, b: &str, path: PathDef, pin: [f64; 2], o: PathOrientation, rel: f64) -> JointDef {
+    JointDef::PinOnPath(PinOnPathDef {
+        id: id.into(),
+        body_a: a.into(),
+        body_b: b.into(),
+        path,
+        pin,
+        orientation: o,
+        relative_angle: rel,
+        limits: None,
+    })
+}
+
+/// A smooth open path: line, tangent arc, then a cubic leaving along the arc's end tangent.
+fn smooth_path() -> PathDef {
+    use std::f64::consts::PI;
+    PathDef {
+        segments: vec![
+            PathSeg::Line {
+                a: [0.0, 0.0],
+                b: [0.04, 0.0],
+            },
+            PathSeg::Arc {
+                center: [0.04, 0.02],
+                radius: 0.02,
+                start: -PI / 2.0,
+                sweep: PI / 2.0,
+            },
+            PathSeg::Cubic {
+                p0: [0.06, 0.02],
+                p1: [0.03, 0.06],
+                t0: [0.0, 0.05],
+                t1: [-0.03, 0.02],
+            },
+        ],
+        closed: false,
+    }
+}
+
+fn circle_path(c: [f64; 2], r: f64, start: f64, sweep: f64) -> PathDef {
+    PathDef {
+        segments: vec![PathSeg::Arc {
+            center: c,
+            radius: r,
+            start,
+            sweep,
+        }],
+        closed: true,
+    }
+}
+
+const N_BODIES: usize = 8;
+const N_COORDS: usize = 3 * N_BODIES + 3; // three path joints
+const N_INPUTS: usize = 4;
+
 /// Every joint kind, with ground on side A and on side B, off-axis points, and both driver
 /// kinds. Not assembled: only residuals and derivatives are tested on it.
 fn kitchen_sink(ground: Pose2) -> SolverModel {
@@ -45,7 +100,10 @@ fn kitchen_sink(ground: Pose2) -> SolverModel {
             pose: ground,
             geometry: vec![],
         },
-        bodies: ["a", "b", "c", "d", "e", "f"].iter().map(|i| body(i)).collect(),
+        bodies: ["a", "b", "c", "d", "e", "f", "h", "k"]
+            .iter()
+            .map(|i| body(i))
+            .collect(),
         joints: vec![
             rev("ga", "g", "a", [0.03, -0.01], [0.02, 0.04]),
             JointDef::Prismatic(PrismaticDef {
@@ -105,11 +163,39 @@ fn kitchen_sink(ground: Pose2) -> SolverModel {
                 theta_a0: 0.1,
                 theta_b0: -0.3,
             }),
+            on_path(
+                "gh",
+                "g",
+                "h",
+                smooth_path(),
+                [0.01, -0.02],
+                PathOrientation::Tangent,
+                0.3,
+            ),
+            on_path(
+                "hk",
+                "h",
+                "k",
+                circle_path([0.01, 0.0], 0.03, 0.3, 2.0 * std::f64::consts::PI),
+                [-0.02, 0.01],
+                PathOrientation::Fixed,
+                0.4,
+            ),
+            on_path(
+                "gk",
+                "g",
+                "k",
+                circle_path([0.1, 0.1], 0.05, 0.0, -2.0 * std::f64::consts::PI),
+                [0.0, 0.03],
+                PathOrientation::Tangent,
+                -0.2,
+            ),
         ],
         drivers: vec![
             drv("d-ga", "ga", DriverCoordinate::Angle),
             drv("d-ab", "ab", DriverCoordinate::Displacement),
             drv("d-ce", "ce", DriverCoordinate::Displacement),
+            drv("d-gh", "gh", DriverCoordinate::Displacement),
         ],
         characteristic_length: Some(0.1),
     }
@@ -137,8 +223,8 @@ fn mat_vec(j: &[f64], rows: usize, n: usize, v: &[f64]) -> Vec<f64> {
 }
 
 fn coords() -> impl Strategy<Value = Vec<f64>> {
-    prop::collection::vec(-0.3f64..0.3, 18).prop_map(|mut v| {
-        for i in 0..6 {
+    prop::collection::vec(-0.3f64..0.3, N_COORDS).prop_map(|mut v| {
+        for i in 0..N_BODIES {
             v[3 * i + 2] *= 10.0; // angles in ±3 rad
         }
         v
@@ -149,7 +235,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
     #[test]
-    fn jacobian_matches_finite_differences(q in coords(), u in prop::collection::vec(-1.0f64..1.0, 3), gx in -0.2f64..0.2, gt in -3.0f64..3.0) {
+    fn jacobian_matches_finite_differences(q in coords(), u in prop::collection::vec(-1.0f64..1.0, N_INPUTS), gx in -0.2f64..0.2, gt in -3.0f64..3.0) {
         let m = CompiledModel::compile(&kitchen_sink(Pose2 { x: gx, y: -gx, theta: gt })).unwrap();
         let ja = eval_jacobian(&m, &q);
         let jf = fd_jacobian(&m, &q, &u, 1e-6);
@@ -160,7 +246,7 @@ proptest! {
 
     /// γ = (Φ_q q')_q q' = d/dε [J(q + ε q') q'] at ε = 0.
     #[test]
-    fn gamma_matches_finite_differences(q in coords(), qd in prop::collection::vec(-2.0f64..2.0, 18)) {
+    fn gamma_matches_finite_differences(q in coords(), qd in prop::collection::vec(-2.0f64..2.0, N_COORDS)) {
         let m = CompiledModel::compile(&kitchen_sink(Pose2 { x: 0.01, y: 0.02, theta: 0.3 })).unwrap();
         let (rows, n) = (m.n_rows(), m.n_coords());
         let h = 1e-6;
@@ -177,11 +263,11 @@ proptest! {
 
     /// Φ_s: driver rows depend on inputs with coefficient −1, other rows not at all.
     #[test]
-    fn input_derivative_matches_finite_differences(q in coords(), u in prop::collection::vec(-1.0f64..1.0, 3)) {
+    fn input_derivative_matches_finite_differences(q in coords(), u in prop::collection::vec(-1.0f64..1.0, N_INPUTS)) {
         let m = CompiledModel::compile(&kitchen_sink(Pose2::default())).unwrap();
         let rows = m.n_rows();
         let nj = m.n_joint_rows();
-        for k in 0..3 {
+        for k in 0..N_INPUTS {
             let mut up = u.clone();
             let mut um = u.clone();
             up[k] += 1e-6;
@@ -198,13 +284,13 @@ proptest! {
 
     /// Rigid motion of the whole scene (ground included) leaves every residual unchanged.
     #[test]
-    fn residuals_invariant_under_rigid_motion(q in coords(), u in prop::collection::vec(-1.0f64..1.0, 3), tx in -1.0f64..1.0, ty in -1.0f64..1.0, rt in -3.0f64..3.0) {
+    fn residuals_invariant_under_rigid_motion(q in coords(), u in prop::collection::vec(-1.0f64..1.0, N_INPUTS), tx in -1.0f64..1.0, ty in -1.0f64..1.0, rt in -3.0f64..3.0) {
         let g0 = Pose2 { x: 0.02, y: -0.01, theta: 0.2 };
         let m0 = CompiledModel::compile(&kitchen_sink(g0)).unwrap();
         let p = world_point(tx, ty, rt, [g0.x, g0.y]);
         let m1 = CompiledModel::compile(&kitchen_sink(Pose2 { x: p[0], y: p[1], theta: g0.theta + rt })).unwrap();
         let mut q1 = q.clone();
-        for i in 0..6 {
+        for i in 0..N_BODIES {
             let w = world_point(tx, ty, rt, [q[3 * i], q[3 * i + 1]]);
             q1[3 * i] = w[0];
             q1[3 * i + 1] = w[1];
@@ -213,8 +299,9 @@ proptest! {
         let r0 = eval_residual(&m0, &q, &u);
         let r1 = eval_residual(&m1, &q1, &u);
         // Coincident-point rows are a world vector (they rotate with the scene); every other
-        // row is a scalar and must be unchanged. Coincident rows: joints ga, ad, gf.
-        let pairs = [(0, 1), (6, 7), (11, 12)];
+        // row is a scalar and must be unchanged. Coincident rows: joints ga, ad, gf; path-point
+        // rows: gh, hk, gk (path coordinates are unchanged by the motion).
+        let pairs = [(0, 1), (6, 7), (11, 12), (14, 15), (17, 18), (20, 21)];
         for &(i, k) in &pairs {
             let rot = world_point(0.0, 0.0, rt, [r0[i], r0[k]]);
             prop_assert!((rot[0] - r1[i]).abs() < 1e-12 && (rot[1] - r1[k]).abs() < 1e-12);

@@ -22,4 +22,5 @@ export * from './clearance.ts';
 export * from './measure.ts';
 export * from './study.ts';
 export * from './mechanism.ts';
+export * from './path.ts';
 export * from './underlay.ts';

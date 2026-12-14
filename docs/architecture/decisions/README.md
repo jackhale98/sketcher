@@ -16,3 +16,4 @@ Each ADR states context, options, decision, trade-offs and conditions for revisi
 | [010](ADR-010-supernote-strategy.md)               | Supernote strategy                                          | **Evidence in; owner decides (browser drawing ruled out)**           |
 | [011](ADR-011-export-formats.md)                   | Export formats and metadata                                 | Proposed (implemented in M5)                                         |
 | [012](ADR-012-license-and-dependency-policy.md)    | License and dependency policy                               | **Proposed — owner chooses license**                                 |
+| [013](ADR-013-path-joint.md)                       | Path joint (pin follows a drawn path)                       | Accepted (owner, G2 feedback)                                        |

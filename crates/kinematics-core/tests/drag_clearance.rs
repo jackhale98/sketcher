@@ -379,3 +379,116 @@ fn prismatic_limits_are_checked_not_solved() {
     );
     assert!(r.q[0].abs() < 1e-12);
 }
+
+// ---------------------------------------------------------------- path joint (ADR-013)
+
+fn path_model(orientation: &str, segments: Value, closed: bool) -> SolverModel {
+    serde_json::from_value(serde_json::json!({
+        "ground": {"id": "g", "pose": {"x": 0.0, "y": 0.0, "theta": 0.0}},
+        "bodies": [{"id": "p", "pose": {"x": 0.031, "y": 0.004, "theta": 0.2}}],
+        "joints": [{"kind": "pinOnPath", "id": "j", "bodyA": "g", "bodyB": "p", "pin": [0.0, 0.0],
+                    "path": {"segments": segments, "closed": closed},
+                    "orientation": orientation, "relativeAngle": 0.0}],
+        "drivers": []
+    }))
+    .unwrap()
+}
+
+fn corner() -> Value {
+    serde_json::json!([
+        {"kind": "line", "a": [0.0, 0.0], "b": [0.05, 0.0]},
+        {"kind": "line", "a": [0.05, 0.0], "b": [0.05, 0.04]}
+    ])
+}
+
+#[test]
+fn path_start_is_the_pin_projected_onto_the_path() {
+    let m = CompiledModel::compile(&path_model("fixed", corner(), false)).unwrap();
+    // Authored pin at (0.031, 0.004): closest path point is (0.031, 0) at s = 31 mm.
+    assert_eq!(m.n_coords(), 4);
+    assert!((m.initial_q()[3] - 0.031).abs() < 1e-15);
+    let r = solve_pose(&m, &[], m.initial_q(), &SolveOptions::default()).unwrap();
+    assert!(r.status.converged, "{}", r.status.message);
+    assert!(r.q[1].abs() < 1e-12 && (r.q[2] - 0.0).abs() < 1e-12, "{:?}", r.q);
+}
+
+#[test]
+fn tangent_orientation_refuses_a_sharp_corner_but_fixed_allows_it() {
+    let e = CompiledModel::compile(&path_model("tangent", corner(), false)).unwrap_err();
+    assert!(
+        matches!(&e, SolverError::InvalidModel(m) if m.contains("sharp corner (90°)")),
+        "{e}"
+    );
+    assert!(CompiledModel::compile(&path_model("fixed", corner(), false)).is_ok());
+}
+
+#[test]
+fn path_segments_must_join() {
+    let gap = serde_json::json!([
+        {"kind": "line", "a": [0.0, 0.0], "b": [0.05, 0.0]},
+        {"kind": "line", "a": [0.0502, 0.0], "b": [0.07, 0.0]}
+    ]);
+    let e = CompiledModel::compile(&path_model("fixed", gap, false)).unwrap_err();
+    assert!(
+        matches!(&e, SolverError::InvalidModel(m) if m.contains("does not start where")),
+        "{e}"
+    );
+}
+
+#[test]
+fn drag_along_a_path_follows_it_round_a_corner() {
+    let m = CompiledModel::compile(&path_model("fixed", corner(), false)).unwrap();
+    let mut q = solve_pose(&m, &[], m.initial_q(), &SolveOptions::default()).unwrap().q;
+    let target = DragTarget {
+        body: "p".into(),
+        point: [0.0, 0.0],
+        target: [0.06, 0.03],
+    };
+    let mut r = drag_solve(&m, &q, &target, &SolveOptions::default()).unwrap();
+    for _ in 0..20 {
+        if r.settled {
+            break;
+        }
+        q = r.q.clone();
+        r = drag_solve(&m, &q, &target, &SolveOptions::default()).unwrap();
+    }
+    // Closest reachable point: (0.05, 0.03) on the upright, s = 80 mm, angle unchanged.
+    assert!(r.status.converged);
+    assert!(
+        (r.q[0] - 0.05).abs() < 1e-8 && (r.q[1] - 0.03).abs() < 1e-8 && r.q[2].abs() < 1e-10,
+        "{:?}",
+        r.q
+    );
+    assert!((r.q[3] - 0.08).abs() < 1e-8);
+    assert!(max_abs(&eval_residual(&m, &r.q, &[])) < 1e-12);
+}
+
+#[test]
+fn sampling_drives_through_a_path_corner_with_fixed_orientation() {
+    use kinematics_core::{SAMPLE_VALID, SampleSpec, sample};
+    let mut model = path_model("fixed", corner(), false);
+    model.drivers = vec![
+        serde_json::from_value(serde_json::json!(
+            {"id": "d", "jointId": "j", "coordinate": "displacement"}
+        ))
+        .unwrap(),
+    ];
+    let m = CompiledModel::compile(&model).unwrap();
+    // 0 → 90 mm in 37 samples: along the 50 mm base, round the corner, up the 40 mm upright.
+    let inputs: Vec<f64> = (0..37).map(|k| 0.09 * k as f64 / 36.0).collect();
+    let spec = SampleSpec {
+        inputs: inputs.clone(),
+        ..Default::default()
+    };
+    let r = sample(&m, &spec, m.initial_q(), &SolveOptions::default()).unwrap();
+    assert_eq!(r.stopped_at, None, "{}", r.status.message);
+    for (k, &s) in inputs.iter().enumerate() {
+        assert_eq!(r.codes[k], SAMPLE_VALID, "sample {k}");
+        let (x, y) = if s <= 0.05 { (s, 0.0) } else { (0.05, s - 0.05) };
+        let q = &r.q[4 * k..4 * k + 4];
+        assert!(
+            (q[0] - x).abs() < 1e-10 && (q[1] - y).abs() < 1e-10 && q[2].abs() < 1e-12 && (q[3] - s).abs() < 1e-12,
+            "sample {k}: {q:?}"
+        );
+    }
+}

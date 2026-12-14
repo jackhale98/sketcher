@@ -3,11 +3,13 @@
    * Desktop right-click menu. On empty canvas: tools and measure modes, plus sheet actions. On
    * a line or part: what applies to it. Keyboard: arrows move, Enter activates, Escape closes.
    */
-  import { MEASURE_MODES, type MeasureMode, type ToolName } from '@mechsketch/app-core';
+  import { MEASURE_MODES, pathRefFor, type MeasureMode, type ToolName } from '@mechsketch/app-core';
+  import type { PathRef } from '@mechsketch/schema';
   import { tick } from 'svelte';
   import type { Editor } from '../editor.svelte.ts';
 
-  let { editor, onsweep }: { editor: Editor; onsweep: (bodyId: string) => void } = $props();
+  let { editor, onsweep }: { editor: Editor; onsweep: (bodyId: string, preset?: { path: PathRef }) => void } =
+    $props();
 
   interface Item {
     label: string;
@@ -62,6 +64,11 @@
     if (t.kind === 'entity') {
       const items: Item[] = [{ label: 'Make part', run: () => editor.makePart() }];
       if (t.line) items.push({ label: 'Set scale from this…', run: () => editor.calibrateFrom(t.id) });
+      if (typeof pathRefFor(editor.doc, t.id) !== 'string')
+        items.push({
+          label: 'Sweep a part along this…',
+          run: () => editor.sweepAlong(t.id, (bodyId, path) => onsweep(bodyId, { path })),
+        });
       items.push({ label: 'Delete', hint: 'Del', danger: true, run: () => editor.deleteSelection() });
       return [{ title: 'Selection', items }, sheet];
     }

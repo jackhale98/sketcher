@@ -85,7 +85,36 @@ export type SolverJoint =
       mesh: 'external' | 'internal';
       thetaA0: number;
       thetaB0: number;
+    }
+  | {
+      /**
+       * ADR-013: pin (on B) follows `path` (in A's frame). Adds one solver coordinate s (m along
+       * the path) after the body coordinates. Open path: ends are limits [0, L]; closed: wraps.
+       * fixed: θ_B − θ_A = relativeAngle; tangent: θ_B − θ_A − φ(s) = relativeAngle.
+       */
+      kind: 'pinOnPath';
+      id: string;
+      bodyA: string;
+      bodyB: string;
+      path: SolverPath;
+      pin: Vec2;
+      orientation: 'fixed' | 'tangent';
+      relativeAngle: number;
+      limits?: RangeLimit;
     };
+
+/** A path in its body's local frame: segments joined end to end (ADR-013). */
+export interface SolverPath {
+  segments: SolverPathSeg[];
+  closed?: boolean;
+}
+
+export type SolverPathSeg =
+  | { kind: 'line'; a: Vec2; b: Vec2 }
+  /** CCW for positive sweep. */
+  | { kind: 'arc'; center: Vec2; radius: number; start: number; sweep: number }
+  /** Hermite cubic; t0, t1 are derivatives with respect to u ∈ [0, 1]. */
+  | { kind: 'cubic'; p0: Vec2; p1: Vec2; t0: Vec2; t1: Vec2 };
 
 /** Body geometry for clearance, in the body's local frame (m). */
 export type SolverGeom =
@@ -97,7 +126,7 @@ export type SolverGeom =
 export interface SolverDriver {
   id: string;
   jointId: string;
-  /** 'angle' for revolutes; 'displacement' for prismatic and pin-in-slot joints. */
+  /** 'angle' for revolutes; 'displacement' for prismatic, pin-in-slot and path joints. */
   coordinate: 'angle' | 'displacement';
 }
 

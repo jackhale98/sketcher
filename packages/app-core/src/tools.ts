@@ -15,7 +15,7 @@ import type {
   Stroke,
   Underlay,
 } from '@mechsketch/schema';
-import { bodyById, rotatePoseAbout, partBox, worldToLocal } from './bodies.ts';
+import { bodyById, deletionClosure, rotatePoseAbout, partBox, worldToLocal } from './bodies.ts';
 import { DEFAULT_STROKE_TOLERANCE, defaultMeasurementName, evaluateMeasurement } from './measure.ts';
 import { underlayAt } from './underlay.ts';
 import { StrokeBuilder, strokeChord } from '@mechsketch/sketch';
@@ -450,7 +450,9 @@ export class EraseTool extends BaseTool {
 
   up(ctx: ToolContext, p: WorldSample | null): void {
     if (p) this.at(ctx, p);
-    if (this.ids.size > 0) ctx.commit({ type: 'remove', ids: [...this.ids] }, 'Erase');
+    // Anything that depends on the erased ink goes too (e.g. a sweep along it), in one step.
+    if (this.ids.size > 0)
+      ctx.commit({ type: 'remove', ids: [...deletionClosure(ctx.doc, this.ids)] }, 'Erase');
     this.ids = new Set();
     this.reset();
   }

@@ -57,3 +57,25 @@ Two E2E races fixed on the way: the status bar showed "Saved" before the sketch 
 | Scale should add a dimension that rescales the sheet | Set scale pins a "Scale" distance dimension on the reference, in the same undo step. Editing its length in the inspector recalibrates the whole sheet. Identified geometrically, no schema change.                                                                                   | `sheet.test.ts`, E2E scale test                       |
 
 Also fixed: the status bar no longer wraps on phones (a wrap resized the canvas mid-session).
+
+## Gate G2 feedback, round 2 (2026-12-14): sweep along a drawn path
+
+The owner approved a new path joint (ADR-013): a solver-backed joint, both orientations, Line-tool shapes and freehand strokes.
+
+- **Sweep dialog → "Along a path":**
+  - Tap a line, arc or circle: every piece joined to it end to end is used, and the chain stops at a branch. Or tap a stroke: it is smoothed, and the ink is untouched.
+  - Choose "Stays upright" or "Turns with path". A path with a sharp corner can only be used with "Stays upright"; trying to turn round it gives the reason.
+  - The point that rides the path is the part centre by default, or a picked point.
+  - The range is measured along the path (the whole path by default). Reverse flips the direction.
+- **Desktop right-click** on a path: "Sweep a part along this…", then tap the part.
+- **Canvas:** the active path is highlighted, with a ring at its start, an arrow at its end, and the pin's position.
+- **Removing a path:** erasing the path, or grouping it into a part, removes its sweep in the same undo step. The app names what went ("Also removed …"), and undo brings it back.
+- **Tests:**
+  - schema examples (one valid, three invalid);
+  - Rust path and derivative tests and 4 new fixtures;
+  - 13 app-core path tests;
+  - 5 WASM integration tests (solver against direct evaluation);
+  - 3 E2E flows at phone/tablet/desktop with screenshots.
+- **Found and fixed on the way:**
+  - The dialog's close event could arrive after the dialog reopened from a canvas pick, which closed it again. This affected "Pick…" for a rotation centre too.
+  - A UI proxy could reach the document and make saving fail. Paths are now stored as plain copies, and a test covers it.

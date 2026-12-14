@@ -87,7 +87,8 @@
     {:else if editor.panel === 'studies'}
       {#if d.studies.length === 0}
         <p class="empty">
-          No sweeps yet. Select a part and choose Sweep… to slide or rotate it through a range.
+          No sweeps yet. Select a part and choose Sweep… to slide it, rotate it, or move it along a drawn
+          path.
         </p>
       {:else}
         <ul>

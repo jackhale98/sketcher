@@ -47,7 +47,7 @@ The workflow is a ladder. Each rung is useful on its own:
 2. **Scale** the sketch to real units by calibrating against a known length or an image underlay.
 3. **Measure** lengths, offsets and angles live while drawing, and pin dimensions between points.
 4. **Group** strokes into rigid parts and **move** them; pinned dimensions update live.
-5. **Sweep** a part (slide along a line or rotate about a point) and read off measurements and minimum clearance across the sweep.
+5. **Sweep** a part (slide along a line, rotate about a point, or follow a drawn path) and read off measurements and minimum clearance across the sweep.
 6. **Connect** parts with joints, add a driver, and explore the motion of a mechanism.
 7. **Analyse** trajectories, velocities, accelerations and plots; export data.
 
@@ -117,7 +117,7 @@ The data model should leave room for future additions, but none of them may dela
 | Driver | A prescribed value of a coordinate (angle or displacement) as a function of an input parameter. |
 | Measurement | A named quantity (distance, Δx/Δy, angle, position, clearance) defined on stable point references. Evaluated live and over samples. |
 | Probe | A measurement evaluated across a set of samples (motion or sweep), producing a series. |
-| Sweep | A temporary driver on a body (slide or rotate) used to explore fit. Implemented with ordinary joints and drivers flagged `purpose: "sweep"`. |
+| Sweep | A temporary driver on a body (slide, rotate, or along a drawn path) used to explore fit. Implemented with ordinary joints and drivers flagged `purpose: "sweep"`. |
 | Range limit | A one-sided bound (slot end, slider travel, angle limit). Checked, never solved as an equation. |
 | Step mode | Static exploration: current pose solid, neighbouring samples ghosted, discrete stepping. Used on all platforms and required for E Ink. |
 
@@ -143,7 +143,7 @@ The data model should leave room for future additions, but none of them may dela
 - Pinned measurements between points: distance, Δx/Δy, angle.
 - Typed lengths for a single segment or link (direct entry, not a constraint system).
 - Group strokes/primitives into rigid bodies; translate and rotate bodies; measurements update live.
-- Sweeps: slide a body along a direction or rotate it about a point; read values at each step.
+- Sweeps: slide a body along a direction, rotate it about a point, or move it along a drawn path (keeping its angle or turning with the path, ADR-013); read values at each step.
 - Minimum-clearance measurement between two bodies, with intersection reported explicitly.
 
 ### 4.3 Mechanism authoring
@@ -212,7 +212,7 @@ Define and test explicitly:
 - Calibration: choose "Set scale", draw or pick a line, type its real length and unit. Calibration is an undoable command.
 - Pinning: with the measure tool, tap two points (or a point and a line) to create a pinned measurement. It is drawn as a dimension with its value and stays attached to the referenced entities.
 - Moving a body updates all attached measurements every frame.
-- Sweep: select a body, choose slide (pick a direction) or rotate (pick a centre), set a range and step, then drag the sweep handle or step through samples. The readout and plots show every pinned measurement across the sweep; clearance minima are highlighted on the canvas.
+- Sweep: select a body, choose slide (pick a direction), rotate (pick a centre) or along a path (tap a line/arc/circle chain or a stroke; or right-click the path, "Sweep a part along this…"), set a range and step, then drag the sweep handle or step through samples. The readout and plots show every pinned measurement across the sweep; clearance minima are highlighted on the canvas.
 
 ### 5.4 Mechanism UX
 
@@ -282,7 +282,7 @@ Kinds: distance (point–point, point–line), Δx/Δy, angle (line–line, thre
 
 ### 6.6 Sweeps
 
-- A sweep is a temporary prismatic or revolute joint from the body to ground, plus a driver, all flagged `purpose: "sweep"`. The solver treats them like any other joint/driver.
+- A sweep is a temporary prismatic, revolute or path (`pinOnPath`, ADR-013) joint from the body to ground, plus a driver, all flagged `purpose: "sweep"`. The solver treats them like any other joint/driver. Erasing or grouping a sweep's path removes the sweep in the same undo step, and the app says so.
 - Sweeps are saved as named "studies" and can be re-run; they do not appear as permanent mechanism joints in the inspector.
 - Results: all pinned measurements as probes over the sweep parameter, plus the minimum clearance and the sample where it occurred.
 

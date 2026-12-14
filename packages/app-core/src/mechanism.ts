@@ -16,6 +16,7 @@ import { bodyById } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { bodyPointToWorld } from './coords.ts';
 import { ulid } from './ids.ts';
+import { buildPath, PathCurve, PathError } from './path.ts';
 import type { SolverDriver, SolverJoint, SolverModel } from './solver/api.ts';
 
 export interface MechanismBuild {
@@ -128,6 +129,29 @@ export function buildSolverModel(doc: ProjectDocument, opts: { studyId?: string 
           };
         break;
       }
+      case 'pinOnPath': {
+        const pin = refPoint(b, j.pin);
+        if (!pin) break;
+        try {
+          const path = buildPath(doc, j.path, a.id);
+          sj = {
+            kind: 'pinOnPath',
+            id: j.id,
+            bodyA: a.id,
+            bodyB: b.id,
+            path: { segments: path.segments, closed: path.closed },
+            pin,
+            orientation: j.orientation,
+            relativeAngle: j.relativeAngle,
+            ...(limits ? { limits } : {}),
+          };
+        } catch (e) {
+          if (!(e instanceof PathError)) throw e;
+          issues.push(`Joint ${j.id}: ${e.message}`);
+          continue;
+        }
+        break;
+      }
       case 'gear':
         sj = {
           kind: 'gear',
@@ -206,6 +230,22 @@ export function jointCoordinate(doc: ProjectDocument, j: Joint): number | null {
       const e = a.pose.theta + dir;
       return (wb.x - wa.x) * Math.cos(e) + (wb.y - wa.y) * Math.sin(e);
     }
+    case 'pinOnPath': {
+      const pin = refPoint(b, j.pin);
+      if (!pin) return null;
+      try {
+        const curve = new PathCurve(buildPath(doc, j.path, a.id));
+        const w = bodyPointToWorld(b.pose, pin[0], pin[1]);
+        const c = Math.cos(a.pose.theta);
+        const sn = Math.sin(a.pose.theta);
+        const dx = w.x - a.pose.x;
+        const dy = w.y - a.pose.y;
+        return curve.closest({ x: c * dx + sn * dy, y: -sn * dx + c * dy });
+      } catch (e) {
+        if (e instanceof PathError) return null;
+        throw e;
+      }
+    }
     default:
       return null;
   }
@@ -215,7 +255,7 @@ export function jointCoordinate(doc: ProjectDocument, j: Joint): number | null {
 export function jointWorldPoint(doc: ProjectDocument, j: Joint): { x: number; y: number } | null {
   const b = bodyById(doc, j.bodyB);
   if (!b) return null;
-  const id = j.kind === 'pinInSlot' ? j.pin : j.kind === 'gear' ? null : j.pointB;
+  const id = j.kind === 'pinInSlot' || j.kind === 'pinOnPath' ? j.pin : j.kind === 'gear' ? null : j.pointB;
   if (id === null) return { x: b.pose.x, y: b.pose.y };
   const p = refPoint(b, id);
   return p ? bodyPointToWorld(b.pose, p[0], p[1]) : null;

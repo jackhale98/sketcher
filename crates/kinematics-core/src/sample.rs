@@ -7,7 +7,9 @@
 //! Each step is predictor–corrector: predict with `q + q_t Δt`, where `Φ_q q_t = Δu` (driver
 //! rows), then correct with a few Newton iterations. A step is accepted only if the corrector
 //! converges within `corrector_iterations` and the correction is at most `corrector_ratio`
-//! times the prediction; otherwise the step is halved, at most `max_halvings` times.
+//! times the prediction (or, for a path joint, the step passes a corner of its path, where the
+//! tangent prediction cannot be right); otherwise the step is halved, at most `max_halvings`
+//! times.
 //!
 //! Branch monitoring: when the system is fully determined (rank = number of coordinates), a
 //! square set of independent rows is chosen at the start and the sign of its determinant is
@@ -222,7 +224,11 @@ pub fn sample(
                     .map(|c| ((qn[c] - q_pred[c]) / sc.col_d[c]).powi(2))
                     .sum::<f64>()
                     .sqrt();
-                let ok = o.converged && corr <= opts.corrector_ratio * pred_norm + floor;
+                // At a path corner the tangent jumps, so the prediction misses by design: a
+                // converged step that passes the corner is accepted (ADR-013). The branch
+                // monitor below still applies.
+                let ok =
+                    o.converged && (corr <= opts.corrector_ratio * pred_norm + floor || model.crosses_corner(&q, &qn));
                 if ok {
                     // Branch monitor at the new point.
                     scaled_jacobian(model, &sc, &qn, &mut j);

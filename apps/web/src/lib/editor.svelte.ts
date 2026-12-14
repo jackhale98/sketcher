@@ -26,6 +26,7 @@ import {
   newUnderlay,
   panBy,
   partPivot,
+  pathRefFor,
   PickTool,
   pointInUnderlay,
   rotatePoseAbout,
@@ -66,7 +67,14 @@ import {
   type WorldSample,
   ulid,
 } from '@mechsketch/app-core';
-import type { Measurement, Pose2, ProjectDocument, Underlay, UnitSettings } from '@mechsketch/schema';
+import type {
+  Measurement,
+  PathRef,
+  Pose2,
+  ProjectDocument,
+  Underlay,
+  UnitSettings,
+} from '@mechsketch/schema';
 import { requestPersistence, Store, type DocSummary } from './persist/db.ts';
 
 export interface Prefs {
@@ -410,7 +418,14 @@ export class Editor {
 
   execute(cmd: Command, label: string): boolean {
     try {
+      const before = this.doc.studies;
       this.applyChange(this.history.execute(cmd, label));
+      // Studies that went as a side effect (e.g. erasing the path a sweep follows) are named.
+      if (label !== 'Delete study') {
+        const gone = before.filter((st) => !this.doc.studies.some((x) => x.id === st.id));
+        if (gone.length)
+          this.notice = `Also removed ${gone.map((g) => `“${g.name}”`).join(', ')}, which depended on it (undo brings ${gone.length > 1 ? 'them' : 'it'} back).`;
+      }
       return true;
     } catch (e) {
       this.notice = `Could not ${label.toLowerCase()}: ${describeError(e)}`;
@@ -613,7 +628,7 @@ export class Editor {
   createSweep(spec: SweepSpec): boolean {
     try {
       const { command, studyId } = createSweepCommand(this.doc, spec);
-      if (!this.execute(command, 'Add sweep')) return false;
+      if (!this.execute(command, spec.kind === 'path' ? 'Add path sweep' : 'Add sweep')) return false;
       this.openStudy(studyId);
       return true;
     } catch (e) {
@@ -657,12 +672,65 @@ export class Editor {
       this.closeStudy();
   }
 
-  pickSweepCentre(bodyId: string, then: (p: Point) => void): void {
+  pickSweepCentre(
+    bodyId: string,
+    then: (p: Point) => void,
+    prompt = 'Tap the rotation centre for the sweep',
+  ): void {
     this.useTool(
-      new PickTool(['Tap the rotation centre for the sweep'], ([p]) => {
+      new PickTool([prompt], ([p]) => {
         this.setTool('select');
         this.selection = new Set([bodyId]);
         if (p) then(p);
+      }),
+    );
+  }
+
+  /** What a tap at world point p hits (entity id), using the same tolerance as the menus. */
+  private entityAt(p: Point): string | null {
+    return hitTest(this.index, p, (12 * this.view.metresPerCssPx) / this.view.zoom);
+  }
+
+  /**
+   * Pick the path for a sweep by tapping it: a stroke, or a line/arc/circle together with the
+   * pieces joined to it end to end (ADR-013). A tap that cannot be a path says why.
+   */
+  pickSweepPath(bodyId: string, then: (ref: PathRef | null) => void): void {
+    this.useTool(
+      new PickTool(['Tap the path to follow: a line, arc, circle or stroke on the ground'], ([p]) => {
+        this.setTool('select');
+        this.selection = new Set([bodyId]);
+        const hit = p ? this.entityAt(p) : null;
+        const ref = hit
+          ? pathRefFor(this.doc, hit)
+          : 'Nothing to follow there: tap a line, arc, circle or stroke.';
+        if (typeof ref === 'string') {
+          this.notice = ref;
+          then(null);
+        } else then(ref);
+      }),
+    );
+  }
+
+  /** "Sweep a part along this": the path is the tapped geometry; then tap the part to move. */
+  sweepAlong(entityId: string, open: (bodyId: string, path: PathRef) => void): void {
+    const ref = pathRefFor(this.doc, entityId);
+    if (typeof ref === 'string') {
+      this.notice = ref;
+      return;
+    }
+    this.selection = new Set('strokeId' in ref ? [ref.strokeId] : ref.primitiveIds);
+    this.useTool(
+      new PickTool(['Tap the part to move along the highlighted path'], ([p]) => {
+        this.setTool('select');
+        const hit = p ? this.entityAt(p) : null;
+        const owner = hit ? this.index.owner(hit) : undefined;
+        if (!owner) {
+          this.notice = 'Tap a part (group ink into a part first with Make part).';
+          return;
+        }
+        this.selection = new Set([owner]);
+        open(owner, ref);
       }),
     );
   }

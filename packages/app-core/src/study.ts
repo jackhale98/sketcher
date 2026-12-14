@@ -6,24 +6,33 @@
  * test oracle.
  */
 
-import type { Driver, Joint, Pose2, ProjectDocument, Study } from '@mechsketch/schema';
+import type { Driver, Joint, PathRef, Pose2, ProjectDocument, Study } from '@mechsketch/schema';
 import { bodyById, partPivot, withPoses, worldToLocal } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { bodyPointToWorld, type Point } from './coords.ts';
 import { ulid } from './ids.ts';
 import { buildSolverModel, posesFromQ, studyInputs } from './mechanism.ts';
 import { evaluateMeasurement, type Evaluated } from './measure.ts';
+import { buildPath, PathCurve, PathError, TANGENT_CORNER_LIMIT } from './path.ts';
 import { SAMPLE_UNSOLVED, SAMPLE_VALID, type SolverApi } from './solver/api.ts';
 
 export interface SweepSpec {
   bodyId: string;
-  kind: 'slide' | 'rotate';
+  /** slide: straight line; rotate: about a point; path: along drawn geometry (ADR-013). */
+  kind: 'slide' | 'rotate' | 'path';
   name?: string;
+  /** path: the geometry to follow (on ground, or on another part). */
+  path?: PathRef;
+  /** path: keep the part's angle, or turn it with the path's direction. */
+  orientation?: 'fixed' | 'tangent';
+  /** path: the point of the part that rides the path (world). Defaults to the part's pivot. */
+  pin?: Point;
   /** Slide direction in world (rad). */
   axisAngle?: number;
   /** Rotation centre in world. Defaults to the part's pivot. */
   centre?: Point;
-  /** Travel relative to the current pose: metres (slide) or radians (rotate). */
+  /** Travel relative to the current pose: metres (slide) or radians (rotate); for a path,
+   * distance along the path from its start (m). */
   from: number;
   to: number;
   /** Number of intervals; the study has steps + 1 samples. */
@@ -50,6 +59,7 @@ export function createSweepCommand(
   if (!Number.isFinite(spec.from) || !Number.isFinite(spec.to) || spec.from === spec.to) {
     throw new StudyError('The sweep needs a range with two different ends.');
   }
+  if (spec.kind === 'path') return createPathSweep(doc, spec, body.id);
   const anchor = spec.kind === 'rotate' ? (spec.centre ?? partPivot(doc, body.id)) : partPivot(doc, body.id);
   const gp = { id: ulid(), name: 'Sweep anchor', ...worldToLocal(ground.pose, anchor) };
   const bp = { id: ulid(), name: 'Sweep anchor', ...worldToLocal(body.pose, anchor) };
@@ -112,6 +122,99 @@ export function createSweepCommand(
             ],
           },
         },
+        { type: 'add', joints: [joint], drivers: [driver], studies: [study] },
+      ],
+    },
+  };
+}
+
+/** Which body a path's geometry belongs to (ground for loose geometry); null if it is missing. */
+export function pathOwner(doc: ProjectDocument, ref: PathRef): string | null {
+  const owner =
+    'strokeId' in ref
+      ? doc.sketch.strokes.find((x) => x.id === ref.strokeId)?.ownerBodyId
+      : doc.sketch.primitives.find((x) => x.id === ref.primitiveIds[0])?.ownerBodyId;
+  const exists =
+    'strokeId' in ref
+      ? doc.sketch.strokes.some((x) => x.id === ref.strokeId)
+      : doc.sketch.primitives.some((x) => x.id === ref.primitiveIds[0]);
+  return exists ? (owner ?? doc.model.groundBodyId) : null;
+}
+
+function createPathSweep(
+  doc: ProjectDocument,
+  spec: SweepSpec,
+  bodyId: string,
+): { command: Command; studyId: string } {
+  const body = bodyById(doc, bodyId)!;
+  if (!spec.path) throw new StudyError('Pick the path to follow.');
+  const ownerId = pathOwner(doc, spec.path);
+  if (!ownerId) throw new StudyError('The path was deleted.');
+  if (ownerId === bodyId)
+    throw new StudyError('The path is part of this part; draw it on the ground or another part.');
+  const owner = bodyById(doc, ownerId)!;
+  let built;
+  try {
+    built = buildPath(doc, spec.path, ownerId);
+  } catch (e) {
+    if (e instanceof PathError) throw new StudyError(e.message);
+    throw e;
+  }
+  const orientation = spec.orientation ?? 'fixed';
+  if (orientation === 'tangent' && built.maxCorner > TANGENT_CORNER_LIMIT)
+    throw new StudyError(
+      `The path has a sharp corner (${Math.round((built.maxCorner * 180) / Math.PI)}°), so the part cannot turn with it. Keep it upright, or round the corner with an arc.`,
+    );
+  const curve = new PathCurve(built);
+  const pinWorld = spec.pin ?? partPivot(doc, bodyId);
+  const pinA = worldToLocal(owner.pose, pinWorld);
+  const s0 = curve.closest(pinA);
+  const rel = body.pose.theta - owner.pose.theta - (orientation === 'tangent' ? curve.at(s0).phi : 0);
+  const bp = { id: ulid(), name: 'Path pin', ...worldToLocal(body.pose, pinWorld) };
+  const jointId = ulid();
+  const joint: Joint = {
+    kind: 'pinOnPath',
+    id: jointId,
+    bodyA: ownerId,
+    bodyB: bodyId,
+    purpose: 'sweep',
+    pin: bp.id,
+    // A plain copy: the caller's object may be a UI proxy, and documents must stay cloneable.
+    path:
+      'strokeId' in spec.path
+        ? { strokeId: spec.path.strokeId, ...(spec.path.reversed ? { reversed: true } : {}) }
+        : {
+            primitiveIds: [...spec.path.primitiveIds] as [string, ...string[]],
+            ...(spec.path.reversed ? { reversed: true } : {}),
+          },
+    orientation,
+    relativeAngle: rel,
+  };
+  const driver: Driver = {
+    id: ulid(),
+    jointId,
+    coordinate: 'displacement',
+    law: { kind: 'linear', start: spec.from, end: spec.to },
+    purpose: 'sweep',
+  };
+  const studyId = ulid();
+  const n = doc.studies.filter((x) => x.kind === 'sweep').length + 1;
+  const study: Study = {
+    id: studyId,
+    name: spec.name ?? `${body.name} along path ${n}`,
+    kind: 'sweep',
+    driverIds: [driver.id],
+    range: [0, 1],
+    steps: Math.round(spec.steps),
+    measurementIds: spec.measurementIds ?? doc.measurements.map((m) => m.id),
+    onInvalid: 'continue',
+  };
+  return {
+    studyId,
+    command: {
+      type: 'batch',
+      commands: [
+        { type: 'replace', items: { bodies: [{ ...body, referencePoints: [...body.referencePoints, bp] }] } },
         { type: 'add', joints: [joint], drivers: [driver], studies: [study] },
       ],
     },
@@ -198,7 +301,25 @@ function probe(doc: ProjectDocument, study: Study, r: StudyResult): StudyResult 
 export function sweepPose(doc: ProjectDocument, joint: Joint, value: number): Pose2 | null {
   const ground = bodyById(doc, joint.bodyA);
   const body = bodyById(doc, joint.bodyB);
-  if (!ground || !body || (joint.kind !== 'prismatic' && joint.kind !== 'revolute')) return null;
+  if (!ground || !body) return null;
+  if (joint.kind === 'pinOnPath') {
+    const pin = body.referencePoints.find((p) => p.id === joint.pin);
+    if (!pin) return null;
+    let curve: PathCurve;
+    try {
+      curve = new PathCurve(buildPath(doc, joint.path, ground.id));
+    } catch (e) {
+      if (e instanceof PathError) return null;
+      throw e;
+    }
+    const { c, phi } = curve.at(value);
+    const at = bodyPointToWorld(ground.pose, c[0], c[1]);
+    const theta = ground.pose.theta + joint.relativeAngle + (joint.orientation === 'tangent' ? phi : 0);
+    const cs = Math.cos(theta);
+    const sn = Math.sin(theta);
+    return { x: at.x - (cs * pin.x - sn * pin.y), y: at.y - (sn * pin.x + cs * pin.y), theta };
+  }
+  if (joint.kind !== 'prismatic' && joint.kind !== 'revolute') return null;
   const pa = ground.referencePoints.find((p) => p.id === joint.pointA);
   const pb = body.referencePoints.find((p) => p.id === joint.pointB);
   if (!pa || !pb) return null;

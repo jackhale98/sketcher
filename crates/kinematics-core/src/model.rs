@@ -5,7 +5,9 @@
 //! world frame (x right, y up, metres, radians, CCW positive).
 //!
 //! Layout of the coordinate vector `q`: for moving body `i` (in `bodies` order),
-//! `q[3i] = x`, `q[3i+1] = y`, `q[3i+2] = theta`. Ground is not part of `q`.
+//! `q[3i] = x`, `q[3i+1] = y`, `q[3i+2] = theta`. Ground is not part of `q`. After all body
+//! coordinates comes one path coordinate `s` (metres along the path) per path joint, in joint
+//! order (ADR-013).
 //!
 //! Every joint and driver compiles to a small set of primitive equations (see
 //! `constraints.rs`): coincident points, a relative angle, a point-on-line projection and a
@@ -15,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use crate::error::SolverError;
+use crate::path::{Path, PathDef};
 
 /// Planar pose of a body frame in the world frame.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -145,6 +148,32 @@ pub struct PinInSlotDef {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum PathOrientation {
+    /// `θ_B − θ_A = relative_angle`.
+    Fixed,
+    /// `θ_B − θ_A − φ(s) = relative_angle`, φ the path direction.
+    Tangent,
+}
+
+/// Path joint (ADR-013): `pin` (on B) lies on `path` (in A's frame) at distance `s` along it.
+/// `s` is an extra solver coordinate. On an open path the ends are range limits `[0, L]`
+/// (intersected with `limits`); a closed path wraps. Coordinate: `s`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PinOnPathDef {
+    pub id: String,
+    pub body_a: String,
+    pub body_b: String,
+    pub path: PathDef,
+    pub pin: [f64; 2],
+    pub orientation: PathOrientation,
+    pub relative_angle: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<RangeLimit>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum GearMesh {
     External,
     Internal,
@@ -174,6 +203,7 @@ pub enum JointDef {
     Fixed(FixedDef),
     PinInSlot(PinInSlotDef),
     Gear(GearDef),
+    PinOnPath(PinOnPathDef),
 }
 
 impl JointDef {
@@ -184,6 +214,7 @@ impl JointDef {
             JointDef::Fixed(j) => &j.id,
             JointDef::PinInSlot(j) => &j.id,
             JointDef::Gear(j) => &j.id,
+            JointDef::PinOnPath(j) => &j.id,
         }
     }
 
@@ -194,6 +225,7 @@ impl JointDef {
             JointDef::Fixed(j) => (&j.body_a, &j.body_b),
             JointDef::PinInSlot(j) => (&j.body_a, &j.body_b),
             JointDef::Gear(j) => (&j.body_a, &j.body_b),
+            JointDef::PinOnPath(j) => (&j.body_a, &j.body_b),
         }
     }
 }
@@ -275,6 +307,24 @@ pub(crate) enum CConstraint {
         pb: [f64; 2],
         rhs: Rhs,
     },
+    /// `r_A + R(θ_A) c(s) − (r_B + R(θ_B) p_B) = 0` (2 rows), `s = q[col]`.
+    PathPoint {
+        a: BodyIdx,
+        b: BodyIdx,
+        path: usize,
+        col: usize,
+        pb: [f64; 2],
+    },
+    /// `θ_B − θ_A − φ(s) − c = 0`, `s = q[col]`.
+    PathAngle {
+        a: BodyIdx,
+        b: BodyIdx,
+        path: usize,
+        col: usize,
+        c: f64,
+    },
+    /// `q[col] − rhs = 0` (drives a path coordinate).
+    CoordEq { col: usize, rhs: Rhs },
     /// `r_A(θ_A − θ_A0) + sign·r_B(θ_B − θ_B0) = 0`.
     Gear {
         a: BodyIdx,
@@ -314,6 +364,10 @@ pub(crate) enum JointCoord {
         e: [f64; 2],
         pb: [f64; 2],
     },
+    /// A path joint's own coordinate `q[col]`.
+    Path {
+        col: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -344,6 +398,15 @@ pub struct CompiledModel {
     /// Joint equations come first; driver rows are `n_joint_rows..n_rows`.
     pub(crate) n_joint_rows: usize,
     pub(crate) char_length: f64,
+    /// Compiled paths, indexed by the path primitives.
+    pub(crate) paths: Vec<Path>,
+    /// `3 × moving bodies`: path coordinates start here.
+    pub(crate) n_body_coords: usize,
+    /// A path has a corner: the Jacobian jumps there, so a reused factorisation cannot
+    /// correct across it (drag falls back to Newton; see drag.rs).
+    pub(crate) has_corners: bool,
+    /// `(q column, path index)` of each path joint.
+    pub(crate) path_cols: Vec<(usize, usize)>,
 }
 
 fn finite2(p: [f64; 2]) -> bool {
@@ -399,9 +462,9 @@ impl Builder {
     fn push(&mut self, owner: usize, c: CConstraint) {
         let first_row = self.row_kinds.len();
         let kinds: &[RowKind] = match &c {
-            CConstraint::Coincident { .. } => &[RowKind::Length, RowKind::Length],
-            CConstraint::RelAngle { .. } => &[RowKind::Angle],
-            CConstraint::LineProj { .. } | CConstraint::Gear { .. } => &[RowKind::Length],
+            CConstraint::Coincident { .. } | CConstraint::PathPoint { .. } => &[RowKind::Length, RowKind::Length],
+            CConstraint::RelAngle { .. } | CConstraint::PathAngle { .. } => &[RowKind::Angle],
+            CConstraint::LineProj { .. } | CConstraint::Gear { .. } | CConstraint::CoordEq { .. } => &[RowKind::Length],
         };
         for k in kinds {
             self.row_kinds.push(*k);
@@ -460,6 +523,15 @@ impl CompiledModel {
         };
         let mut extent: f64 = 0.0;
         let mut gears: Vec<(String, BodyIdx, BodyIdx)> = Vec::new();
+        let n_body_coords = initial_q.len();
+        let mut paths: Vec<Path> = Vec::new();
+        let mut path_cols: Vec<(usize, usize)> = Vec::new();
+        let pose_by = |bi: BodyIdx| -> Pose2 {
+            match bi {
+                BodyIdx::Ground => model.ground.pose,
+                BodyIdx::Moving(i) => model.bodies[i].pose,
+            }
+        };
 
         for j in &model.joints {
             let id = j.id();
@@ -623,6 +695,71 @@ impl CompiledModel {
                     );
                     gears.push((id.to_string(), a, bi));
                 }
+                JointDef::PinOnPath(p) => {
+                    if !finite2(p.pin) || !p.relative_angle.is_finite() {
+                        return invalid(format!("joint '{id}' has a non-finite value"));
+                    }
+                    let path =
+                        Path::compile(&p.path).map_err(|m| SolverError::InvalidModel(format!("joint '{id}': {m}")))?;
+                    if p.orientation == PathOrientation::Tangent
+                        && path.max_corner() > crate::path::TANGENT_CORNER_LIMIT
+                    {
+                        return invalid(format!(
+                            "joint '{id}': the path has a sharp corner ({:.0}°); following its direction needs a smooth path (use fixed orientation, or round the corner)",
+                            path.max_corner().to_degrees()
+                        ));
+                    }
+                    extent = extent.max(path.extent()).max(norm2(p.pin));
+                    // Initial s: the pin's authored position projected onto the path.
+                    let (pa_, pb_) = (pose_by(a), pose_by(bi));
+                    let w = crate::constraints::world_point(pb_.x, pb_.y, pb_.theta, p.pin);
+                    let (sa, ca) = pa_.theta.sin_cos();
+                    let (dx, dy) = (w[0] - pa_.x, w[1] - pa_.y);
+                    let local = [ca * dx + sa * dy, -sa * dx + ca * dy];
+                    let col = initial_q.len();
+                    initial_q.push(path.closest(local));
+                    let pi = paths.len();
+                    path_cols.push((col, pi));
+                    b.push(
+                        owner,
+                        CConstraint::PathPoint {
+                            a,
+                            b: bi,
+                            path: pi,
+                            col,
+                            pb: p.pin,
+                        },
+                    );
+                    match p.orientation {
+                        PathOrientation::Fixed => b.push(
+                            owner,
+                            CConstraint::RelAngle {
+                                a,
+                                b: bi,
+                                rhs: Rhs::Const(p.relative_angle),
+                            },
+                        ),
+                        PathOrientation::Tangent => b.push(
+                            owner,
+                            CConstraint::PathAngle {
+                                a,
+                                b: bi,
+                                path: pi,
+                                col,
+                                c: p.relative_angle,
+                            },
+                        ),
+                    }
+                    cj.coord = Some(JointCoord::Path { col });
+                    let (lo, hi) = limits_of(p.limits, id)?;
+                    if path.is_closed() {
+                        (cj.min, cj.max) = (lo, hi);
+                    } else {
+                        cj.min = Some(lo.map_or(0.0, |v| v.max(0.0)));
+                        cj.max = Some(hi.map_or(path.length(), |v| v.min(path.length())));
+                    }
+                    paths.push(path);
+                }
             }
             joints.push(cj);
         }
@@ -667,6 +804,10 @@ impl CompiledModel {
                 (Some(JointCoord::Angle { a, b: bi }), DriverCoordinate::Angle) => CConstraint::RelAngle {
                     a,
                     b: bi,
+                    rhs: Rhs::Input(k),
+                },
+                (Some(JointCoord::Path { col }), DriverCoordinate::Displacement) => CConstraint::CoordEq {
+                    col,
                     rhs: Rhs::Input(k),
                 },
                 (Some(JointCoord::Displacement { a, b: bi, pa, e, pb }), DriverCoordinate::Displacement) => {
@@ -718,10 +859,14 @@ impl CompiledModel {
             n_inputs: model.drivers.len(),
             n_joint_rows,
             char_length,
+            has_corners: paths.iter().any(|p| p.max_corner() > crate::path::CORNER_EPS),
+            path_cols,
+            paths,
+            n_body_coords,
         })
     }
 
-    /// Number of coordinates (3 per moving body).
+    /// Number of coordinates (3 per moving body, then 1 per path joint).
     pub fn n_coords(&self) -> usize {
         self.initial_q.len()
     }
@@ -759,6 +904,15 @@ impl CompiledModel {
     /// The authored poses as a coordinate vector, usable as an initial guess.
     pub fn initial_q(&self) -> &[f64] {
         &self.initial_q
+    }
+
+    /// Whether any path coordinate passes a path corner between poses `a` and `b`.
+    pub(crate) fn crosses_corner(&self, a: &[f64], b: &[f64]) -> bool {
+        self.has_corners
+            && self
+                .path_cols
+                .iter()
+                .any(|&(col, pi)| self.paths[pi].crosses_corner(a[col], b[col]))
     }
 
     pub fn characteristic_length(&self) -> f64 {

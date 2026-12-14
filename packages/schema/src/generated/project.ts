@@ -100,7 +100,7 @@ export type PolylinePrimitive = PrimitiveCommon & {
  * This interface was referenced by `ProjectDocument`'s JSON-Schema
  * via the `definition` "Joint".
  */
-export type Joint = RevoluteJoint | PrismaticJoint | FixedJoint | PinInSlotJoint | GearJoint;
+export type Joint = RevoluteJoint | PrismaticJoint | FixedJoint | PinInSlotJoint | GearJoint | PinOnPathJoint;
 /**
  * Point pointA on bodyA coincides with point pointB on bodyB. Coordinate: angle = θ_B − θ_A.
  *
@@ -160,6 +160,37 @@ export type GearJoint = JointCommon & {
   thetaA0: Angle;
   thetaB0: Angle;
 };
+/**
+ * Pin point on bodyB follows a drawn path owned by bodyA (ADR-013). Coordinate: distance along the path from its start (m); on an open path the ends are range limits, a closed path wraps. orientation 'fixed': θ_B − θ_A = relativeAngle; 'tangent': θ_B − θ_A − φ(s) = relativeAngle, φ the path direction.
+ *
+ * This interface was referenced by `ProjectDocument`'s JSON-Schema
+ * via the `definition` "PinOnPathJoint".
+ */
+export type PinOnPathJoint = JointCommon & {
+  kind: 'pinOnPath';
+  pin: Id;
+  path: PathRef;
+  orientation: 'fixed' | 'tangent';
+  relativeAngle: Angle;
+};
+/**
+ * Drawn geometry used as a path, owned by the joint's bodyA (loose geometry when bodyA is ground). Either a chain of primitives in path order, joined end to end (segments, arcs, polylines, or a single circle), or one freehand stroke (smoothed when used; the ink is never changed). reversed flips the direction.
+ *
+ * This interface was referenced by `ProjectDocument`'s JSON-Schema
+ * via the `definition` "PathRef".
+ */
+export type PathRef =
+  | {
+      /**
+       * @minItems 1
+       */
+      primitiveIds: [Id, ...Id[]];
+      reversed?: boolean;
+    }
+  | {
+      strokeId: Id;
+      reversed?: boolean;
+    };
 /**
  * References may dangle after deletion; such measurements are reported as broken, not removed.
  *

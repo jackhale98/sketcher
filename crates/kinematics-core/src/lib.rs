@@ -4,7 +4,7 @@
 //! joints and drivers contribute equations `Φ(q, u) = 0`. This crate has no browser,
 //! UI or platform dependencies (plan §7.2).
 //!
-//! Scope (M3): revolute, prismatic, fixed, pin-in-slot and gear joints; angle and
+//! Scope (M3, path joint ADR-013): revolute, prismatic, fixed, pin-in-slot, gear and path joints; angle and
 //! displacement drivers; position solve with full status and range-limit checks; velocity
 //! and acceleration analysis; sampling with branch continuity; drag solving; DOF report;
 //! clearance between body geometries.
@@ -14,6 +14,7 @@ pub mod constraints;
 pub mod drag;
 pub mod error;
 pub mod model;
+pub mod path;
 pub mod sample;
 pub mod solver;
 mod tolerances;
@@ -23,8 +24,9 @@ pub use drag::{DragResult, DragTarget, drag_solve, driver_inputs};
 pub use error::SolverError;
 pub use model::{
     BodyDef, BodyIdx, CompiledModel, DriverCoordinate, DriverDef, FixedDef, GearDef, GearMesh, Geom, GroundDef,
-    JointDef, PinInSlotDef, Pose2, PrismaticDef, RangeLimit, RevoluteDef, SolverModel,
+    JointDef, PathOrientation, PinInSlotDef, PinOnPathDef, Pose2, PrismaticDef, RangeLimit, RevoluteDef, SolverModel,
 };
+pub use path::{Path, PathDef, PathEval, PathSeg};
 pub use sample::{SAMPLE_LIMIT, SAMPLE_UNSOLVED, SAMPLE_VALID, SampleResult, SampleSpec, sample};
 pub use solver::{
     BranchEvent, DofReport, LimitViolation, PoseResult, RateResult, SolveOptions, SolveStatus, accelerations, dof,

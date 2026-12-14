@@ -22,6 +22,16 @@ function anchors(j: SolverJoint): { a: [number, number]; b: [number, number] } |
       return { a: j.pointA, b: j.pointB };
     case 'pinInSlot':
       return { a: j.slotStart, b: j.pin };
+    case 'pinOnPath': {
+      const s = j.path.segments[0]!;
+      const start: [number, number] =
+        s.kind === 'line'
+          ? s.a
+          : s.kind === 'cubic'
+            ? s.p0
+            : [s.center[0] + s.radius * Math.cos(s.start), s.center[1] + s.radius * Math.sin(s.start)];
+      return { a: start, b: j.pin };
+    }
     case 'gear':
       return null;
   }

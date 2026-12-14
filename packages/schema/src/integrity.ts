@@ -19,6 +19,7 @@ const DRIVABLE: Record<Joint['kind'], ReadonlyArray<'angle' | 'displacement'>> =
   revolute: ['angle'],
   prismatic: ['displacement'],
   pinInSlot: ['displacement'],
+  pinOnPath: ['displacement'],
   fixed: [],
   gear: [],
 };
@@ -59,6 +60,8 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
   }
 
   const strokeIds = new Set(doc.sketch.strokes.map((s) => s.id));
+  const strokes = new Map(doc.sketch.strokes.map((s) => [s.id, s]));
+  const primitives = new Map(doc.sketch.primitives.map((p) => [p.id, p]));
   doc.sketch.strokes.forEach((s, i) => {
     if (s.samples.length % SAMPLE_STRIDE !== 0) {
       err(
@@ -103,6 +106,31 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
         needPoint(`${p}/slotStart`, j.bodyA, j.slotStart, 'slotStart');
         needPoint(`${p}/slotEnd`, j.bodyA, j.slotEnd, 'slotEnd');
         break;
+      case 'pinOnPath': {
+        needPoint(`${p}/pin`, j.bodyB, j.pin, 'pin');
+        // Path geometry belongs to bodyA (loose geometry when bodyA is ground). ADR-013.
+        const owner = (o: string | undefined) =>
+          o === j.bodyA || (o === undefined && j.bodyA === doc.model.groundBodyId);
+        if ('strokeId' in j.path) {
+          const s = strokes.get(j.path.strokeId);
+          if (!s) err(`${p}/path/strokeId`, `unknown stroke ${j.path.strokeId}`);
+          else if (!owner(s.ownerBodyId))
+            err(`${p}/path/strokeId`, `stroke ${s.id} does not belong to body ${j.bodyA}`);
+        } else {
+          const ids = j.path.primitiveIds;
+          if (new Set(ids).size !== ids.length)
+            err(`${p}/path/primitiveIds`, 'a primitive appears twice in the path');
+          ids.forEach((id, k) => {
+            const q = primitives.get(id);
+            const at = `${p}/path/primitiveIds/${k}`;
+            if (!q) err(at, `unknown primitive ${id}`);
+            else if (q.kind === 'point') err(at, `primitive ${id} is a point, not a path`);
+            else if (q.kind === 'circle' && ids.length > 1) err(at, 'a circle can only be a path on its own');
+            else if (!owner(q.ownerBodyId)) err(at, `primitive ${id} does not belong to body ${j.bodyA}`);
+          });
+        }
+        break;
+      }
       case 'gear':
         break;
     }
@@ -140,7 +168,6 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
   });
 
   // Measurements may dangle: report as broken (plan §6.4, §8.5).
-  const primitives = new Map(doc.sketch.primitives.map((p) => [p.id, p]));
   const pointResolves = (r: PointRef): boolean => {
     switch (r.kind) {
       case 'world':

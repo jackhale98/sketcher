@@ -10,6 +10,12 @@
 //! | RelAngle     | 1    | `θ_B − θ_A − c`                                  | fixed, prismatic, angle driver       |
 //! | LineProj     | 1    | `W · (P_B − P_A) − c`, `W = R(θ_A) w`            | prismatic, pin-in-slot, displacement driver |
 //! | Gear         | 1    | `r_A(θ_A − θ_g − θ_A0) + σ r_B(θ_B − θ_g − θ_B0)` | gear (σ = +1 external, −1 internal; θ_g = ground) |
+//! | PathPoint    | 2    | `r_A + R(θ_A) c(s) − P_B`                        | path joint (ADR-013)                 |
+//! | PathAngle    | 1    | `θ_B − θ_A − φ(s) − c`                           | path joint, tangent orientation      |
+//! | CoordEq      | 1    | `s − u_k`                                        | path driver                          |
+//!
+//! `s` is the path joint's own coordinate `q[col]`; `c(s)` the path point in A's frame with
+//! derivatives `c', c'', c'''` and direction angle φ (see `path.rs`), `κ = φ'`.
 //!
 //! Input terms (plan §9.1). A row whose right-hand side is the k-th input `u_k(s)` has
 //! `Φ_s = −u_k'` and `Φ_ss = −u_k''`; every other row has `Φ_s = Φ_ss = 0`. No primitive mixes
@@ -23,7 +29,9 @@
 //! where `γ = (Φ_q q')_q q'` collects the terms quadratic in the rates:
 //!
 //! - Coincident: `γ = −R(θ_A) p_A θ_A'² + R(θ_B) p_B θ_B'²`.
-//! - RelAngle, Gear: linear in `q`, so `γ = 0`.
+//! - RelAngle, Gear, CoordEq: linear in `q`, so `γ = 0`.
+//! - PathPoint: `γ = −R_A c θ_A'² + 2 B(θ_A) c' θ_A' s' + R_A c'' s'² + R_B p_B θ_B'²`.
+//! - PathAngle: `γ = −κ'(s) s'²`.
 //! - LineProj: with `D = P_B − P_A`, `D' = r_B' + B(θ_B)p_B θ_B' − r_A' − B(θ_A)p_A θ_A'`,
 //!   `γ = −(R(θ_A) w)·D θ_A'² + 2 (B(θ_A) w θ_A')·D' + W·(R(θ_A) p_A θ_A'² − R(θ_B) p_B θ_B'²)`.
 
@@ -110,6 +118,23 @@ pub(crate) fn residual(model: &CompiledModel, q: &[f64], inputs: &[f64], phi: &m
             CConstraint::LineProj { a, b, pa, w, pb, rhs } => {
                 phi[r0] = line_proj(model, q, a, b, pa, w, pb) - rhs_value(rhs, inputs);
             }
+            CConstraint::PathPoint { a, b, path, col, pb } => {
+                let (xa, ya, ta) = pose_of(model, q, a);
+                let (xb, yb, tb) = pose_of(model, q, b);
+                let c = model.paths[path].eval(q[col]).c;
+                let wa = world_point(xa, ya, ta, c);
+                let wb = world_point(xb, yb, tb, pb);
+                phi[r0] = wa[0] - wb[0];
+                phi[r0 + 1] = wa[1] - wb[1];
+            }
+            CConstraint::PathAngle { a, b, path, col, c } => {
+                let (_, _, ta) = pose_of(model, q, a);
+                let (_, _, tb) = pose_of(model, q, b);
+                phi[r0] = tb - ta - model.paths[path].eval(q[col]).phi - c;
+            }
+            CConstraint::CoordEq { col, rhs } => {
+                phi[r0] = q[col] - rhs_value(rhs, inputs);
+            }
             CConstraint::Gear {
                 a,
                 b,
@@ -177,6 +202,39 @@ pub(crate) fn jacobian(model: &CompiledModel, q: &[f64], jac: &mut DMatrix<f64>)
                     jac[(r0, 3 * i + 2)] += dot(ww, b_times(tb, pb));
                 }
             }
+            CConstraint::PathPoint { a, b, path, col, pb } => {
+                let (_, _, ta) = pose_of(model, q, a);
+                let e = model.paths[path].eval(q[col]);
+                if let BodyIdx::Moving(i) = a {
+                    let bc = b_times(ta, e.c);
+                    jac[(r0, 3 * i)] += 1.0;
+                    jac[(r0 + 1, 3 * i + 1)] += 1.0;
+                    jac[(r0, 3 * i + 2)] += bc[0];
+                    jac[(r0 + 1, 3 * i + 2)] += bc[1];
+                }
+                if let BodyIdx::Moving(i) = b {
+                    let bp = b_times(q[3 * i + 2], pb);
+                    jac[(r0, 3 * i)] -= 1.0;
+                    jac[(r0 + 1, 3 * i + 1)] -= 1.0;
+                    jac[(r0, 3 * i + 2)] -= bp[0];
+                    jac[(r0 + 1, 3 * i + 2)] -= bp[1];
+                }
+                let rd = rot(ta, e.d1);
+                jac[(r0, col)] += rd[0];
+                jac[(r0 + 1, col)] += rd[1];
+            }
+            CConstraint::PathAngle { a, b, path, col, .. } => {
+                if let BodyIdx::Moving(i) = a {
+                    jac[(r0, 3 * i + 2)] -= 1.0;
+                }
+                if let BodyIdx::Moving(i) = b {
+                    jac[(r0, 3 * i + 2)] += 1.0;
+                }
+                jac[(r0, col)] -= model.paths[path].eval(q[col]).kappa();
+            }
+            CConstraint::CoordEq { col, .. } => {
+                jac[(r0, col)] += 1.0;
+            }
             CConstraint::Gear { a, b, ra, rb, sign, .. } => {
                 if let BodyIdx::Moving(i) = a {
                     jac[(r0, 3 * i + 2)] += ra;
@@ -194,7 +252,9 @@ pub(crate) fn velocity_rhs(model: &CompiledModel, ud: &[f64], out: &mut DVector<
     out.fill(0.0);
     for e in &model.constraints {
         let rhs = match e.c {
-            CConstraint::RelAngle { rhs, .. } | CConstraint::LineProj { rhs, .. } => rhs,
+            CConstraint::RelAngle { rhs, .. }
+            | CConstraint::LineProj { rhs, .. }
+            | CConstraint::CoordEq { rhs, .. } => rhs,
             _ => continue,
         };
         if let Rhs::Input(k) = rhs {
@@ -219,7 +279,26 @@ pub(crate) fn gamma(model: &CompiledModel, q: &[f64], qd: &[f64], out: &mut DVec
                 out[r0] = -ra[0] * wa * wa + rb[0] * wb * wb;
                 out[r0 + 1] = -ra[1] * wa * wa + rb[1] * wb * wb;
             }
-            CConstraint::RelAngle { .. } | CConstraint::Gear { .. } => {}
+            CConstraint::RelAngle { .. } | CConstraint::Gear { .. } | CConstraint::CoordEq { .. } => {}
+            CConstraint::PathPoint { a, b, path, col, pb } => {
+                let (_, _, ta) = pose_of(model, q, a);
+                let (_, _, tb) = pose_of(model, q, b);
+                let (_, _, wa) = rates_of(qd, a);
+                let (_, _, wb) = rates_of(qd, b);
+                let sd = qd[col];
+                let e = model.paths[path].eval(q[col]);
+                let rc = rot(ta, e.c);
+                let bd = b_times(ta, e.d1);
+                let rdd = rot(ta, e.d2);
+                let rb = rot(tb, pb);
+                for k in 0..2 {
+                    out[r0 + k] = -rc[k] * wa * wa + 2.0 * bd[k] * wa * sd + rdd[k] * sd * sd + rb[k] * wb * wb;
+                }
+            }
+            CConstraint::PathAngle { path, col, .. } => {
+                let sd = qd[col];
+                out[r0] = -model.paths[path].eval(q[col]).dkappa() * sd * sd;
+            }
             CConstraint::LineProj { a, b, pa, w, pb, .. } => {
                 let (xa, ya, ta) = pose_of(model, q, a);
                 let (xb, yb, tb) = pose_of(model, q, b);
@@ -254,6 +333,7 @@ pub(crate) fn coord_value(model: &CompiledModel, q: &[f64], c: JointCoord) -> f6
             tb - ta
         }
         JointCoord::Displacement { a, b, pa, e, pb } => line_proj(model, q, a, b, pa, e, pb),
+        JointCoord::Path { col } => q[col],
     }
 }
 

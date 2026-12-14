@@ -242,6 +242,31 @@ pub enum Mesh {
     Internal,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PathOrientation {
+    Fixed,
+    Tangent,
+}
+
+/// Drawn geometry used as a path: a primitive chain in path order, or one freehand stroke.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum PathRef {
+    #[serde(rename_all = "camelCase")]
+    Primitives {
+        primitive_ids: Vec<Id>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reversed: Option<bool>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Stroke {
+        stroke_id: Id,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reversed: Option<bool>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Joint {
@@ -275,6 +300,16 @@ pub enum Joint {
         pin: Id,
         slot_start: Id,
         slot_end: Id,
+    },
+    /// ADR-013: `pin` on body B follows a drawn path owned by body A.
+    #[serde(rename_all = "camelCase")]
+    PinOnPath {
+        #[serde(flatten)]
+        common: JointCommon,
+        pin: Id,
+        path: PathRef,
+        orientation: PathOrientation,
+        relative_angle: f64,
     },
     #[serde(rename_all = "camelCase")]
     Gear {

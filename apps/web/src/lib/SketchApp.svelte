@@ -14,14 +14,17 @@
   import StatusBar from './components/StatusBar.svelte';
   import ToolRail from './components/ToolRail.svelte';
   import { Editor } from './editor.svelte.ts';
+  import type { PathRef } from '@mechsketch/schema';
 
   const editor = new Editor();
   let settingsOpen = $state(false);
   let sweepFor = $state<string | null>(null);
+  let sweepPreset = $state.raw<{ path: PathRef } | null>(null);
 
-  function openSweep(bodyId: string) {
+  function openSweep(bodyId: string, preset: { path: PathRef } | null = null) {
     // Reset first so choosing the same part again reopens the dialog.
     sweepFor = null;
+    sweepPreset = preset;
     queueMicrotask(() => (sweepFor = bodyId));
   }
 
@@ -179,7 +182,15 @@
 </div>
 
 <CalibrationDialog {editor} />
-<SweepDialog {editor} bodyId={sweepFor} onclose={() => (sweepFor = null)} />
+<SweepDialog
+  {editor}
+  bodyId={sweepFor}
+  preset={sweepPreset}
+  onclose={() => {
+    sweepFor = null;
+    sweepPreset = null;
+  }}
+/>
 <SettingsSheet {editor} open={settingsOpen} onclose={() => (settingsOpen = false)} />
 
 <style>
