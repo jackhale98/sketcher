@@ -29,9 +29,16 @@ import {
   PickTool,
   pointInUnderlay,
   rotatePoseAbout,
-  scaleView,
+  applyViewHint,
+  applyCommand,
+  dimensionOnReference,
+  scaleDimensionFor,
+  setOriginCommand,
   SceneIndex,
   screenToWorld,
+  calibrationReference,
+  hitTest,
+  snapPoint,
   studyPoseAt,
   unionBox,
   withPoses,
@@ -100,6 +107,18 @@ export interface ImageCalibration {
   currentLength: number;
 }
 
+export type MenuTarget =
+  { kind: 'canvas' } | { kind: 'entity'; id: string; line: boolean } | { kind: 'part'; id: string };
+
+export interface ContextMenuState {
+  /** CSS px relative to the canvas. */
+  x: number;
+  y: number;
+  /** World point under the pointer, snapped to the nearest key point when close. */
+  at: Point;
+  target: MenuTarget;
+}
+
 export class Editor {
   doc = $state.raw<ProjectDocument>(createDocument());
   view = $state.raw<ViewTransform>({
@@ -137,6 +156,8 @@ export class Editor {
   /** User-set rotation centres per part (session only). */
   pivots = $state.raw<ReadonlyMap<string, Point>>(new Map());
   panel = $state<PanelTab | null>(null);
+  /** Open context menu (desktop right-click): screen position and what was under it. */
+  menu = $state.raw<ContextMenuState | null>(null);
   sweepFor = $state<string | null>(null);
   activeStudyId = $state<string | null>(null);
   studyResult = $state.raw<StudyResult | null>(null);
@@ -411,7 +432,7 @@ export class Editor {
   }
 
   private applyChange(c: Change): void {
-    if (c.viewHint) this.view = scaleView(this.view, c.viewHint.origin, c.viewHint.factor);
+    if (c.viewHint) this.view = applyViewHint(this.view, c.viewHint);
     if (this.view.metresPerCssPx !== c.doc.scale.nominalMetresPerCssPx) {
       this.view = { ...this.view, metresPerCssPx: c.doc.scale.nominalMetresPerCssPx };
     }
@@ -733,9 +754,21 @@ export class Editor {
       realLength,
       appliedAt: new Date().toISOString(),
     };
-    const cmd: Command = req.newSegment
-      ? { type: 'batch', commands: [{ type: 'add', primitives: [req.newSegment] }, cal] }
-      : cal;
+    // Pin a dimension on the reference (unless it has one), added before calibrating so the
+    // calibration scales it with everything else. Editing it later rescales the sheet.
+    const commands: Command[] = [];
+    let probe = this.doc;
+    if (req.newSegment) {
+      const add: Command = { type: 'add', primitives: [req.newSegment] };
+      commands.push(add);
+      probe = applyCommand(probe, add).doc;
+    }
+    if (!dimensionOnReference(probe, req.referenceId)) {
+      const dim = scaleDimensionFor(probe, req.referenceId);
+      if (dim) commands.push({ type: 'add', measurements: [dim] });
+    }
+    commands.push(cal);
+    const cmd: Command = commands.length === 1 ? cal : { type: 'batch', commands };
     const ok = this.execute(cmd, 'Set scale');
     if (ok) {
       this.pendingCalibration = null;
@@ -743,6 +776,66 @@ export class Editor {
       this.select([req.referenceId], 'replace');
     }
     return ok;
+  }
+
+  /** Open the context menu for what is under canvas point (sx, sy). Selects what it targets. */
+  openMenu(sx: number, sy: number): void {
+    const w = screenToWorld(this.view, sx, sy);
+    const px = this.view.metresPerCssPx / this.view.zoom;
+    const snap = snapPoint(
+      w,
+      this.index,
+      { ...this.prefs.snap, enabled: true, endpoints: true, midpoints: true },
+      px,
+    );
+    const at = snap.target?.point ?? w;
+    const hit = hitTest(this.index, w, 10 * px);
+    const owner = hit ? this.index.owner(hit) : undefined;
+    let target: MenuTarget = { kind: 'canvas' };
+    if (owner) {
+      target = { kind: 'part', id: owner };
+      if (!this.selection.has(owner)) this.select([owner], 'replace');
+    } else if (hit) {
+      const p = this.doc.sketch.primitives.find((x) => x.id === hit);
+      target = { kind: 'entity', id: hit, line: p?.kind === 'segment' || !p };
+      if (!this.selection.has(hit)) this.select([hit], 'replace');
+    }
+    this.menu = { x: sx, y: sy, at, target };
+  }
+
+  /** Start "Set scale" with an existing line or stroke as the reference. */
+  calibrateFrom(id: string): void {
+    const ref = calibrationReference(this.doc, id);
+    if (!ref) {
+      this.notice = 'Use a straight line or a stroke as the scale reference.';
+      return;
+    }
+    this.pendingCalibration = { referenceId: id, currentLength: ref.length };
+  }
+
+  /** Set the scale dimension's real length: recalibrates the whole sheet. */
+  setScaleDimension(realLength: number): boolean {
+    const ref = this.doc.scale.calibration?.referenceIds[0];
+    if (!ref) return false;
+    return this.execute(
+      { type: 'calibrate', referenceId: ref, realLength, appliedAt: new Date().toISOString() },
+      'Rescale sheet',
+    );
+  }
+
+  /** Make world point `p` the origin (0, 0); content moves, the screen does not. */
+  setOriginAt(p: Point): void {
+    const cmd = setOriginCommand(this.doc, p);
+    if (cmd && this.execute(cmd, 'Set origin')) this.hint = 'Origin set: positions now read from here';
+  }
+
+  pickOrigin(): void {
+    this.useTool(
+      new PickTool(['Tap the new origin (snaps to ends and centres)'], ([p]) => {
+        this.setTool('select');
+        if (p) this.setOriginAt(p);
+      }),
+    );
   }
 
   cancelCalibration(): void {

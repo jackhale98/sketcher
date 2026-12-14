@@ -123,9 +123,10 @@ test('M2 exit flow: draw → calibrate → group → pin → move → sweep → 
   // Stepping is a view, not an edit: the stored pose is unchanged and nothing was added to history.
   const before = await doc(page);
   expect(before.model.bodies.filter((b) => b.id !== before.model.groundBodyId)).toHaveLength(2);
-  expect(before.measurements).toHaveLength(1);
+  // Setting the scale pins a "Scale" dimension; the clearance comes after it.
+  expect(before.measurements.map((m) => m.name)).toEqual(['Scale', 'Clearance 1']);
   expect(before.studies).toHaveLength(1);
-  expect(before.measurements[0]!.target).toMatchObject({ op: '>=' });
+  expect(before.measurements[1]!.target).toMatchObject({ op: '>=' });
 
   // Save and reload preserves parts, measurement, target and sweep.
   await page.reload();

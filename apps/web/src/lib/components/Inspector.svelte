@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { formatAngle, formatLength, isApproximate, metresToUnit, unitToMetres } from '@mechsketch/app-core';
+  import {
+    findScaleDimension,
+    formatAngle,
+    formatLength,
+    isApproximate,
+    metresToUnit,
+    unitToMetres,
+  } from '@mechsketch/app-core';
   import type { Measurement } from '@mechsketch/schema';
   import { sampleCount, strokeChord } from '@mechsketch/sketch';
   import type { Editor } from '../editor.svelte.ts';
@@ -37,6 +44,18 @@
     ).length,
   );
   const u = $derived(d.units);
+  /** The dimension pinned when the scale was set; editing it rescales the whole sheet. */
+  const scaleDimId = $derived(findScaleDimension(editor.doc)?.id ?? null);
+  let scaleError = $state<string | null>(null);
+  function rescale(e: Event) {
+    const v = Number((e.currentTarget as HTMLInputElement).value);
+    if (!(v > 0) || !Number.isFinite(v)) {
+      scaleError = 'Enter a positive length.';
+      return;
+    }
+    scaleError = null;
+    editor.setScaleDimension(unitToMetres(v, u.length));
+  }
   const approx = $derived(isApproximate(d));
   const L = (m: number) => formatLength(m, u, { approximate: approx });
   const A = (t: number) => formatAngle(t, u);
@@ -271,6 +290,25 @@
       </label>
       {#if ev?.broken}
         <p class="broken" role="status">Broken: {ev.reason}. Reattach it to new points, or delete it.</p>
+      {:else if ev?.value && m.id === scaleDimId && ev.value.kind === 'distance'}
+        <label class="row" data-testid="scale-dimension">
+          <span>Scale length</span>
+          {#key ev.value.value}<input
+              type="text"
+              inputmode="decimal"
+              class="num short"
+              value={String(Number(metresToUnit(ev.value.value, u.length).toFixed(4)))}
+              onchange={rescale}
+              onkeydown={onKey}
+              aria-label="Scale dimension length"
+              data-testid="scale-length"
+            />{/key}
+          <span class="unit">{u.length}</span>
+        </label>
+        <p class="hint">
+          This dimension sets the scale. Change its length to rescale the whole sheet (undoable).
+        </p>
+        {#if scaleError}<p class="broken" role="alert">{scaleError}</p>{/if}
       {:else if ev?.value}
         <p
           class="value num"

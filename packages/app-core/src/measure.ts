@@ -41,7 +41,15 @@ export function resolveLine(doc: ProjectDocument, r: LineRef): { a: Point; b: Po
 export type MeasureValue =
   | { kind: 'distance'; value: number; from: Point; to: Point; toLine?: { a: Point; b: Point } }
   | { kind: 'delta'; dx: number; dy: number; from: Point; to: Point }
-  | { kind: 'angle'; value: number; vertex: Point; rayA: Point; rayB: Point }
+  | {
+      kind: 'angle';
+      value: number;
+      vertex: Point;
+      rayA: Point;
+      rayB: Point;
+      /** For an angle between two lines: the lines themselves (to draw extensions to the vertex). */
+      lines?: [{ a: Point; b: Point }, { a: Point; b: Point }];
+    }
   | { kind: 'position'; x: number; y: number }
   | { kind: 'clearance'; value: number; result: ClearanceResult };
 
@@ -150,7 +158,7 @@ function compute(doc: ProjectDocument, m: Measurement): MeasureValue | string {
       if (Math.abs(Math.atan2(Math.sin(rb - ra), Math.cos(rb - ra))) > Math.PI / 2 + 1e-12) {
         rayB = { x: 2 * vertex.x - rayB.x, y: 2 * vertex.y - rayB.y };
       }
-      return { kind: 'angle', value: acute, vertex, rayA, rayB };
+      return { kind: 'angle', value: acute, vertex, rayA, rayB, lines: [A, B] };
     }
     case 'clearance': {
       if (m.bodyA === m.bodyB) return 'both sides are the same part';

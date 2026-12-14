@@ -755,7 +755,7 @@ export class MeasureTool extends BaseTool {
         this.mode === 'clearance'
           ? 'Tap geometry that belongs to a part (group it first)'
           : this.mode === 'angle'
-            ? 'Tap a straight line'
+            ? 'Tap a straight line made with the Line tool (for freehand, use 3-point angle)'
             : this.prompt;
       return;
     }

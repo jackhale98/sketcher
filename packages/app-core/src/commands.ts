@@ -53,10 +53,21 @@ export type DocumentParts = Partial<
   >
 >;
 
-/** Tells the UI to rescale its view about `origin` by `factor` so content keeps its screen position. */
+/**
+ * Tells the UI how the content moved so its view can follow and nothing jumps on screen: scale
+ * about `origin` by `factor`, then translate by `offset` (world, m). See `applyViewHint`.
+ */
 export interface ViewHint {
   origin: Point;
   factor: number;
+  offset?: Point;
+}
+
+/** The hint that undoes `h`. */
+export function inverseViewHint(h: ViewHint): ViewHint {
+  const out: ViewHint = { origin: h.origin, factor: 1 / h.factor };
+  if (h.offset) out.offset = { x: -h.offset.x / h.factor, y: -h.offset.y / h.factor };
+  return out;
 }
 
 export type Command =
@@ -221,7 +232,7 @@ function applyInner(doc: ProjectDocument, cmd: Command): Applied {
       for (const k of Object.keys(cmd.parts) as (keyof DocumentParts)[])
         (old as Record<string, unknown>)[k] = doc[k];
       const inverse: Command = { type: 'replaceParts', parts: old };
-      if (cmd.viewHint) inverse.viewHint = { origin: cmd.viewHint.origin, factor: 1 / cmd.viewHint.factor };
+      if (cmd.viewHint) inverse.viewHint = inverseViewHint(cmd.viewHint);
       const out: Applied = { doc: { ...doc, ...cmd.parts }, inverse };
       if (cmd.viewHint) out.viewHint = cmd.viewHint;
       return out;
@@ -239,6 +250,8 @@ function applyInner(doc: ProjectDocument, cmd: Command): Applied {
         d = r.doc;
         inverses.unshift(r.inverse);
         if (r.viewHint) {
+          if (viewHint && (viewHint.offset || r.viewHint.offset))
+            throw new CommandError('A batch may contain at most one view translation.');
           viewHint = viewHint
             ? { origin: r.viewHint.origin, factor: viewHint.factor * r.viewHint.factor }
             : r.viewHint;

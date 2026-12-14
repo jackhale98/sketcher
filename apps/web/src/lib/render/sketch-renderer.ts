@@ -96,6 +96,36 @@ export function gridStep(view: ViewTransform, minPx = 16): number {
   return 1e6;
 }
 
+/** The sheet origin (0, 0) and its axes: positions and coordinates read from here. */
+function drawOrigin(ctx: CanvasRenderingContext2D, v: ViewTransform, dpr: number, pal: Palette): void {
+  const o = worldToScreen(v, 0, 0);
+  if (o.x < -40 || o.y < -40 || o.x > v.width + 40 || o.y > v.height + 40) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.strokeStyle = pal.dim;
+  ctx.fillStyle = pal.dim;
+  ctx.lineWidth = 1.25;
+  const L = 28;
+  ctx.beginPath();
+  ctx.moveTo(o.x, o.y);
+  ctx.lineTo(o.x + L, o.y);
+  ctx.moveTo(o.x + L - 5, o.y - 4);
+  ctx.lineTo(o.x + L, o.y);
+  ctx.lineTo(o.x + L - 5, o.y + 4);
+  ctx.moveTo(o.x, o.y);
+  ctx.lineTo(o.x, o.y - L);
+  ctx.moveTo(o.x - 4, o.y - L + 5);
+  ctx.lineTo(o.x, o.y - L);
+  ctx.lineTo(o.x + 4, o.y - L + 5);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(o.x, o.y, 2.5, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.font = '600 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('x', o.x + L + 4, o.y);
+  ctx.fillText('y', o.x - 3, o.y - L - 8);
+}
+
 function drawGrid(ctx: CanvasRenderingContext2D, v: ViewTransform, dpr: number, pal: Palette): void {
   const step = gridStep(v);
   const k = pxPerMetre(v);
@@ -279,6 +309,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
   }
 
   drawGrid(ctx, v, dpr, pal);
+  drawOrigin(ctx, v, dpr, pal);
 
   const k = pxPerMetre(v);
   const pad = 8 / k;
@@ -297,14 +328,13 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Study ghosts: the swept part at the neighbouring samples, and the trace of its origin.
+  // Study ghosts: every moving part at the neighbouring samples.
   const st = s.study;
-  if (st?.result.bodyId) {
-    const r = st.result;
+  if (st) {
     ctx.globalAlpha = 0.18;
     for (const j of [st.index - 1, st.index + 1]) {
-      const p = studyPoseAt(r, j);
-      if (p) drawPartAt(ctx, display, r.bodyId!, p, k, pal, false);
+      const frame = st.result.frames[j];
+      if (frame) for (const [bodyId, p] of frame) drawPartAt(ctx, display, bodyId, p, k, pal, false);
     }
     ctx.globalAlpha = 1;
   }
@@ -325,13 +355,24 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const scr = (p: Point) => worldToScreen(v, p.x, p.y);
 
+  // Trace of the study's primary part; unsolved samples break the line (never interpolated).
   if (st?.result.bodyId) {
-    const pts = st.result.poses.filter((p): p is Pose2 => !!p).map((p) => scr(p));
     ctx.strokeStyle = pal.dim;
     ctx.lineWidth = 1;
     ctx.setLineDash([2, 4]);
     ctx.beginPath();
-    pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    let pen = false;
+    for (let i = 0; i < st.result.frames.length; i++) {
+      const p = studyPoseAt(st.result, i);
+      if (!p) {
+        pen = false;
+        continue;
+      }
+      const q = scr(p);
+      if (pen) ctx.lineTo(q.x, q.y);
+      else ctx.moveTo(q.x, q.y);
+      pen = true;
+    }
     ctx.stroke();
     ctx.setLineDash([]);
   }
@@ -512,23 +553,60 @@ function drawMeasurements(ctx: CanvasRenderingContext2D, s: SceneState): void {
         const c = scr(val.vertex);
         const ra = scr(val.rayA);
         const rb = scr(val.rayB);
+        const text = `${formatAngle(val.value, display.units)}${mark}`;
+        const onScreen = c.x > -40 && c.y > -40 && c.x < v.width + 40 && c.y < v.height + 40;
+        ctx.save();
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        if (val.lines) {
+          // Extend each line to where they meet, from its nearer end.
+          for (const l of val.lines) {
+            const la = scr(l.a);
+            const lb = scr(l.b);
+            const near = Math.hypot(la.x - c.x, la.y - c.y) < Math.hypot(lb.x - c.x, lb.y - c.y) ? la : lb;
+            if (onScreen && Math.hypot(near.x - c.x, near.y - c.y) > 2) {
+              ctx.moveTo(near.x, near.y);
+              ctx.lineTo(c.x, c.y);
+            }
+          }
+        } else {
+          // The arms of a three-point angle.
+          ctx.moveTo(ra.x, ra.y);
+          ctx.lineTo(c.x, c.y);
+          ctx.lineTo(rb.x, rb.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+        if (!onScreen && val.lines) {
+          // Where the lines meet is off screen: label between the lines, with leaders.
+          const mids = val.lines.map((l) => scr({ x: (l.a.x + l.b.x) / 2, y: (l.a.y + l.b.y) / 2 }));
+          const mx = (mids[0]!.x + mids[1]!.x) / 2;
+          const my = (mids[0]!.y + mids[1]!.y) / 2;
+          ctx.save();
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          for (const q of mids) {
+            ctx.moveTo(mx, my);
+            ctx.lineTo(q.x, q.y);
+          }
+          ctx.stroke();
+          ctx.restore();
+          label(ctx, `∠ ${text}`, mx, my, color, pal, true);
+          break;
+        }
         const a0 = Math.atan2(ra.y - c.y, ra.x - c.x);
         const a1 = Math.atan2(rb.y - c.y, rb.x - c.x);
         let d = a1 - a0;
         d = Math.atan2(Math.sin(d), Math.cos(d));
+        const reach = Math.min(Math.hypot(ra.x - c.x, ra.y - c.y), Math.hypot(rb.x - c.x, rb.y - c.y));
+        const r = Math.max(22, Math.min(70, 0.4 * reach));
         ctx.beginPath();
-        ctx.arc(c.x, c.y, 26, a0, a0 + d, d < 0);
+        ctx.arc(c.x, c.y, r, a0, a0 + d, d < 0);
         ctx.stroke();
         const mid = a0 + d / 2;
-        label(
-          ctx,
-          `${formatAngle(val.value, display.units)}${mark}`,
-          c.x + 42 * Math.cos(mid),
-          c.y + 42 * Math.sin(mid),
-          color,
-          pal,
-          true,
-        );
+        label(ctx, text, c.x + (r + 18) * Math.cos(mid), c.y + (r + 18) * Math.sin(mid), color, pal, true);
         break;
       }
       case 'position': {

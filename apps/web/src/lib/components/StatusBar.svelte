@@ -46,7 +46,16 @@
   >
     {scale.text}{#if scale.warn}<span class="act">Set scale</span>{/if}
   </button>
-  <span class="item hint">{editor.hint}</span>
+  <button
+    class="mini origin"
+    onclick={() => editor.pickOrigin()}
+    title="Set origin (O): positions read from the point you tap"
+    aria-label="Set origin"
+    data-testid="set-origin"
+  >
+    ⌖<span class="word">&nbsp;Origin</span>
+  </button>
+  <span class="item hint" data-testid="status-hint">{editor.hint}</span>
   <span class="spacer"></span>
   <span class="zoom">
     <button class="mini" onclick={() => editor.zoomBy(1 / 1.25)} aria-label="Zoom out">
@@ -67,11 +76,13 @@
 
 <style>
   .status {
+    /* One line, fixed height: a wrapping bar would resize the canvas mid-gesture. */
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: 2px 10px;
-    min-height: 36px;
+    gap: 10px;
+    height: 36px;
+    overflow: hidden;
     padding: 2px 8px;
     border-top: var(--hairline);
     background: var(--paper-sunk);
@@ -79,6 +90,11 @@
     color: var(--ink-2);
   }
   .scale {
+    min-width: 0;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     min-height: 30px;
     padding: 0 8px;
     font-size: var(--text-xs);
@@ -128,6 +144,24 @@
   }
   @media (max-width: 719px) {
     .hint {
+      display: none;
+    }
+  }
+  .origin {
+    width: auto;
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+  .zoom,
+  [data-testid='save-status'] {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  @media (max-width: 430px) {
+    .status {
+      gap: 4px;
+    }
+    .word {
       display: none;
     }
   }

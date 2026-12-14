@@ -1,0 +1,332 @@
+/**
+ * Mechanisms (plan §5.4, §8.4): the bridge from the project document to the solver.
+ *
+ * The document stores joints between parts by reference-point ids, drivers with laws, and
+ * studies. The solver sees a compact SolverModel (docs/architecture/solver-api.md): points as
+ * coordinates in body frames, one input per driver. This module builds that model, the inputs a
+ * study samples, and the commands that create drivers and motion studies.
+ *
+ * Which joints take part: every `mechanism` joint; `sweep` joints only while their own study is
+ * evaluated (a sweep is a temporary joint + driver, §8.6). Only parts reached by an included
+ * joint are solver bodies; every other part keeps its authored pose.
+ */
+
+import type { Body, Driver, Joint, Pose2, ProjectDocument, Study } from '@mechsketch/schema';
+import { bodyById } from './bodies.ts';
+import type { Command } from './commands.ts';
+import { bodyPointToWorld } from './coords.ts';
+import { ulid } from './ids.ts';
+import type { SolverDriver, SolverJoint, SolverModel } from './solver/api.ts';
+
+export interface MechanismBuild {
+  model: SolverModel;
+  /** Moving bodies in solver order (q layout). */
+  bodyIds: string[];
+  /** Included joints and drivers (document objects), in solver order. */
+  joints: Joint[];
+  drivers: Driver[];
+  /** Problems that made a joint or driver unusable (it was left out). */
+  issues: string[];
+  /** Changes whenever the solver model's structure changes (not on pose changes). */
+  key: string;
+}
+
+type Vec2 = [number, number];
+
+function refPoint(b: Body | undefined, id: string): Vec2 | null {
+  const p = b?.referencePoints.find((r) => r.id === id);
+  return p ? [p.x, p.y] : null;
+}
+
+/** Drivers and joints that belong to a study (its sweep joints are included only then). */
+function studyParts(
+  doc: ProjectDocument,
+  study: Study | undefined,
+): { drivers: Set<string>; joints: Set<string> } {
+  const drivers = new Set(study?.driverIds ?? []);
+  const joints = new Set<string>();
+  for (const d of doc.model.drivers) if (drivers.has(d.id)) joints.add(d.jointId);
+  return { drivers, joints };
+}
+
+/** Build the solver model for the document's mechanism, optionally including a study's sweep joints. */
+export function buildSolverModel(doc: ProjectDocument, opts: { studyId?: string } = {}): MechanismBuild {
+  const study = opts.studyId ? doc.studies.find((s) => s.id === opts.studyId) : undefined;
+  const own = studyParts(doc, study);
+  const ground = doc.model.groundBodyId;
+  const issues: string[] = [];
+  const joints: Joint[] = [];
+  const sjoints: SolverJoint[] = [];
+  const moving = new Set<string>();
+
+  for (const j of doc.model.joints) {
+    if (j.purpose === 'sweep' && !own.joints.has(j.id)) continue;
+    const a = bodyById(doc, j.bodyA);
+    const b = bodyById(doc, j.bodyB);
+    if (!a || !b) {
+      issues.push(`Joint ${j.id} refers to a deleted part.`);
+      continue;
+    }
+    const limits = j.limits ? { ...j.limits } : undefined;
+    let sj: SolverJoint | null = null;
+    switch (j.kind) {
+      case 'revolute':
+      case 'fixed':
+      case 'prismatic': {
+        const pa = refPoint(a, j.pointA);
+        const pb = refPoint(b, j.pointB);
+        if (!pa || !pb) break;
+        if (j.kind === 'revolute')
+          sj = {
+            kind: 'revolute',
+            id: j.id,
+            bodyA: a.id,
+            bodyB: b.id,
+            pointA: pa,
+            pointB: pb,
+            ...(limits ? { limits } : {}),
+          };
+        else if (j.kind === 'fixed')
+          sj = {
+            kind: 'fixed',
+            id: j.id,
+            bodyA: a.id,
+            bodyB: b.id,
+            pointA: pa,
+            pointB: pb,
+            relativeAngle: j.relativeAngle,
+          };
+        else
+          sj = {
+            kind: 'prismatic',
+            id: j.id,
+            bodyA: a.id,
+            bodyB: b.id,
+            pointA: pa,
+            pointB: pb,
+            axisAngle: j.axisAngle,
+            // The schema fixes the relative rotation implicitly: it is the authored one.
+            relativeAngle: b.pose.theta - a.pose.theta,
+            ...(limits ? { limits } : {}),
+          };
+        break;
+      }
+      case 'pinInSlot': {
+        const s0 = refPoint(a, j.slotStart);
+        const s1 = refPoint(a, j.slotEnd);
+        const pin = refPoint(b, j.pin);
+        if (s0 && s1 && pin)
+          sj = {
+            kind: 'pinInSlot',
+            id: j.id,
+            bodyA: a.id,
+            bodyB: b.id,
+            slotStart: s0,
+            slotEnd: s1,
+            pin,
+            ...(limits ? { limits } : {}),
+          };
+        break;
+      }
+      case 'gear':
+        sj = {
+          kind: 'gear',
+          id: j.id,
+          bodyA: a.id,
+          bodyB: b.id,
+          radiusA: j.radiusA,
+          radiusB: j.radiusB,
+          mesh: j.mesh,
+          thetaA0: j.thetaA0,
+          thetaB0: j.thetaB0,
+        };
+        break;
+    }
+    if (!sj) {
+      issues.push(`Joint ${j.id} refers to a point that no longer exists.`);
+      continue;
+    }
+    joints.push(j);
+    sjoints.push(sj);
+    for (const id of [a.id, b.id]) if (id !== ground) moving.add(id);
+  }
+
+  const included = new Set(joints.map((j) => j.id));
+  const drivers: Driver[] = [];
+  const sdrivers: SolverDriver[] = [];
+  for (const d of doc.model.drivers) {
+    if (d.purpose === 'sweep' && !own.drivers.has(d.id)) continue;
+    if (!included.has(d.jointId)) continue;
+    drivers.push(d);
+    sdrivers.push({ id: d.id, jointId: d.jointId, coordinate: d.coordinate });
+  }
+
+  // Bodies in document order, so q's layout is stable.
+  const bodies = doc.model.bodies.filter((b) => moving.has(b.id));
+  const g = bodyById(doc, ground)!;
+  const model: SolverModel = {
+    ground: { id: g.id, pose: { ...g.pose } },
+    bodies: bodies.map((b) => ({ id: b.id, pose: { ...b.pose } })),
+    joints: sjoints,
+    drivers: sdrivers,
+  };
+  // Structure only: poses change on every drag and must not force a reload. The prismatic
+  // relative angle comes from poses but is invariant while the joint holds.
+  const key = JSON.stringify({
+    g: g.id,
+    b: bodies.map((b) => b.id),
+    j: sjoints.map((j) => (j.kind === 'prismatic' ? { ...j, relativeAngle: 0 } : j)),
+    d: sdrivers,
+  });
+  return { model, bodyIds: bodies.map((b) => b.id), joints, drivers, issues, key };
+}
+
+/** Value of a joint's coordinate at the document's current poses (null for fixed and gear). */
+export function jointCoordinate(doc: ProjectDocument, j: Joint): number | null {
+  const a = bodyById(doc, j.bodyA);
+  const b = bodyById(doc, j.bodyB);
+  if (!a || !b) return null;
+  switch (j.kind) {
+    case 'revolute':
+      return b.pose.theta - a.pose.theta;
+    case 'prismatic':
+    case 'pinInSlot': {
+      const pa = refPoint(a, j.kind === 'prismatic' ? j.pointA : j.slotStart);
+      const pb = refPoint(b, j.kind === 'prismatic' ? j.pointB : j.pin);
+      if (!pa || !pb) return null;
+      let dir: number;
+      if (j.kind === 'prismatic') dir = j.axisAngle;
+      else {
+        const s1 = refPoint(a, j.slotEnd);
+        if (!s1) return null;
+        dir = Math.atan2(s1[1] - pa[1], s1[0] - pa[0]);
+      }
+      const wa = bodyPointToWorld(a.pose, pa[0], pa[1]);
+      const wb = bodyPointToWorld(b.pose, pb[0], pb[1]);
+      const e = a.pose.theta + dir;
+      return (wb.x - wa.x) * Math.cos(e) + (wb.y - wa.y) * Math.sin(e);
+    }
+    default:
+      return null;
+  }
+}
+
+/** World position where a joint is drawn (its point on body B; the gear's B centre). */
+export function jointWorldPoint(doc: ProjectDocument, j: Joint): { x: number; y: number } | null {
+  const b = bodyById(doc, j.bodyB);
+  if (!b) return null;
+  const id = j.kind === 'pinInSlot' ? j.pin : j.kind === 'gear' ? null : j.pointB;
+  if (id === null) return { x: b.pose.x, y: b.pose.y };
+  const p = refPoint(b, id);
+  return p ? bodyPointToWorld(b.pose, p[0], p[1]) : null;
+}
+
+export interface StudyInputs {
+  /** steps+1 samples × drivers, row-major (solver driver order). */
+  inputs: Float64Array;
+  rates: Float64Array;
+  accels: Float64Array;
+  /** Input parameter s per sample. */
+  params: number[];
+  /** The study's first driver coordinate per sample. */
+  coords: number[];
+}
+
+/**
+ * Inputs for sampling a study: its drivers follow their (linear) laws over the study range;
+ * every other driver is held at its current coordinate.
+ */
+export function studyInputs(doc: ProjectDocument, study: Study, build: MechanismBuild): StudyInputs | string {
+  const n = study.steps + 1;
+  const k = build.drivers.length;
+  const [s0, s1] = study.range as [number, number];
+  const inputs = new Float64Array(n * k);
+  const rates = new Float64Array(n * k);
+  const accels = new Float64Array(n * k);
+  const params: number[] = [];
+  const coords: number[] = [];
+  const first = study.driverIds[0];
+  for (let c = 0; c < k; c++) {
+    const d = build.drivers[c]!;
+    const driven = study.driverIds.includes(d.id);
+    if (driven && d.law.kind !== 'linear')
+      return 'Expression laws are not supported yet; use a linear range.';
+    const joint = build.joints.find((j) => j.id === d.jointId)!;
+    const held = jointCoordinate(doc, joint);
+    if (!driven && held === null) return `Driver ${d.id} has no coordinate to hold.`;
+    for (let i = 0; i < n; i++) {
+      const s = s0 + ((s1 - s0) * i) / study.steps;
+      if (c === 0) params.push(s);
+      if (driven && d.law.kind === 'linear') {
+        const v = d.law.start + (d.law.end - d.law.start) * s;
+        inputs[i * k + c] = v;
+        rates[i * k + c] = d.law.end - d.law.start;
+        if (d.id === first) coords[i] = v;
+      } else {
+        inputs[i * k + c] = held!;
+      }
+    }
+  }
+  if (!build.drivers.some((d) => d.id === first)) return 'The study’s driver is not part of the mechanism.';
+  return { inputs, rates, accels, params, coords };
+}
+
+/** Body poses from a solver q vector. */
+export function posesFromQ(bodyIds: readonly string[], q: ArrayLike<number>, offset = 0): Map<string, Pose2> {
+  const m = new Map<string, Pose2>();
+  bodyIds.forEach((id, i) => {
+    const o = offset + 3 * i;
+    m.set(id, { x: q[o]!, y: q[o + 1]!, theta: q[o + 2]! });
+  });
+  return m;
+}
+
+/** Joints touching a part (mechanism joints only). */
+export function jointsOf(doc: ProjectDocument, bodyId: string): Joint[] {
+  return doc.model.joints.filter(
+    (j) => j.purpose === 'mechanism' && (j.bodyA === bodyId || j.bodyB === bodyId),
+  );
+}
+
+export interface DriveSpec {
+  jointId: string;
+  /** Travel from the current coordinate (rad or m). Default: one turn, or 50 mm. */
+  travel?: number;
+  steps?: number;
+  name?: string;
+}
+
+/** Drive a joint: a mechanism driver from the current coordinate plus a motion study over it. */
+export function createDriveCommand(
+  doc: ProjectDocument,
+  spec: DriveSpec,
+): { command: Command; studyId: string } | string {
+  const j = doc.model.joints.find((x) => x.id === spec.jointId);
+  if (!j) return 'That joint no longer exists.';
+  if (j.kind === 'fixed' || j.kind === 'gear')
+    return 'Fixed joints and gear meshes cannot be driven; drive one of the gear axles.';
+  if (doc.model.drivers.some((d) => d.jointId === j.id)) return 'This joint is already driven.';
+  const start = jointCoordinate(doc, j);
+  if (start === null) return 'This joint’s points are missing.';
+  const angle = j.kind === 'revolute';
+  const travel = spec.travel ?? (angle ? 2 * Math.PI : 0.05);
+  const driver: Driver = {
+    id: ulid(),
+    jointId: j.id,
+    coordinate: angle ? 'angle' : 'displacement',
+    law: { kind: 'linear', start, end: start + travel },
+    purpose: 'mechanism',
+  };
+  const n = doc.studies.filter((s) => s.kind === 'motion').length + 1;
+  const study: Study = {
+    id: ulid(),
+    name: spec.name ?? `Motion ${n}`,
+    kind: 'motion',
+    driverIds: [driver.id],
+    range: [0, 1],
+    steps: spec.steps ?? (angle ? 72 : 50),
+    measurementIds: doc.measurements.map((m) => m.id),
+    onInvalid: 'continue',
+  };
+  return { command: { type: 'add', drivers: [driver], studies: [study] }, studyId: study.id };
+}

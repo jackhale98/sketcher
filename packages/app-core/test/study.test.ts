@@ -80,12 +80,12 @@ describe('sweep studies', () => {
       steps: 2,
     });
     const r = evaluateStudy(applyCommand(d0, command).doc, studyId);
-    const mid = r.poses[1]!;
+    const mid = r.frames[1]!.get(pin)!;
     // Pin centre (0,0) rotated 90° about (0,−0.01) → (−0.01, −0.01)
     expect(mid.x).toBeCloseTo(-0.01, 12);
     expect(mid.y).toBeCloseTo(-0.01, 12);
     expect(mid.theta).toBeCloseTo(Math.PI / 2, 12);
-    expect(r.poses[2]!.y).toBeCloseTo(-0.02, 12);
+    expect(r.frames[2]!.get(pin)!.y).toBeCloseTo(-0.02, 12);
   });
 
   it('refuses bad specs', () => {

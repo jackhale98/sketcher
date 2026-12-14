@@ -123,7 +123,18 @@
     };
   });
 
+  /** Desktop right-click opens the context menu. Touch long-press also fires `contextmenu`, so
+   *  only a mouse opens it; on touch devices drawing is never interrupted. */
+  let lastPointer = 'mouse';
+  function onContextMenu(e: MouseEvent) {
+    e.preventDefault();
+    if (lastPointer !== 'mouse') return;
+    const r = host.getBoundingClientRect();
+    editor.openMenu(e.clientX - r.left, e.clientY - r.top);
+  }
+
   function sample(e: PointerEvent): PointerSample {
+    lastPointer = e.pointerType;
     const r = host.getBoundingClientRect();
     return {
       id: e.pointerId,
@@ -188,7 +199,7 @@
   onpointerup={onUp}
   onpointercancel={onCancel}
   onlostpointercapture={onCancel}
-  oncontextmenu={(e) => e.preventDefault()}
+  oncontextmenu={onContextMenu}
   data-testid="sketch-canvas"
 >
   <canvas bind:this={scene} aria-hidden="true"></canvas>

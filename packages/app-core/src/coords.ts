@@ -123,3 +123,12 @@ export function scaleView(v: ViewTransform, origin: Point, factor: number): View
     metresPerCssPx: v.metresPerCssPx * factor,
   };
 }
+
+/** Follow content that was scaled about `origin` by `factor` and then moved by `offset`. */
+export function applyViewHint(
+  v: ViewTransform,
+  h: { origin: Point; factor: number; offset?: Point },
+): ViewTransform {
+  const s = scaleView(v, h.origin, h.factor);
+  return h.offset ? { ...s, centerX: s.centerX + h.offset.x, centerY: s.centerY + h.offset.y } : s;
+}

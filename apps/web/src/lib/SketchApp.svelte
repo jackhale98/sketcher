@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ToolName } from '@mechsketch/app-core';
   import CalibrationDialog from './components/CalibrationDialog.svelte';
+  import ContextMenu from './components/ContextMenu.svelte';
   import Drawer from './components/Drawer.svelte';
   import StudyPanel from './components/StudyPanel.svelte';
   import SweepDialog from './components/SweepDialog.svelte';
@@ -81,6 +82,8 @@
       e.preventDefault();
     } else if (k === 'f') {
       editor.fit();
+    } else if (k === 'o') {
+      editor.pickOrigin();
     } else if (k === '0') {
       editor.resetZoom();
     } else if (e.key === '+' || e.key === '=') {
@@ -161,6 +164,7 @@
     <div class="inspector"><Inspector {editor} onsweep={openSweep} /></div>
     <div class="drawer"><Drawer {editor} /></div>
     <div class="study"><StudyPanel {editor} /></div>
+    <ContextMenu {editor} onsweep={openSweep} />
     {#if editor.notice}
       <div class="notice" role="alert">
         <span>{editor.notice}</span>
