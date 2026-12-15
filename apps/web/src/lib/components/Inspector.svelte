@@ -47,6 +47,13 @@
         d.sketch.primitives.some((p) => p.id === id && !p.ownerBodyId),
     ).length,
   );
+  /** With one part and loose ink selected, Make part adds the ink to that part. */
+  const extend = $derived(looseCount > 0 ? editor.partToExtend() : null);
+  const makeLabel = $derived(extend ? `Add to ${extend.name}` : 'Make part');
+  // "Select more" ends with the selection.
+  $effect(() => {
+    if (ids.length === 0) editor.setMultiSelect(false);
+  });
   const u = $derived(d.units);
   /** The dimension pinned when the scale was set; editing it rescales the whole sheet. */
   const scaleDimId = $derived(findScaleDimension(editor.doc)?.id ?? null);
@@ -213,13 +220,27 @@
     </button>
     <header>
       <h2>{title}</h2>
-      <span class="summary num">{summary}</span>
+      {#if summary !== title}<span class="summary num">{summary}</span>{/if}
       {#if looseCount > 0 && !expanded}
         <!-- Phones, collapsed sheet: the main action without expanding it. -->
         <button class="quick primary" onclick={() => editor.makePart()} data-testid="quick-make-part">
-          Make part
+          {makeLabel}
         </button>
       {/if}
+      <button
+        class="icon"
+        class:on={editor.multiSelect}
+        aria-pressed={editor.multiSelect}
+        onclick={() => {
+          editor.setMultiSelect(!editor.multiSelect);
+          if (editor.toolName !== 'select') editor.setTool('select');
+        }}
+        aria-label="Select more"
+        title="Select more: tap items to add or remove them (Shift with a mouse)"
+        data-testid="select-more"
+      >
+        <Icon name="plus" size={18} />
+      </button>
       <button
         class="icon"
         onclick={() => editor.deleteSelection()}
@@ -638,7 +659,9 @@
 
       {#if looseCount > 0}
         <div class="actions">
-          <button class="primary" onclick={() => editor.makePart()} data-testid="make-part">Make part</button>
+          <button class="primary" onclick={() => editor.makePart()} data-testid="make-part">
+            {makeLabel}
+          </button>
         </div>
       {/if}
     </div>
@@ -685,6 +708,11 @@
     justify-content: center;
     background: transparent;
     border-color: transparent;
+  }
+  .icon.on {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: var(--paper-raised);
   }
   .row {
     display: flex;

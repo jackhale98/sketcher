@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addToPartCommand,
   deletionClosure,
   dissolvePartCommand,
   makePartCommand,
@@ -32,6 +33,33 @@ describe('parts', () => {
     expect(a1.ownerBodyId).toBe(mk.bodyId);
     const w = worldEntity(d1, { kind: 'primitive', value: a1 }).value as typeof a;
     expect((w as { start: { x: number } }).start.x).toBeCloseTo(0.01, 12);
+  });
+
+  it('adds loose ink to an existing part, in place, as one undoable step', () => {
+    const a = seg(0, 0, 0.04, 0);
+    const s = stroke([
+      [0.01, 0.02],
+      [0.03, 0.02],
+    ]);
+    const d0 = docWith([s], [a]);
+    const mk = makePartCommand(d0, [a.id])!;
+    let d = applyCommand(d0, mk.command).doc;
+    d = applyCommand(d, setPoseCommand(d, mk.bodyId, { x: 0.05, y: 0.01, theta: Math.PI / 2 })!).doc;
+    const add = addToPartCommand(d, mk.bodyId, [s.id, a.id])!;
+    const h = new History(d);
+    h.execute(add, 'Add to part');
+    const d1 = h.doc;
+    expectValid(d1);
+    const s1 = d1.sketch.strokes[0]!;
+    expect(s1.ownerBodyId).toBe(mk.bodyId);
+    const w = worldEntity(d1, { kind: 'stroke', value: s1 }).value as typeof s;
+    expect(w.samples[0]).toBeCloseTo(0.01, 12);
+    expect(w.samples[1]).toBeCloseTo(0.02, 12);
+    expect(d1.model.bodies).toHaveLength(2);
+    h.undo();
+    expect(h.doc.sketch.strokes[0]!.ownerBodyId).toBeUndefined();
+    expect(addToPartCommand(d1, mk.bodyId, [s.id])).toBeNull();
+    expect(addToPartCommand(d, d.model.groundBodyId, [s.id])).toBeNull();
   });
 
   it('moving a part is one pose change; index and hit testing follow', () => {

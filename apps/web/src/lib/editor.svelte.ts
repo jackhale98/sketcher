@@ -23,6 +23,7 @@ import {
   History,
   InputRouter,
   makePartCommand,
+  addToPartCommand,
   MeasureTool,
   createDriveCommand,
   motionRangeCommand,
@@ -75,6 +76,7 @@ import {
   ulid,
 } from '@mechsketch/app-core';
 import type {
+  Body,
   Measurement,
   PathRef,
   Pose2,
@@ -151,6 +153,8 @@ export class Editor {
   measureMode = $state<MeasureMode>('distance');
   jointMode = $state<JointMode>('pin');
   selection = $state.raw<ReadonlySet<string>>(EMPTY);
+  /** Touch "Select more": taps and boxes add to the selection, as Shift does with a mouse. */
+  multiSelect = $state(false);
   /** Bumped whenever the tool preview changes, to redraw the overlay. */
   overlayTick = $state(0);
   readout = $state.raw<Readout | null>(null);
@@ -467,6 +471,8 @@ export class Editor {
           : TOOL_HINTS.arc;
     else if (this.toolName === 'line')
       this.hint = p && !this.router.toolActive ? 'Tap the end point · Esc cancels' : TOOL_HINTS.line;
+    else if (this.toolName === 'select' && this.multiSelect)
+      this.hint = 'Selecting more: tap items to add or remove them · drag a box to add';
     else this.hint = TOOL_HINTS[this.toolName];
     this.overlayTick++;
   }
@@ -608,6 +614,12 @@ export class Editor {
 
   // ---------- selection ----------
 
+  setMultiSelect(on: boolean): void {
+    if (this.multiSelect === on) return;
+    this.multiSelect = on;
+    this.syncTool();
+  }
+
   select(ids: string[], mode: 'replace' | 'add' | 'toggle'): void {
     if (mode === 'replace') this.selection = new Set(ids);
     else {
@@ -653,7 +665,24 @@ export class Editor {
 
   // ---------- parts ----------
 
+  /** The one part selected alongside loose ink, which Make part adds that ink to. */
+  partToExtend(): Body | null {
+    const g = this.doc.model.groundBodyId;
+    const parts = this.doc.model.bodies.filter((b) => b.id !== g && this.selection.has(b.id));
+    return parts.length === 1 ? parts[0]! : null;
+  }
+
   makePart(): void {
+    const target = this.partToExtend();
+    if (target) {
+      const cmd = addToPartCommand(this.doc, target.id, this.selection);
+      if (cmd && this.execute(cmd, `Add to ${target.name}`)) {
+        this.selection = new Set([target.id]);
+        this.setMultiSelect(false);
+        this.setTool('select');
+        return;
+      }
+    }
     const r = makePartCommand(this.doc, this.selection);
     if (!r) {
       this.notice = 'Select loose ink or geometry first (items already in a part stay in their part).';
@@ -661,6 +690,7 @@ export class Editor {
     }
     if (this.execute(r.command, 'Make part')) {
       this.selection = new Set([r.bodyId]);
+      this.setMultiSelect(false);
       this.setTool('select');
     }
   }

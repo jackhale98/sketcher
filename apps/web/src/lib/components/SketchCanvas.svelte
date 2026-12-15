@@ -144,7 +144,8 @@
       t: e.timeStamp,
       pressure: e.pressure,
       button: e.button,
-      shift: e.shiftKey,
+      // Touch "Select more" acts like Shift for the select tool.
+      shift: e.shiftKey || (editor.multiSelect && editor.toolName === 'select'),
       alt: e.altKey,
       meta: e.metaKey || e.ctrlKey,
     };

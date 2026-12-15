@@ -157,6 +157,40 @@ export function makePartCommand(
 }
 
 /**
+ * Move loose strokes and primitives into an existing part, keeping where they are on the sheet.
+ * Geometry already in a part is left alone. Returns null when nothing loose was given.
+ */
+export function addToPartCommand(
+  doc: ProjectDocument,
+  bodyId: string,
+  ids: Iterable<string>,
+): Command | null {
+  const body = doc.model.bodies.find((b) => b.id === bodyId);
+  if (!body || bodyId === doc.model.groundBodyId) return null;
+  const want = new Set(ids);
+  const strokes = doc.sketch.strokes.filter((s) => want.has(s.id) && !s.ownerBodyId);
+  const prims = doc.sketch.primitives.filter((p) => want.has(p.id) && !p.ownerBodyId);
+  if (strokes.length + prims.length === 0) return null;
+  // Paths drawn on ground stop being ground geometry: joints following them go (ADR-013).
+  const moved = new Set([...strokes.map((x) => x.id), ...prims.map((x) => x.id)]);
+  const orphaned = jointsUsingGeometry(doc, moved);
+  const drop = orphaned.length ? [...deletionClosure(doc, orphaned)] : [];
+  return {
+    type: 'batch',
+    commands: [
+      ...(drop.length ? [{ type: 'remove' as const, ids: drop }] : []),
+      {
+        type: 'replace',
+        items: {
+          strokes: strokes.map((s) => ({ ...strokeToLocal(s, body.pose), ownerBodyId: bodyId })),
+          primitives: prims.map((p) => ({ ...primitiveToLocal(p, body.pose), ownerBodyId: bodyId })),
+        },
+      },
+    ],
+  };
+}
+
+/**
  * Every id that must go when `ids` are deleted (plan §8.5): a part takes its geometry, the joints
  * that reference it, their drivers and the studies that drive them. Measurements are never
  * removed by this: their references dangle and they show as broken.
