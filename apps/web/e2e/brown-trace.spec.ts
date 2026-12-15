@@ -34,7 +34,7 @@ test('trace plate 100, join it and drive it', async ({ page }, info) => {
   const at = await plate(page);
   // The slotted lever: its slot's centre line, through the pivot, out to the rod end.
   const pivot: [number, number] = [240, 160];
-  const dir = [180, 57];
+  const dir = [180, 57] as const;
   const onLever = (x: number): [number, number] => [x, pivot[1] + ((x - pivot[0]) * dir[1]) / dir[0]];
   const crankCentre: [number, number] = [105, 182];
   const crankPin = onLever(86);
