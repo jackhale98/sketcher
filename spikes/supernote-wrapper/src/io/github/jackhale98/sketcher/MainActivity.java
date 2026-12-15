@@ -40,6 +40,9 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> pendingFiles;
     /** Status over the page until it loads: what is happening, or what went wrong. */
     private TextView status;
+    private FrameLayout root;
+    private final ViewGroup.LayoutParams fill = new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
 
     @Override
     protected void onCreate(Bundle state) {
@@ -64,72 +67,81 @@ public class MainActivity extends Activity {
         status.setTextSize(18);
         status.setPadding(48, 48, 48, 48);
         status.setGravity(Gravity.CENTER);
+        status.setMovementMethod(new android.text.method.ScrollingMovementMethod());
         String last = readAndDelete(crash);
         status.setText((last != null ? "The app crashed last time:\n\n" + last + "\n\n" : "")
                 + "Loading " + APP_URL + "\n" + webViewVersion());
-        WebView.setWebContentsDebuggingEnabled(true);
-        web = new WebView(this);
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setTextZoom(100);
-        s.setMediaPlaybackRequiresUserGesture(true);
-        web.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView v, String url) {
-                if (status.getTag() == null) status.setVisibility(View.GONE);
-            }
-
-            @Override
-            public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
-                if (!r.isForMainFrame()) return;
-                status.setTag("error");
-                status.setVisibility(View.VISIBLE);
-                status.setText("Could not load " + r.getUrl() + "\n\n" + e.getDescription() + " (" + e.getErrorCode()
-                        + ")\n\nThe first start needs Wi-Fi; after that the app works offline.\n" + webViewVersion());
-            }
-
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                Uri u = r.getUrl();
-                if (u.toString().startsWith(APP_URL)) return false;
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, u));
-                } catch (RuntimeException e) {
-                    // no app for the link: stay put
-                }
-                return true;
-            }
-        });
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
-                if (pendingFiles != null) pendingFiles.onReceiveValue(null);
-                pendingFiles = cb;
-                try {
-                    startActivityForResult(p.createIntent(), PICK_FILE);
-                } catch (RuntimeException e) {
-                    pendingFiles = null;
-                    return false;
-                }
-                return true;
-            }
-        });
-
-        ink = new InkView(this, web);
-        web.addJavascriptInterface(new Bridge(), "SketcherNative");
-
-        FrameLayout root = new FrameLayout(this);
-        ViewGroup.LayoutParams fill = new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        root.addView(web, fill);
-        root.addView(ink, fill);
+        // Status first, so a failure below is shown rather than closing the app.
+        root = new FrameLayout(this);
         root.addView(status, fill);
         setContentView(root);
+        try {
+            WebView.setWebContentsDebuggingEnabled(true);
+            web = new WebView(this);
+            WebSettings s = web.getSettings();
+            s.setJavaScriptEnabled(true);
+            s.setDomStorageEnabled(true);
+            s.setTextZoom(100);
+            s.setMediaPlaybackRequiresUserGesture(true);
+            web.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onPageFinished(WebView v, String url) {
+                    if (status.getTag() == null) status.setVisibility(View.GONE);
+                }
 
-        Uri asked = getIntent().getData();
-        if (state != null) web.restoreState(state);
-        else web.loadUrl(asked != null && asked.toString().startsWith(APP_URL) ? asked.toString() : APP_URL);
+                @Override
+                public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                    if (!r.isForMainFrame()) return;
+                    status.setTag("error");
+                    status.setVisibility(View.VISIBLE);
+                    status.setText("Could not load " + r.getUrl() + "\n\n" + e.getDescription() + " (" + e.getErrorCode()
+                            + ")\n\nThe first start needs Wi-Fi; after that the app works offline.\n" + webViewVersion());
+                }
+
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                    Uri u = r.getUrl();
+                    if (u.toString().startsWith(APP_URL)) return false;
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, u));
+                    } catch (RuntimeException e) {
+                        // no app for the link: stay put
+                    }
+                    return true;
+                }
+            });
+            web.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                    if (pendingFiles != null) pendingFiles.onReceiveValue(null);
+                    pendingFiles = cb;
+                    try {
+                        startActivityForResult(p.createIntent(), PICK_FILE);
+                    } catch (RuntimeException e) {
+                        pendingFiles = null;
+                        return false;
+                    }
+                    return true;
+                }
+            });
+
+            ink = new InkView(this, web);
+            web.addJavascriptInterface(new Bridge(), "SketcherNative");
+
+            root.addView(web, 0, fill);
+            root.addView(ink, 1, fill);
+
+            Uri asked = getIntent().getData();
+            if (state != null) web.restoreState(state);
+            else web.loadUrl(asked != null && asked.toString().startsWith(APP_URL) ? asked.toString() : APP_URL);
+        } catch (Throwable e) {
+            StringWriter w = new StringWriter();
+            e.printStackTrace(new PrintWriter(w));
+            status.setTag("error");
+            status.setGravity(Gravity.START);
+            status.setTextSize(14);
+            status.setText("Could not start the web view.\n" + webViewVersion() + "\n\n" + w);
+        }
     }
 
     private static String readAndDelete(File f) {
@@ -146,14 +158,18 @@ public class MainActivity extends Activity {
     }
 
     private static String webViewVersion() {
-        PackageInfo p = WebView.getCurrentWebViewPackage();
-        return p == null ? "No WebView found on this device" : "WebView: " + p.packageName + " " + p.versionName;
+        try {
+            PackageInfo p = WebView.getCurrentWebViewPackage();
+            return p == null ? "No WebView found on this device" : "WebView: " + p.packageName + " " + p.versionName;
+        } catch (Throwable e) {
+            return "WebView: unknown (" + e + ")";
+        }
     }
 
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        web.saveState(out);
+        if (web != null) web.saveState(out);
     }
 
     @Override
@@ -169,12 +185,12 @@ public class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
-        if (focus) ink.apply();
+        if (focus && ink != null) ink.apply();
     }
 
     @Override
     public void onBackPressed() {
-        if (web.canGoBack()) web.goBack();
+        if (web != null && web.canGoBack()) web.goBack();
         else super.onBackPressed();
     }
 
