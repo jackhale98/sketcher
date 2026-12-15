@@ -414,6 +414,16 @@
                     >
                       Driven ▸
                     </button>
+                  {/if}
+                  {#if driver}
+                    <button
+                      class="mini"
+                      onclick={() => editor.undriveJoint(j.id)}
+                      aria-label="Stop driving: {jointLabel(editor.doc, j, b.id)}"
+                      data-testid="undrive-joint"
+                    >
+                      Stop drive
+                    </button>
                   {:else if isDrivable(j)}
                     <button class="mini" onclick={() => editor.driveJoint(j.id)} data-testid="drive-joint">
                       Drive

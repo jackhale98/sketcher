@@ -95,3 +95,26 @@ test('Check for update says what it found', async ({ page }) => {
     /Up to date|ready|Downloading|not available|cannot install|Could not reach/,
   );
 });
+
+test('play runs to the end and back; Stop driving frees the joint', async ({ page }) => {
+  await crank(page);
+  await page.getByTestId('part-joints').getByTestId('drive-joint').click();
+  await page.getByTestId('motion-to').fill('90');
+  await page.getByTestId('motion-steps').fill('20');
+  await page.getByTestId('motion-apply').click();
+  await page.getByTestId('study-slider').fill('18');
+  await page.getByTestId('study-play').click();
+  await page.waitForTimeout(450);
+  await page.getByTestId('study-play').click();
+  // From step 19 of 21 it went on to the end and turned back, not round to the start.
+  const at = Number((await page.getByTestId('study-position').innerText()).split('/')[0]);
+  expect(at).toBeGreaterThan(8);
+  expect(at).toBeLessThan(20);
+
+  await page.getByTestId('motion-undrive').click();
+  await expect(page.getByTestId('study-panel')).toHaveCount(0);
+  await expect.poll(async () => (await doc(page)).model.drivers.length).toBe(0);
+  await details(page);
+  await expect(page.getByTestId('part-joints').getByTestId('drive-joint')).toBeVisible();
+  await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+});

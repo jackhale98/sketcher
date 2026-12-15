@@ -95,7 +95,7 @@ import type {
   Underlay,
   UnitSettings,
 } from '@mechsketch/schema';
-import { requestPersistence, Store, type DocSummary } from './persist/db.ts';
+import { requestPersistence, Store, TRASH_DAYS, type DocSummary, type TrashSummary } from './persist/db.ts';
 import { startSolver } from './solver/index.ts';
 import { MechanismSession } from './mechanism-session.svelte.ts';
 
@@ -427,6 +427,18 @@ export class Editor {
       return;
     }
     if (this.execute(r.command, 'Drive joint')) this.openStudy(r.studyId);
+  }
+
+  /** Stop driving a joint: its drive and the motion that plays it go (one undo step). */
+  undriveJoint(jointId: string): void {
+    const drivers = this.doc.model.drivers.filter((d) => d.jointId === jointId && d.purpose === 'mechanism');
+    if (!drivers.length) return;
+    const ids = deletionClosure(
+      this.doc,
+      drivers.map((d) => d.id),
+    );
+    const closing = this.activeStudyId && ids.has(this.activeStudyId);
+    if (this.execute({ type: 'remove', ids: [...ids] }, 'Stop driving') && closing) this.closeStudy();
   }
 
   /** Change a motion's range (radians or metres) and steps. */
@@ -1275,6 +1287,44 @@ export class Editor {
     if (r.recovered)
       this.notice = 'That sketch could not be read; an earlier copy was opened. The unreadable copy is kept.';
     this.scheduleSave();
+  }
+
+  /**
+   * Move a sketch to Recently deleted (restorable for TRASH_DAYS). Deleting the open sketch opens
+   * the most recent other one, or a new sketch.
+   */
+  async deleteDocument(id: string): Promise<void> {
+    if (this.saveStatus === 'unavailable') return;
+    const current = id === this.doc.id;
+    if (current) await this.flush();
+    const title = (await this.store.list()).find((d) => d.id === id)?.title ?? 'The sketch';
+    await this.store.trash(id);
+    if (current) {
+      const next = (await this.store.list())[0];
+      if (next) await this.openDocument(next.id);
+      else {
+        this.resetTo(createDocument({ units: this.doc.units }));
+        this.scheduleSave();
+      }
+    }
+    this.notice = `“${title}” moved to Recently deleted (in this menu) for ${TRASH_DAYS} days.`;
+  }
+
+  async restoreDocument(id: string): Promise<void> {
+    await this.store.restore(id);
+  }
+
+  async purgeDocument(id: string): Promise<void> {
+    await this.store.purge(id);
+  }
+
+  async listTrash(): Promise<TrashSummary[]> {
+    if (this.saveStatus === 'unavailable') return [];
+    try {
+      return await this.store.listTrash();
+    } catch {
+      return [];
+    }
   }
 
   async listDocuments(): Promise<DocSummary[]> {

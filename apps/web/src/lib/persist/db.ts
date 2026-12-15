@@ -6,6 +6,7 @@
  * - quarantine: raw documents that failed to load, kept intact for export (plan §12).
  * - meta: current document id and app preferences.
  * - blobs: underlay image files, referenced by underlay `source.blobId`.
+ * - trash: deleted sketches, kept for TRASH_DAYS so a delete can be undone (Recently deleted).
  */
 
 import Dexie, { type Table } from 'dexie';
@@ -36,6 +37,9 @@ interface BlobRow {
   blob: Blob;
   type: string;
 }
+interface TrashRow extends DocRow {
+  deletedAt: number;
+}
 interface MetaRow {
   key: string;
   value: unknown;
@@ -47,6 +51,7 @@ class SketchDB extends Dexie {
   quarantine!: Table<QuarantineRow, number>;
   meta!: Table<MetaRow, string>;
   blobs!: Table<BlobRow, string>;
+  trash!: Table<TrashRow, string>;
 
   constructor() {
     super('mechsketch');
@@ -58,6 +63,8 @@ class SketchDB extends Dexie {
     });
     // v2 (M2): underlay image files.
     this.version(2).stores({ blobs: 'id' });
+    // v3: deleted sketches, restorable for a while.
+    this.version(3).stores({ trash: 'id, deletedAt' });
   }
 }
 
@@ -75,6 +82,13 @@ export interface DocSummary {
   title: string;
   modifiedAt: string;
 }
+
+export interface TrashSummary extends DocSummary {
+  deletedAt: number;
+}
+
+/** Deleted sketches are kept this long, then removed for good. */
+export const TRASH_DAYS = 30;
 
 export class Store {
   private db: SketchDB | null = null;
@@ -144,6 +158,48 @@ export class Store {
   async list(): Promise<DocSummary[]> {
     const rows = await this.d.documents.orderBy('modifiedAt').reverse().toArray();
     return rows.map((r) => ({ id: r.id, title: r.title, modifiedAt: r.modifiedAt }));
+  }
+
+  /** Move a sketch to Recently deleted (its snapshots go; the working copy is kept there). */
+  async trash(id: string, now = Date.now()): Promise<void> {
+    const d = this.d;
+    await d.transaction('rw', d.documents, d.snapshots, d.trash, d.meta, async () => {
+      const row = await d.documents.get(id);
+      if (!row) return;
+      await d.trash.put({ ...row, deletedAt: now });
+      await d.documents.delete(id);
+      await d.snapshots.where('docId').equals(id).delete();
+      const cur = await d.meta.get('currentDocId');
+      if (cur?.value === id) await d.meta.delete('currentDocId');
+    });
+  }
+
+  /** Bring a deleted sketch back to the sketch list. */
+  async restore(id: string): Promise<void> {
+    const d = this.d;
+    await d.transaction('rw', d.documents, d.trash, async () => {
+      const row = await d.trash.get(id);
+      if (!row) return;
+      const { deletedAt: _, ...doc } = row;
+      await d.documents.put(doc);
+      await d.trash.delete(id);
+    });
+  }
+
+  /** Remove a deleted sketch for good. */
+  async purge(id: string): Promise<void> {
+    await this.d.trash.delete(id);
+  }
+
+  /** Recently deleted, newest first; anything older than TRASH_DAYS is removed for good first. */
+  async listTrash(now = Date.now()): Promise<TrashSummary[]> {
+    const d = this.d;
+    await d.trash
+      .where('deletedAt')
+      .below(now - TRASH_DAYS * 86_400_000)
+      .delete();
+    const rows = await d.trash.orderBy('deletedAt').reverse().toArray();
+    return rows.map((r) => ({ id: r.id, title: r.title, modifiedAt: r.modifiedAt, deletedAt: r.deletedAt }));
   }
 
   async quarantined(): Promise<QuarantineRow[]> {

@@ -24,14 +24,20 @@
   const n = $derived(r?.params.length ?? 0);
   const noun = $derived(study?.kind === 'motion' ? 'motion' : 'sweep');
 
-  // Play: step through the samples in a loop (step mode stays available everywhere).
+  // Play: run to the end, then back to the start, and on (step mode stays available everywhere).
+  // A motion that stopped part way turns back at its last solved step.
   let playing = $state(false);
+  let forward = true;
   $effect(() => {
     if (!playing || !r || n < 2) return;
-    const id = setInterval(
-      () => editor.setStudyIndex(editor.studyIndex + 1 >= n ? 0 : editor.studyIndex + 1),
-      60,
-    );
+    const last = r.stop ? Math.max(0, r.stop.index - 1) : n - 1;
+    if (last < 1) return;
+    const id = setInterval(() => {
+      const i = Math.min(editor.studyIndex, last);
+      if (forward && i >= last) forward = false;
+      else if (!forward && i <= 0) forward = true;
+      editor.setStudyIndex(i + (forward ? 1 : -1));
+    }, 60);
     return () => clearInterval(id);
   });
   $effect(() => {
@@ -203,6 +209,13 @@
             data-testid="motion-dial"
           >
             Drag ends…
+          </button>
+          <button
+            type="button"
+            onclick={() => editor.undriveJoint(driver.jointId)}
+            data-testid="motion-undrive"
+          >
+            Stop driving
           </button>
         </form>
       {/if}

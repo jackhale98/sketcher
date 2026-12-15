@@ -2,7 +2,7 @@
   import { DECLARED_SCALES, metresToUnit, unitToMetres } from '@mechsketch/app-core';
   import type { UnitSettings } from '@mechsketch/schema';
   import type { Editor } from '../editor.svelte.ts';
-  import type { DocSummary } from '../persist/db.ts';
+  import { TRASH_DAYS, type DocSummary, type TrashSummary } from '../persist/db.ts';
   import { pwa } from '../pwa.svelte.ts';
   import { build } from '../version.ts';
   import Icon from './Icon.svelte';
@@ -11,13 +11,20 @@
 
   let dialog: HTMLDialogElement;
   let docs = $state<DocSummary[]>([]);
+  let trash = $state<TrashSummary[]>([]);
+  /** "Delete forever" asks for a second tap on the same row. */
+  let confirmPurge = $state<string | null>(null);
+  async function refreshLists() {
+    docs = await editor.listDocuments();
+    trash = await editor.listTrash();
+  }
   let newScale = $state('later');
   const base = import.meta.env.BASE_URL;
 
   $effect(() => {
     if (open && !dialog.open) {
       dialog.showModal();
-      void editor.listDocuments().then((d) => (docs = d));
+      void refreshLists();
     }
     if (!open && dialog.open) dialog.close();
   });
@@ -74,14 +81,64 @@
       </select>
       <button onclick={startNew} data-testid="new-sketch">New sketch</button>
     </div>
-    {#if docs.length > 1}
-      <h4>Recent sketches</h4>
-      <ul class="docs">
+    {#if docs.length}
+      <h4>Sketches</h4>
+      <ul class="docs" data-testid="sketch-list">
         {#each docs as d (d.id)}
           <li>
             <button class="link" disabled={d.id === editor.doc.id} onclick={() => open_(d.id)}>
-              {d.title}
+              {d.title}{d.id === editor.doc.id ? ' (open)' : ''}
               <span class="meta">{new Date(d.modifiedAt).toLocaleString()}</span>
+            </button>
+            <button
+              class="icon"
+              onclick={async () => {
+                await editor.deleteDocument(d.id);
+                await refreshLists();
+              }}
+              aria-label="Delete {d.title}"
+              title="Delete (kept in Recently deleted for {TRASH_DAYS} days)"
+              data-testid="delete-sketch"
+            >
+              <Icon name="trash" size={16} />
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if trash.length}
+      <h4>Recently deleted</h4>
+      <p class="small">Kept for {TRASH_DAYS} days after deleting, then removed for good.</p>
+      <ul class="docs" data-testid="trash-list">
+        {#each trash as d (d.id)}
+          <li>
+            <span class="gone">
+              {d.title}
+              <span class="meta">deleted {new Date(d.deletedAt).toLocaleDateString()}</span>
+            </span>
+            <button
+              onclick={async () => {
+                await editor.restoreDocument(d.id);
+                await refreshLists();
+              }}
+              data-testid="restore-sketch"
+            >
+              Restore
+            </button>
+            <button
+              class:danger={confirmPurge === d.id}
+              onclick={async () => {
+                if (confirmPurge !== d.id) {
+                  confirmPurge = d.id;
+                  return;
+                }
+                confirmPurge = null;
+                await editor.purgeDocument(d.id);
+                await refreshLists();
+              }}
+              data-testid="purge-sketch"
+            >
+              {confirmPurge === d.id ? 'Tap again to delete' : 'Delete forever'}
             </button>
           </li>
         {/each}
@@ -392,6 +449,22 @@
     text-align: left;
     background: transparent;
     border-color: transparent;
+  }
+  .docs li {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .gone {
+    flex: 1;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--ink-2);
+  }
+  .danger {
+    color: var(--accent);
+    border-color: var(--accent);
   }
   .link:disabled {
     font-weight: 600;
