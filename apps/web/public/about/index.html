@@ -68,7 +68,8 @@
       a:hover {
         color: var(--accent);
       }
-      img {
+      img,
+      video {
         max-width: 100%;
         height: auto;
         display: block;
@@ -142,7 +143,7 @@
       .sketch {
         margin: 0;
       }
-      .sketch picture,
+      .sketch video,
       .sketch img {
         width: 100%;
         height: auto;
@@ -260,8 +261,9 @@
         padding: 0;
         list-style: none;
       }
-      .demos img {
+      .demos video {
         width: 100%;
+        background: var(--paper-raised);
         height: auto;
         border: 1px solid var(--rule);
         border-radius: 4px;
@@ -348,14 +350,20 @@
             </p>
           </div>
           <figure class="sketch">
-            <picture
-              ><source srcset="img/rec-six-bar-still.webp" media="(prefers-reduced-motion: reduce)" />
-              <img
-                src="img/rec-six-bar.webp"
-                width="810"
-                height="428"
-                alt="Recorded in the app: five pen strokes become a crank, coupler, rocker and rod; Make part, pins where they meet, a slider on a guide, then the crank is driven and a point on the coupler traces its curve"
-            /></picture>
+            <video
+              class="rec"
+              muted
+              loop
+              playsinline
+              preload="auto"
+              poster="img/rec-six-bar-still.webp"
+              width="810"
+              height="428"
+              aria-label="Recorded in the app: five pen strokes become a crank, coupler, rocker and rod; Make part, pins where they meet, a slider on a guide, then the crank is driven and a point on the coupler traces its curve"
+            >
+              <source src="img/rec-six-bar.mp4" type="video/mp4" />
+              <source src="img/rec-six-bar.webm" type="video/webm" />
+            </video>
             <figcaption>Recorded in the app: strokes, Make part, pins, Drive.</figcaption>
           </figure>
         </div>
@@ -453,90 +461,120 @@
         <section aria-label="Example mechanisms">
           <ul class="demos">
             <li>
-              <picture
-                ><source srcset="img/rec-quick-return-still.webp" media="(prefers-reduced-motion: reduce)" />
-                <img
-                  src="img/rec-quick-return.webp"
-                  width="600"
-                  height="295"
-                  alt="A crank driving a slotted lever, recorded in the app"
-                  loading="lazy"
-              /></picture>
+              <video
+                class="rec"
+                muted
+                loop
+                playsinline
+                preload="none"
+                poster="img/rec-quick-return-still.webp"
+                width="600"
+                height="294"
+                aria-label="A crank driving a slotted lever, recorded in the app"
+              >
+                <source src="img/rec-quick-return.mp4" type="video/mp4" />
+                <source src="img/rec-quick-return.webm" type="video/webm" />
+              </video>
               <p>
                 <b>Quick-return crank.</b> The crank turns at a steady rate, but the lever comes back in half
                 the time it took to go out. Shaping machines cut on the slow stroke.
               </p>
             </li>
             <li>
-              <picture
-                ><source srcset="img/rec-watt-still.webp" media="(prefers-reduced-motion: reduce)" />
-                <img
-                  src="img/rec-watt.webp"
-                  width="600"
-                  height="295"
-                  alt="Watt's linkage recorded in the app, with the middle of the short link traced"
-                  loading="lazy"
-              /></picture>
+              <video
+                class="rec"
+                muted
+                loop
+                playsinline
+                preload="none"
+                poster="img/rec-watt-still.webp"
+                width="600"
+                height="294"
+                aria-label="Watt's linkage recorded in the app, with the middle of the short link traced"
+              >
+                <source src="img/rec-watt.mp4" type="video/mp4" />
+                <source src="img/rec-watt.webm" type="video/webm" />
+              </video>
               <p>
                 <b>Watt&rsquo;s linkage.</b> Two levers rock, and the middle of the short link between them
                 travels almost straight. It guided the piston rods of beam engines.
               </p>
             </li>
             <li>
-              <picture
-                ><source srcset="img/rec-trammel-still.webp" media="(prefers-reduced-motion: reduce)" />
-                <img
-                  src="img/rec-trammel.webp"
-                  width="600"
-                  height="295"
-                  alt="A trammel recorded in the app: a bar with pins in two crossed slots, its end tracing part of an ellipse"
-                  loading="lazy"
-              /></picture>
+              <video
+                class="rec"
+                muted
+                loop
+                playsinline
+                preload="none"
+                poster="img/rec-trammel-still.webp"
+                width="600"
+                height="294"
+                aria-label="A trammel recorded in the app: a bar with pins in two crossed slots, its end tracing part of an ellipse"
+              >
+                <source src="img/rec-trammel.mp4" type="video/mp4" />
+                <source src="img/rec-trammel.webm" type="video/webm" />
+              </video>
               <p>
                 <b>Trammel.</b> Two pins in crossed slots and one bar. The pencil on the end draws a true
                 ellipse; move it along the bar to change the shape.
               </p>
             </li>
             <li>
-              <picture
-                ><source srcset="img/rec-scotch-yoke-still.webp" media="(prefers-reduced-motion: reduce)" />
-                <img
-                  src="img/rec-scotch-yoke.webp"
-                  width="600"
-                  height="295"
-                  alt="A Scotch yoke recorded in the app: a crank pin in a slot drives a yoke along a guide"
-                  loading="lazy"
-              /></picture>
+              <video
+                class="rec"
+                muted
+                loop
+                playsinline
+                preload="none"
+                poster="img/rec-scotch-yoke-still.webp"
+                width="600"
+                height="294"
+                aria-label="A Scotch yoke recorded in the app: a crank pin in a slot drives a yoke along a guide"
+              >
+                <source src="img/rec-scotch-yoke.mp4" type="video/mp4" />
+                <source src="img/rec-scotch-yoke.webm" type="video/webm" />
+              </video>
               <p>
                 <b>Scotch yoke.</b> A crank pin running in a slot pushes the yoke back and forth in exact
                 simple harmonic motion, with no swinging rod.
               </p>
             </li>
             <li>
-              <picture
-                ><source srcset="img/rec-lazy-tongs-still.webp" media="(prefers-reduced-motion: reduce)" />
-                <img
-                  src="img/rec-lazy-tongs.webp"
-                  width="600"
-                  height="295"
-                  alt="Lazy tongs recorded in the app: six crossed bars and a handle in a slot"
-                  loading="lazy"
-              /></picture>
+              <video
+                class="rec"
+                muted
+                loop
+                playsinline
+                preload="none"
+                poster="img/rec-lazy-tongs-still.webp"
+                width="600"
+                height="294"
+                aria-label="Lazy tongs recorded in the app: six crossed bars and a handle in a slot"
+              >
+                <source src="img/rec-lazy-tongs.mp4" type="video/mp4" />
+                <source src="img/rec-lazy-tongs.webm" type="video/webm" />
+              </video>
               <p>
                 <b>Lazy tongs.</b> Six crossed bars and nine joints. Slide the handle a little and the far end
                 reaches out a long way.
               </p>
             </li>
             <li>
-              <picture
-                ><source srcset="img/rec-pantograph-still.webp" media="(prefers-reduced-motion: reduce)" />
-                <img
-                  src="img/rec-pantograph.webp"
-                  width="600"
-                  height="295"
-                  alt="A pantograph recorded in the app: its tracer follows a circle drawn with the pen, and the pencil traces a circle twice the size"
-                  loading="lazy"
-              /></picture>
+              <video
+                class="rec"
+                muted
+                loop
+                playsinline
+                preload="none"
+                poster="img/rec-pantograph-still.webp"
+                width="600"
+                height="294"
+                aria-label="A pantograph recorded in the app: its tracer follows a circle drawn with the pen, and the pencil traces a circle twice the size"
+              >
+                <source src="img/rec-pantograph.mp4" type="video/mp4" />
+                <source src="img/rec-pantograph.webm" type="video/webm" />
+              </video>
               <p>
                 <b>Pantograph.</b> The tracer runs in a circle drawn with the pen, used as a curved slot, and
                 the pencil draws one twice the size.
@@ -560,5 +598,31 @@
         <p>Set in Source Serif 4 (SIL Open Font License).</p>
       </footer>
     </div>
+    <script>
+      // Recorded videos play only while on screen, and never when reduced motion is asked for
+      // (the poster is the still picture). Paused off screen so phones decode one at a time.
+      (() => {
+        const still = matchMedia('(prefers-reduced-motion: reduce)');
+        const videos = [...document.querySelectorAll('video.rec')];
+        const seen = new Set();
+        const update = () => {
+          for (const v of videos) {
+            if (!still.matches && seen.has(v)) {
+              if (v.preload === 'none') v.preload = 'auto';
+              v.play().catch(() => {});
+            } else v.pause();
+          }
+        };
+        const io = new IntersectionObserver(
+          (entries) => {
+            for (const e of entries) e.isIntersecting ? seen.add(e.target) : seen.delete(e.target);
+            update();
+          },
+          { rootMargin: '120px 0px' },
+        );
+        videos.forEach((v) => io.observe(v));
+        still.addEventListener('change', update);
+      })();
+    </script>
   </body>
 </html>

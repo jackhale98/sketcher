@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { details, gesture, savedDoc, tool } from './helpers';
 
@@ -6,10 +6,12 @@ import { details, gesture, savedDoc, tool } from './helpers';
  * Recordings for the landing page (public/about). Not a test: run with LANDING_SHOTS=1 on the
  * desktop project. Each mechanism is drawn in the app with the pen and the Line tool, made into
  * parts, joined with the Joint tool and driven; the frames are the app's own canvas. Nothing is
- * staged or redrawn. `python3 scripts/landing_animations.py` turns the frames into animated WebP.
+ * staged or redrawn. `python3 scripts/landing_animations.py` turns the frames into looping videos
+ * (H.264 MP4 and VP9 WebM, 30 frames a second) and still posters.
  */
 test.skip(!process.env.LANDING_SHOTS, 'landing page recordings only');
 test.use({ viewport: { width: 940, height: 720 }, deviceScaleFactor: 1.5 });
+test.setTimeout(240_000);
 
 type Pt = [number, number];
 /** The recorded window of the canvas (CSS px): clear of the tool rail and the motion panel. */
@@ -37,12 +39,13 @@ class Recorder {
   n = 0;
   constructor(
     private page: Page,
-    private dir: string,
+    readonly dir: string,
   ) {
     mkdirSync(dir, { recursive: true });
   }
+  /** A frame: shown for `holdMs` (drawing steps), or one video frame when 0 (motion). */
   async shot(holdMs = 0) {
-    await this.page.waitForTimeout(120);
+    await this.page.waitForTimeout(holdMs ? 120 : 60);
     const name = `${this.dir}/f${String(this.n++).padStart(3, '0')}${holdMs ? `-h${holdMs}` : ''}.png`;
     const c = (await this.page.getByTestId('sketch-canvas').boundingBox())!;
     await this.page.screenshot({
@@ -123,15 +126,23 @@ async function drive(
   await expect(page.getByTestId('study-stop')).toHaveCount(0);
   await page.keyboard.press('Escape');
 }
-async function play(page: Page, rec: Recorder, steps: number, every = 1) {
+/**
+ * Record every step of the motion. A full turn loops (its last step is its first, so it is left
+ * out); a motion over part of a range plays out and back, so the video never jumps.
+ */
+async function play(page: Page, rec: Recorder, steps: number, cycle: 'loop' | 'pingpong') {
+  // The motion panel is not part of the drawing: hidden while the canvas is recorded.
+  await page.addStyleTag({ content: '[data-testid="study-panel"] { opacity: 0; }' });
   // Nothing selected and no pointer over the drawing: only the mechanism and its traces show.
   await tool(page, 'select');
   await gesture(page, [P(8, 8)], { kind: 'mouse', id: 1 });
   await page.mouse.move(2, 2);
-  for (let i = 0; i <= steps; i += every) {
+  const first = rec.n;
+  for (let i = 0; i <= steps; i++) {
     await page.getByTestId('study-slider').fill(String(i));
     await rec.shot();
   }
+  writeFileSync(`${rec.dir}/motion.json`, JSON.stringify({ first, cycle }));
 }
 const out = (name: string) => `test-results/landing/${name}`;
 
@@ -185,8 +196,8 @@ test.describe('recordings', () => {
     await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
     await rec.shot(500);
     await trace(page, mid(C1, C2));
-    await drive(page, mid(A, C1), /Pin to ground/, 0, 360, 72);
-    await play(page, rec, 72);
+    await drive(page, mid(A, C1), /Pin to ground/, 0, 360, 180);
+    await play(page, rec, 180, 'loop');
   });
 
   test('quick-return crank', async ({ page }) => {
@@ -209,8 +220,8 @@ test.describe('recordings', () => {
     await joint(page, 'slot', pin, mid(O, L, 0.85));
     await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
     await trace(page, L);
-    await drive(page, mid(C, pin), /Pin to ground/, 0, 360, 60);
-    await play(page, rec, 60);
+    await drive(page, mid(C, pin), /Pin to ground/, 0, 360, 180);
+    await play(page, rec, 180, 'loop');
   });
 
   test('Watt linkage', async ({ page }) => {
@@ -229,8 +240,8 @@ test.describe('recordings', () => {
     await joint(page, 'pin', A, B, C, D);
     await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
     await trace(page, mid(B, C));
-    await drive(page, mid(A, B), /Pin to ground/, -22, 22, 40);
-    await play(page, rec, 40);
+    await drive(page, mid(A, B), /Pin to ground/, -22, 22, 75);
+    await play(page, rec, 75, 'pingpong');
   });
 
   test('Scotch yoke', async ({ page }) => {
@@ -248,8 +259,8 @@ test.describe('recordings', () => {
     await joint(page, 'slider', P(400, 235), P(480, 260));
     await joint(page, 'slot', pin, P(190, 65));
     await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
-    await drive(page, mid(C, pin), /Pin to ground/, 0, 360, 60);
-    await play(page, rec, 60);
+    await drive(page, mid(C, pin), /Pin to ground/, 0, 360, 180);
+    await play(page, rec, 180, 'loop');
   });
 
   test('trammel', async ({ page }) => {
@@ -271,8 +282,8 @@ test.describe('recordings', () => {
     await trace(page, pen0);
     // A's travel along its groove, in mm, from where it is to well across the centre.
     const mmPerPx = await pxScale(page);
-    await drive(page, mid(A, B, 0.3), /in slot.*/, null, (f) => +(f - 150 * mmPerPx).toFixed(2), 40);
-    await play(page, rec, 40);
+    await drive(page, mid(A, B, 0.3), /in slot.*/, null, (f) => +(f - 150 * mmPerPx).toFixed(2), 75);
+    await play(page, rec, 75, 'pingpong');
   });
 
   test('lazy tongs', async ({ page }) => {
@@ -308,9 +319,9 @@ test.describe('recordings', () => {
       /in slot/,
       null,
       (f) => +(f + 60 * mmPerPx).toFixed(2),
-      30,
+      60,
     );
-    await play(page, rec, 30);
+    await play(page, rec, 60, 'pingpong');
   });
 
   test('pantograph on a drawn circle', async ({ page }) => {
@@ -342,8 +353,8 @@ test.describe('recordings', () => {
     await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
     await trace(page, Pp);
     const mmPerPx = await pxScale(page, 2 * r);
-    await drive(page, mid(D, T, 0.4), /curved slot/i, 0, +(2 * Math.PI * r * mmPerPx).toFixed(2), 48);
-    await play(page, rec, 48);
+    await drive(page, mid(D, T, 0.4), /curved slot/i, 0, +(2 * Math.PI * r * mmPerPx).toFixed(2), 144);
+    await play(page, rec, 144, 'loop');
   });
 });
 
