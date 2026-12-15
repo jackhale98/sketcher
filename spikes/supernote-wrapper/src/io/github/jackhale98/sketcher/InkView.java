@@ -30,7 +30,7 @@ import java.util.Locale;
  * is drawn and its events kept; if the answer is "not the drawing", the ink is cleared and the
  * kept events are handed to the WebView in order.
  */
-final class InkView extends View {
+final class InkView extends View implements FirmwarePen.TouchSink {
     private static final int IDLE = 0, PENDING = 1, INK = 2, PASS = 3;
 
     private final WebView web;
@@ -45,6 +45,12 @@ final class InkView extends View {
     private final android.graphics.Rect area = new android.graphics.Rect();
     /** Hand this stroke's events to the firmware renderer ourselves. */
     private boolean forwarding;
+    /** This stroke as the view saw it, and as the firmware's touch listener reported it. */
+    private int viewMoves, viewUps, pwEvents;
+    private float downX, downY, pwX = Float.NaN, pwY = Float.NaN;
+    private StringBuilder pwSamples = new StringBuilder();
+    private boolean pwEnded;
+    private String lastStroke = "";
 
     private int mode = IDLE;
     private int pointerId = -1;
@@ -65,7 +71,7 @@ final class InkView extends View {
     InkView(Context c, WebView web) {
         super(c);
         this.web = web;
-        firmware = new FirmwarePen(this);
+        firmware = new FirmwarePen(this, this);
         density = c.getResources().getDisplayMetrics().density;
         paint.setColor(Color.BLACK);
         paint.setStyle(Paint.Style.STROKE);
@@ -87,7 +93,7 @@ final class InkView extends View {
         enabled = !"off".equals(asked);
         paint.setStrokeWidth(widthCss * density);
         boolean wantFirmware = "firmware".equals(asked) && !area.isEmpty();
-        useFirmware = wantFirmware && firmware.enable(area, Math.max(1, Math.round(widthCss)), new Runnable() {
+        useFirmware = wantFirmware && firmware.enable(area, widthCss * density, new Runnable() {
             public void run() {
                 useFirmware = false; // the firmware never got ready: draw the ink here instead
             }
@@ -107,7 +113,7 @@ final class InkView extends View {
             v = Arrays.copyOf(lag, lagCount);
         }
         String head = "Mode: " + asked + (useFirmware ? " (firmware drawing)" : enabled ? " (app drawing)" : "")
-                + ". " + firmware.status + "; " + firmware.counts() + ". ";
+                + ". " + firmware.status + "; " + firmware.counts() + ". " + (lastStroke.isEmpty() ? "" : lastStroke + ". ");
         if (v.length == 0) return head + "No strokes yet.";
         Arrays.sort(v);
         return head + String.format(Locale.ROOT,
@@ -124,6 +130,7 @@ final class InkView extends View {
                 mode = IDLE;
                 return false; // the WebView below takes the gesture
             }
+            if (strokeId > 0) note(); // the previous stroke as it stood, even with no lift seen
             mode = PENDING;
             ended = false;
             pointerId = e.getPointerId(0);
@@ -133,6 +140,10 @@ final class InkView extends View {
             samples = new StringBuilder();
             kept.add(MotionEvent.obtain(e));
             add(e, 0);
+            viewMoves = 0;
+            viewUps = 0;
+            downX = e.getX();
+            downY = e.getY();
             if (useFirmware) {
                 forwarding = !firmware.writing();
                 if (forwarding) {
@@ -166,6 +177,8 @@ final class InkView extends View {
         }
         int i = e.findPointerIndex(pointerId);
         if (i < 0) return true;
+        if (action == MotionEvent.ACTION_MOVE) viewMoves++;
+        if (action == MotionEvent.ACTION_UP) viewUps++;
         if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP
                 || (action == MotionEvent.ACTION_POINTER_UP && e.getActionIndex() == i)) {
             for (int h = 0; h < e.getHistorySize(); h++) {
@@ -182,10 +195,57 @@ final class InkView extends View {
         }
         if (action == MotionEvent.ACTION_UP
                 || (action == MotionEvent.ACTION_POINTER_UP && e.getActionIndex() == i)) {
-            ended = true;
-            if (mode == INK) send();
+            note();
+            if (!ended) {
+                ended = true;
+                if (mode == INK) send();
+            }
         }
         return true;
+    }
+
+    /** Pen events the firmware consumed (from its own thread). */
+    @Override
+    public void firmwareTouch(final MotionEvent e) {
+        post(new Runnable() {
+            public void run() {
+                onFirmwareTouch(e);
+                e.recycle();
+            }
+        });
+    }
+
+    private void onFirmwareTouch(MotionEvent e) {
+        int a = e.getActionMasked();
+        if (a == MotionEvent.ACTION_DOWN) {
+            pwEvents = 0;
+            pwEnded = false;
+            pwSamples = new StringBuilder();
+            pwX = e.getX();
+            pwY = e.getY();
+        }
+        pwEvents++;
+        for (int h = 0; h < e.getHistorySize(); h++)
+            append(pwSamples, e.getHistoricalX(0, h), e.getHistoricalY(0, h), e.getHistoricalEventTime(h),
+                    e.getHistoricalPressure(0, h));
+        append(pwSamples, e.getX(), e.getY(), e.getEventTime(), e.getPressure());
+        if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+            pwEnded = true;
+            note();
+            // The view saw only the pen-down: the firmware kept the rest, so use its points.
+            if (useFirmware && a == MotionEvent.ACTION_UP && (mode == PENDING || mode == INK) && !ended
+                    && viewMoves == 0) {
+                samples = pwSamples;
+                ended = true;
+                if (mode == INK) send();
+            }
+        }
+    }
+
+    private void note() {
+        lastStroke = String.format(Locale.ROOT,
+                "Last stroke: view down at %.0f,%.0f, %d moves, %d ups; firmware touch events %d (first at %.0f,%.0f)%s",
+                downX, downY, viewMoves, viewUps, pwEvents, pwX, pwY, pwEnded ? "" : ", no lift yet");
     }
 
     private void add(MotionEvent e, int i) {
@@ -193,8 +253,12 @@ final class InkView extends View {
     }
 
     private void sample(float x, float y, long t, float p) {
-        if (samples.length() > 0) samples.append(',');
-        samples.append('[').append(x).append(',').append(y).append(',').append(t).append(',').append(p).append(']');
+        append(samples, x, y, t, p);
+    }
+
+    private static void append(StringBuilder b, float x, float y, long t, float p) {
+        if (b.length() > 0) b.append(',');
+        b.append('[').append(x).append(',').append(y).append(',').append(t).append(',').append(p).append(']');
     }
 
     private void askWeb(final int id, float x, float y) {

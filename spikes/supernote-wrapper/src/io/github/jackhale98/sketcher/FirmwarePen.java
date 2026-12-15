@@ -1,6 +1,5 @@
 package io.github.jackhale98.sketcher;
 
-import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.view.MotionEvent;
@@ -10,103 +9,128 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.Collections;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
- * The Supernote firmware's pen-write ("PW") engine: its own stylus loop draws wet ink into a
- * bitmap over the host view and updates only the dirty rectangles of the E Ink panel, at the
- * speed of Supernote's Notes. Undocumented: reached by reflection through Ratta's
- * {@code View.getPWInterFace()} (controller {@code htfyun.penwrite.ctrl.PWCoreCtrl}). The setup
- * order follows AnimInk's SupernotePenEngine (MIT; see NOTICE.md): configure, enable, wait for the
- * write bitmap, then give it a transparent bitmap of the host's size and make it visible. Every
- * failure is reported through {@link #status}; the caller then draws the ink itself.
+ * The Supernote firmware's pen-write ("PW") engine: its own stylus loop draws wet ink over the
+ * host view and updates only the dirty rectangles of the E Ink panel, at the speed of Supernote's
+ * Notes. Undocumented: reached by reflection through Ratta's {@code View.getPWInterFace()}
+ * (controller {@code htfyun.penwrite.ctrl.PWCoreCtrl}).
+ *
+ * The call order follows MonoPaint's NativePen "native ink" configuration, which shows strokes
+ * on a Manta (MIT; see NOTICE.md): listeners and touch dispatch once; then, with PW off, pen type
+ * 2, base width in px, black, the writable area, overlay visible, UI not locked, the view's own
+ * E Ink mode reset, and PW on. The firmware's touch listener reports the pen events it consumes,
+ * so the stroke can still reach the web app when the view gets only the pen-down.
+ * Every step's result is kept in {@link #diag} for the settings line.
  */
 final class FirmwarePen {
+    interface TouchSink {
+        /** A pen event the firmware consumed (any thread; the event is a copy the sink owns). */
+        void firmwareTouch(MotionEvent e);
+    }
+
     private static final int READY_ATTEMPTS = 40;
 
     private final View host;
+    private final TouchSink sink;
     private Object controller;
     private Object drawListener;
+    private Object touchListener;
     private boolean enabled;
     private int generation;
     /** Union of the stroke rectangles the firmware has drawn and not yet cleared (host px). */
     private final Rect dirty = new Rect();
     String status = "Firmware pen: not tried";
-    /** Strokes the firmware said it drew; strokes we had to hand it; strokes it took itself. */
+    /** Setup readbacks, for the settings line. */
+    String diag = "";
+    /** Callbacks the firmware made, by name. */
+    private final Map<String, Integer> callbacks = new TreeMap<>();
     int drawEnds, forwardedStrokes, ownStrokes;
 
-    String counts() {
-        return "firmware drew " + drawEnds + " strokes (" + ownStrokes + " read by the firmware itself, "
-                + forwardedStrokes + " handed to it)";
+    FirmwarePen(View host, TouchSink sink) {
+        this.host = host;
+        this.sink = sink;
     }
 
-    FirmwarePen(View host) {
-        this.host = host;
+    String counts() {
+        String names;
+        synchronized (callbacks) {
+            names = callbacks.isEmpty() ? "none" : callbacks.toString();
+        }
+        return "firmware drew " + drawEnds + " strokes (" + ownStrokes + " read by the firmware itself, "
+                + forwardedStrokes + " handed to it); callbacks " + names + (diag.isEmpty() ? "" : "; setup " + diag);
     }
 
     /**
-     * Turns firmware ink on inside {@code area} (host px). Returns false if the controller is
-     * missing; otherwise finishes setting up once the firmware is ready and calls
-     * {@code onFail} (on the UI thread) if that does not happen.
+     * Turns firmware ink on inside {@code area} (host px) once the window has focus. Returns false
+     * if the controller is missing; calls {@code onFail} (UI thread) if setup fails later.
      */
-    boolean enable(final Rect area, final int penWidth, final Runnable onFail) {
+    boolean enable(final Rect area, final float widthPx, final Runnable onFail) {
         try {
             connect();
-            call("setDrawObjectPaintAntiAlias", new Class<?>[]{int.class}, 0);
-            call("setOneWordDelayMs", new Class<?>[]{int.class}, 0);
-            call("setPenColor", new Class<?>[]{int.class}, Color.BLACK);
-            call("enableTouchDispatch", new Class<?>[]{int.class}, 1); // MotionEvents still reach us
-            call("setPWEnabled", new Class<?>[]{boolean.class}, true);
             enabled = true;
             status = "Firmware pen: starting (" + controller.getClass().getName() + ")";
         } catch (Throwable e) {
-            fail("enable", e);
+            fail("connect", e);
             enabled = false;
             return false;
         }
         final int g = ++generation;
-        prepare(g, 0, new Rect(area), penWidth, onFail);
+        prepare(g, 0, new Rect(area), widthPx, onFail);
         return true;
     }
 
-    private void prepare(final int g, final int attempt, final Rect area, final int penWidth, final Runnable onFail) {
+    private void prepare(final int g, final int attempt, final Rect area, final float widthPx, final Runnable onFail) {
         if (g != generation || !enabled) return;
-        boolean ready;
-        try {
-            ready = host.isAttachedToWindow() && host.getWidth() > 0
-                    && call("getPureWriteBitmap", new Class<?>[0]) != null;
-        } catch (Throwable e) {
-            fail("getPureWriteBitmap", e);
-            ready = false;
-        }
-        if (!ready) {
+        if (!(host.isAttachedToWindow() && host.hasWindowFocus() && host.getWidth() > 0)) {
             if (attempt < READY_ATTEMPTS) {
                 host.postDelayed(new Runnable() {
                     public void run() {
-                        prepare(g, attempt + 1, area, penWidth, onFail);
+                        prepare(g, attempt + 1, area, widthPx, onFail);
                     }
                 }, 50);
             } else {
-                if (status.startsWith("Firmware pen: starting")) status = "Firmware pen: write bitmap never became ready";
+                status = "Firmware pen: the window never had focus";
                 disable();
                 onFail.run();
             }
             return;
         }
         try {
+            StringBuilder d = new StringBuilder();
+            call("setPWEnabled", new Class<?>[]{boolean.class}, false);
+            call("setDrawEventListener", new Class<?>[]{listenerType()}, drawListener);
+            call("setPenType", new Class<?>[]{int.class}, 2);
+            Object before = call("getPenStdWidth", new Class<?>[0]);
+            call("setPenStdWidth", new Class<?>[]{float.class}, widthPx);
+            Object after = call("getPenStdWidth", new Class<?>[0]);
+            d.append("width ").append(before).append("→").append(after);
+            Object color = call("setPenColor", new Class<?>[]{int.class}, Color.BLACK);
+            d.append(", colour ").append(color instanceof Number ? Integer.toHexString(((Number) color).intValue()) : color);
             call("rmAllWritableRects", new Class<?>[0]);
-            call("addWritableRects", new Class<?>[]{java.util.List.class}, Collections.singletonList(area));
-            // A transparent write bitmap: the firmware's wet ink shows over the web page.
-            Bitmap blank = Bitmap.createBitmap(host.getWidth(), host.getHeight(), Bitmap.Config.ARGB_8888);
-            call("clearContent", new Class<?>[]{Rect.class, boolean.class, boolean.class}, null, true, true);
-            call("setPWBitmap", new Class<?>[]{Bitmap.class, Rect.class, Rect.class, boolean.class},
-                    blank, null, null, true);
+            Object accepted = call("addWritableRects", new Class<?>[]{java.util.List.class},
+                    Collections.singletonList(area));
+            d.append(", area ").append(area.toShortString()).append(" accepted ").append(accepted);
             call("setPWBitmapInVisible", new Class<?>[]{boolean.class}, false);
-            call("setPenType", new Class<?>[]{int.class}, 1);
-            call("setPenSettingWidth", new Class<?>[]{int.class}, penWidth);
-            call("setPenColor", new Class<?>[]{int.class}, Color.BLACK);
-            call("invalidateHost", new Class<?>[]{Rect.class}, (Object) null);
-            status = "Firmware pen: on (" + controller.getClass().getName() + ", ready after "
-                    + (attempt * 50) + " ms, width " + penWidth + ")";
+            call("setLockUIWhenWriting", new Class<?>[]{boolean.class}, false);
+            try {
+                View.class.getMethod("resetEinkUpdateMode").invoke(host);
+                d.append(", eink mode reset");
+            } catch (Throwable e) {
+                d.append(", eink mode reset failed (").append(e.getClass().getSimpleName()).append(')');
+            }
+            call("setPWEnabled", new Class<?>[]{boolean.class}, true);
+            Object bitmap = call("getPureWriteBitmap", new Class<?>[0]);
+            d.append(", write bitmap ").append(bitmap == null ? "none" : "yes");
+            int[] at = new int[2];
+            host.getLocationOnScreen(at);
+            d.append(", view at ").append(at[0]).append(',').append(at[1]).append(' ')
+                    .append(host.getWidth()).append('x').append(host.getHeight())
+                    .append(", rotation ").append(host.getDisplay() == null ? "?" : host.getDisplay().getRotation());
+            diag = d.toString();
+            status = "Firmware pen: on (" + controller.getClass().getName() + ")";
         } catch (Throwable e) {
             fail("setup", e);
             disable();
@@ -161,10 +185,20 @@ final class FirmwarePen {
         try {
             call("setPWEnabled", new Class<?>[]{boolean.class}, false);
             call("setPWBitmapInVisible", new Class<?>[]{boolean.class}, true);
-            call("invalidateHost", new Class<?>[]{Rect.class}, (Object) null);
             if (was && status.startsWith("Firmware pen: on")) status = "Firmware pen: off";
         } catch (Throwable e) {
             fail("disable", e);
+        }
+    }
+
+    private static Class<?> listenerType() throws ClassNotFoundException {
+        return Class.forName("android.view.EinkPWInterface$PWDrawEventWithPoint");
+    }
+
+    private void count(String name) {
+        synchronized (callbacks) {
+            Integer n = callbacks.get(name);
+            callbacks.put(name, n == null ? 1 : n + 1);
         }
     }
 
@@ -174,15 +208,11 @@ final class FirmwarePen {
         Object c = get.invoke(host);
         if (c == null) throw new IllegalStateException("no PW controller for this view");
         controller = c;
-        Class<?> listener = Class.forName("android.view.EinkPWInterface$PWDrawEventWithPoint");
-        drawListener = Proxy.newProxyInstance(host.getClass().getClassLoader(), new Class<?>[]{listener},
+        drawListener = Proxy.newProxyInstance(host.getClass().getClassLoader(), new Class<?>[]{listenerType()},
                 new InvocationHandler() {
                     public Object invoke(Object proxy, Method m, Object[] args) {
-                        if (m.getDeclaringClass() == Object.class) {
-                            if (m.getName().equals("hashCode")) return System.identityHashCode(proxy);
-                            if (m.getName().equals("equals")) return proxy == args[0];
-                            return "SketcherPW";
-                        }
+                        if (m.getDeclaringClass() == Object.class) return objectMethod(proxy, m, args, "SketcherPW");
+                        count(m.getName());
                         // Stroke end: remember where the firmware drew, to clear just that later.
                         if ("onTouchDrawEnd".equals(m.getName()) && args != null && args.length >= 2
                                 && args[1] instanceof Rect) {
@@ -191,10 +221,38 @@ final class FirmwarePen {
                                 drawEnds++;
                             }
                         }
-                        return null; // the stroke itself reaches us as MotionEvents
+                        return null;
                     }
                 });
-        call("setDrawEventListener", new Class<?>[]{listener}, drawListener);
+        call("setDrawEventListener", new Class<?>[]{listenerType()}, drawListener);
+        try {
+            Class<?> touchType = Class.forName("android.view.EinkPWInterface$PWTouchEventListener");
+            touchListener = Proxy.newProxyInstance(host.getClass().getClassLoader(), new Class<?>[]{touchType},
+                    new InvocationHandler() {
+                        public Object invoke(Object proxy, Method m, Object[] args) {
+                            if (m.getDeclaringClass() == Object.class) return objectMethod(proxy, m, args, "SketcherPWTouch");
+                            count(m.getName());
+                            if ("onPwTouchEvent".equals(m.getName()) && args != null && args.length > 0
+                                    && args[0] instanceof MotionEvent) {
+                                sink.firmwareTouch(MotionEvent.obtain((MotionEvent) args[0]));
+                            }
+                            return null;
+                        }
+                    });
+            call("setPWTouchEventListener", new Class<?>[]{touchType}, touchListener);
+        } catch (Throwable e) {
+            fail("touch listener", e);
+        }
+        call("setDrawObjectPaintAntiAlias", new Class<?>[]{int.class}, 0);
+        call("setOneWordDelayMs", new Class<?>[]{int.class}, 0);
+        call("disablePenErase", new Class<?>[]{boolean.class}, false);
+        call("enableTouchDispatch", new Class<?>[]{int.class}, 1); // MotionEvents still reach the view
+    }
+
+    private static Object objectMethod(Object proxy, Method m, Object[] args, String name) {
+        if (m.getName().equals("hashCode")) return System.identityHashCode(proxy);
+        if (m.getName().equals("equals")) return proxy == args[0];
+        return name;
     }
 
     private Object call(String name, Class<?>[] sig, Object... args) throws Exception {
