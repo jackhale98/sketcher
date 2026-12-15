@@ -254,17 +254,26 @@ function emptyResult(studyId: string, message: string): StudyResult {
   };
 }
 
+/**
+ * Measurements a study reads: a sweep reads the ones chosen when it was set up; a motion reads
+ * every measurement in the document (pins added later included).
+ */
+export function studyMeasurementIds(doc: ProjectDocument, study: Study): string[] {
+  return study.kind === 'motion' ? doc.measurements.map((m) => m.id) : study.measurementIds;
+}
+
 /** Evaluate a study's measurements at each solved frame (probes, minimum clearance, failures). */
 function probe(doc: ProjectDocument, study: Study, r: StudyResult): StudyResult {
-  r.probes = new Map(study.measurementIds.map((id) => [id, []]));
+  const ids = studyMeasurementIds(doc, study);
+  r.probes = new Map(ids.map((id) => [id, []]));
   r.frames.forEach((frame, i) => {
     if (!frame) {
-      for (const id of study.measurementIds)
+      for (const id of ids)
         r.probes.get(id)!.push({ id, broken: false, reason: 'unsolved sample', scalar: null, status: null });
       return;
     }
     const d = withPoses(doc, frame);
-    for (const id of study.measurementIds) {
+    for (const id of ids) {
       const m = d.measurements.find((x) => x.id === id);
       if (!m) continue;
       const e = evaluateMeasurement(d, m);

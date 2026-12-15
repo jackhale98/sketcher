@@ -4,6 +4,8 @@
     formatLength,
     isApproximate,
     metresToUnit,
+    unitToMetres,
+    studyMeasurementIds,
     type Evaluated,
   } from '@mechsketch/app-core';
   import type { Measurement } from '@mechsketch/schema';
@@ -20,12 +22,55 @@
   const L = (m: number) => formatLength(m, u, { approximate: approx });
   const coordText = (v: number) => (r?.coordinate === 'angle' ? formatAngle(v, u) : L(v));
   const n = $derived(r?.params.length ?? 0);
+  const noun = $derived(study?.kind === 'motion' ? 'motion' : 'sweep');
+
+  // Play: step through the samples in a loop (step mode stays available everywhere).
+  let playing = $state(false);
+  $effect(() => {
+    if (!playing || !r || n < 2) return;
+    const id = setInterval(
+      () => editor.setStudyIndex(editor.studyIndex + 1 >= n ? 0 : editor.studyIndex + 1),
+      60,
+    );
+    return () => clearInterval(id);
+  });
+  $effect(() => {
+    if (!editor.activeStudyId) playing = false;
+  });
+
+  // Motion range: the driver's law in display units (degrees or the length unit).
+  const driver = $derived(
+    study?.kind === 'motion' ? editor.doc.model.drivers.find((d) => d.id === study.driverIds[0]) : undefined,
+  );
+  const angleDriven = $derived(driver?.coordinate === 'angle');
+  const toShow = (v: number) =>
+    String(
+      +(angleDriven ? (v * 180) / Math.PI : metresToUnit(v, u.length)).toFixed(
+        angleDriven ? 1 : u.lengthPrecision,
+      ),
+    );
+  const toSI = (v: number) => (angleDriven ? (v * Math.PI) / 180 : unitToMetres(v, u.length));
+  let from = $state('');
+  let to = $state('');
+  let steps = $state('');
+  $effect(() => {
+    if (driver?.law.kind === 'linear' && study) {
+      from = toShow(driver.law.start);
+      to = toShow(driver.law.end);
+      steps = String(study.steps);
+    }
+  });
+  function applyRange(e: SubmitEvent) {
+    e.preventDefault();
+    const num = (x: string) => Number(x.replace(',', '.'));
+    if (study) editor.setMotionRange(study.id, toSI(num(from)), toSI(num(to)), num(steps));
+  }
   // Solver codes per sample: 0 valid, 1 solved but a joint is outside its range, 2 not solved.
   const limitSteps = $derived((r?.codes ?? []).flatMap((c, i) => (c === 1 ? [i] : [])));
   const here = $derived(r?.codes[editor.studyIndex] ?? 0);
 
   const measurements = $derived(
-    (study?.measurementIds ?? [])
+    (study ? studyMeasurementIds(editor.doc, study) : [])
       .map((id) => editor.doc.measurements.find((m) => m.id === id))
       .filter((m): m is Measurement => !!m),
   );
@@ -85,17 +130,21 @@
 </script>
 
 {#if r && study}
-  <section class="panel" aria-label="Sweep {study.name}" data-testid="study-panel">
+  <section
+    class="panel"
+    aria-label="{noun === 'motion' ? 'Motion' : 'Sweep'} {study.name}"
+    data-testid="study-panel"
+  >
     <header>
       <h2>{study.name}</h2>
-      <button class="icon" onclick={() => editor.closeStudy()} aria-label="Close sweep">
+      <button class="icon" onclick={() => editor.closeStudy()} aria-label="Close {noun}">
         <Icon name="close" size={18} />
       </button>
     </header>
     {#if r.message}
       <p class="msg" role="status">{r.message}</p>
     {:else}
-      <div class="step" role="group" aria-label="Step through the sweep">
+      <div class="step" role="group" aria-label="Step through the {noun}">
         <button
           class="icon"
           onclick={() => editor.setStudyIndex(editor.studyIndex - 1)}
@@ -112,7 +161,7 @@
           step="1"
           value={editor.studyIndex}
           oninput={(e) => editor.setStudyIndex(Number((e.currentTarget as HTMLInputElement).value))}
-          aria-label="Sweep step"
+          aria-label="{noun === 'motion' ? 'Motion' : 'Sweep'} step"
           data-testid="study-slider"
         />
         <button
@@ -124,10 +173,32 @@
         >
           <Icon name="next" size={18} />
         </button>
+        <button
+          class="icon"
+          onclick={() => (playing = !playing)}
+          aria-label={playing ? 'Pause' : 'Play'}
+          aria-pressed={playing}
+          data-testid="study-play"
+        >
+          <Icon name={playing ? 'pause' : 'play'} size={18} />
+        </button>
         <span class="num pos" data-testid="study-position">
           {editor.studyIndex + 1}/{n} · {coordText(r.coords[editor.studyIndex] ?? 0)}
         </span>
       </div>
+      {#if driver}
+        <form class="range" onsubmit={applyRange} aria-label="Motion range">
+          <label>
+            From <input class="num" inputmode="decimal" bind:value={from} data-testid="motion-from" />
+          </label>
+          <label>to <input class="num" inputmode="decimal" bind:value={to} data-testid="motion-to" /></label>
+          <span class="unit">{angleDriven ? '°' : u.length}</span>
+          <label>
+            Steps <input class="num" inputmode="numeric" bind:value={steps} data-testid="motion-steps" />
+          </label>
+          <button type="submit" data-testid="motion-apply">Apply</button>
+        </form>
+      {/if}
       {#if here === 2}
         <p class="summary bad" role="status" data-testid="study-step-state">Not solved at this step.</p>
       {:else if here === 1}
@@ -189,11 +260,15 @@
             xLabel={(x) => `${Number(x.toFixed(1))}${r.coordinate === 'angle' ? '°' : ` ${u.length}`}`}
             yLabel={(y) => `${Number(y.toFixed(2))}${isAngle(plotted) ? '°' : ''}`}
             onpick={(i) => editor.setStudyIndex(i)}
-            label="{plotted.name} across the sweep"
+            label="{plotted.name} across the {noun}"
           />
         {/if}
       {:else}
-        <p class="msg">This sweep reads no measurements. Pin some (Measure tool) and run a new sweep.</p>
+        <p class="msg">
+          This {noun} reads no measurements. Pin some (Measure tool){noun === 'sweep'
+            ? ' and run a new sweep'
+            : '; new ones are read automatically'}.
+        </p>
       {/if}
     {/if}
   </section>
@@ -296,5 +371,27 @@
   }
   .msg {
     color: var(--ink-2);
+  }
+  .range {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 6px 0;
+    font-size: var(--text-sm);
+    color: var(--ink-2);
+  }
+  .range input {
+    width: 64px;
+    min-height: 36px;
+    padding: 0 6px;
+    font-size: 16px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+  }
+  .range button {
+    min-height: 36px;
   }
 </style>

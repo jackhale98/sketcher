@@ -147,7 +147,7 @@ test('M2 exit flow: draw → calibrate → group → pin → move → sweep → 
   expect(after.studies).toEqual(before.studies);
   await page.getByTestId('open-panel').click();
   await expect(page.getByTestId('drawer')).toContainText('25.0 mm ✓');
-  await page.getByRole('tab', { name: 'Sweeps' }).click();
+  await page.getByRole('tab', { name: 'Studies' }).click();
   await page
     .getByTestId('drawer')
     .getByRole('button', { name: /^Part 2 slide 1/ })

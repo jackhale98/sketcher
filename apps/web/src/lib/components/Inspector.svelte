@@ -6,6 +6,7 @@
     isApproximate,
     metresToUnit,
     unitToMetres,
+    isDrivable,
     jointLabel,
     mechanismJointsOf,
   } from '@mechsketch/app-core';
@@ -337,8 +338,23 @@
           {#if joints.length}
             <ul>
               {#each joints as j (j.id)}
+                {@const driver = editor.doc.model.drivers.find((x) => x.jointId === j.id)}
+                {@const motion = driver && editor.doc.studies.find((st) => st.driverIds.includes(driver.id))}
                 <li>
                   <span>{jointLabel(editor.doc, j, b.id)}</span>
+                  {#if motion}
+                    <button
+                      class="mini"
+                      onclick={() => editor.openStudy(motion.id)}
+                      data-testid="open-motion"
+                    >
+                      Driven ▸
+                    </button>
+                  {:else if isDrivable(j)}
+                    <button class="mini" onclick={() => editor.driveJoint(j.id)} data-testid="drive-joint">
+                      Drive
+                    </button>
+                  {/if}
                   <button
                     class="icon"
                     onclick={() => editor.deleteJoint(j.id)}
@@ -650,8 +666,16 @@
   .joints li {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 6px;
+    min-height: 36px;
+  }
+  .joints li > span {
+    flex: 1;
+  }
+  .mini {
     min-height: 32px;
+    padding: 0 10px;
+    font-size: var(--text-sm);
   }
   .actions {
     display: flex;

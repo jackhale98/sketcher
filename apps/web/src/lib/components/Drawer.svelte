@@ -12,7 +12,7 @@
 
   const tabs: { id: PanelTab; label: string }[] = [
     { id: 'measurements', label: 'Measurements' },
-    { id: 'studies', label: 'Sweeps' },
+    { id: 'studies', label: 'Studies' },
     { id: 'images', label: 'Images' },
   ];
 
@@ -87,8 +87,8 @@
     {:else if editor.panel === 'studies'}
       {#if d.studies.length === 0}
         <p class="empty">
-          No sweeps yet. Select a part and choose Sweep… to slide it, rotate it, or move it along a drawn
-          path.
+          No sweeps or motions yet. Select a part and choose Sweep… to slide it, rotate it or move it along a
+          drawn path; or Drive one of its joints to run the mechanism.
         </p>
       {:else}
         <ul>
@@ -100,7 +100,9 @@
                 onclick={() => editor.openStudy(st.id)}
               >
                 <span class="name">{st.name}</span>
-                <span class="val num">{st.steps + 1} steps</span>
+                <span class="val num">
+                  {st.kind === 'motion' ? 'Motion' : 'Sweep'} · {st.steps + 1} steps
+                </span>
               </button>
               <button class="icon" onclick={() => editor.deleteStudy(st.id)} aria-label="Delete {st.name}">
                 <Icon name="trash" size={16} />

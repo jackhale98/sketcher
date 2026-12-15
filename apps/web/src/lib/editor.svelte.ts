@@ -24,6 +24,8 @@ import {
   InputRouter,
   makePartCommand,
   MeasureTool,
+  createDriveCommand,
+  motionRangeCommand,
   JointTool,
   groundPartCommand,
   newUnderlay,
@@ -386,6 +388,26 @@ export class Editor {
     } catch (e) {
       this.notice = describeError(e);
     }
+  }
+
+  /** Drive a joint: a driver from its current coordinate and a motion study, opened. */
+  driveJoint(jointId: string): void {
+    const r = createDriveCommand(this.doc, { jointId });
+    if (typeof r === 'string') {
+      this.notice = r;
+      return;
+    }
+    if (this.execute(r.command, 'Drive joint')) this.openStudy(r.studyId);
+  }
+
+  /** Change a motion's range (radians or metres) and steps. */
+  setMotionRange(studyId: string, from: number, to: number, steps: number): boolean {
+    const cmd = motionRangeCommand(this.doc, studyId, { from, to, steps });
+    if (typeof cmd === 'string') {
+      this.notice = cmd;
+      return false;
+    }
+    return this.execute(cmd, 'Change motion range');
   }
 
   /** Delete a mechanism joint (and any driver on it, with its studies). */

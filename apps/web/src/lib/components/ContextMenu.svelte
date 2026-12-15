@@ -3,7 +3,15 @@
    * Desktop right-click menu. On empty canvas: tools and measure modes, plus sheet actions. On
    * a line or part: what applies to it. Keyboard: arrows move, Enter activates, Escape closes.
    */
-  import { MEASURE_MODES, pathRefFor, type MeasureMode, type ToolName } from '@mechsketch/app-core';
+  import {
+    isDrivable,
+    jointLabel,
+    MEASURE_MODES,
+    mechanismJointsOf,
+    pathRefFor,
+    type MeasureMode,
+    type ToolName,
+  } from '@mechsketch/app-core';
   import type { PathRef } from '@mechsketch/schema';
   import { tick } from 'svelte';
   import type { Editor } from '../editor.svelte.ts';
@@ -56,6 +64,12 @@
             { label: 'Sweep…', run: () => onsweep(t.id) },
             { label: 'Set pivot', run: () => editor.pickPivot(t.id) },
             { label: 'Fix to ground', run: () => editor.groundPart(t.id) },
+            ...mechanismJointsOf(editor.doc, t.id)
+              .filter((j) => isDrivable(j) && !editor.doc.model.drivers.some((d) => d.jointId === j.id))
+              .map((j) => ({
+                label: `Drive: ${jointLabel(editor.doc, j, t.id)}`,
+                run: () => editor.driveJoint(j.id),
+              })),
             { label: 'Ungroup', run: () => editor.dissolvePart(t.id) },
             { label: 'Delete part', danger: true, run: () => editor.deleteSelection() },
           ],

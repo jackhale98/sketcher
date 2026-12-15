@@ -299,3 +299,57 @@ describe('select tool with a mechanism', () => {
     expect(calls.at(-1)).toBe('end false');
   });
 });
+
+describe('drivers and motion', () => {
+  it('Drive a pinned crank: a mechanism driver and a motion study; the range can be edited in one step', async () => {
+    const { createDriveCommand, isDrivable, motionRangeCommand } = await import('../src/mechanism.ts');
+    const { d, ids } = parts([seg(0, 0, 0.03, 0.01)]);
+    const pin = pinJointCommand(d, {
+      kind: 'revolute',
+      a: d.model.groundBodyId,
+      b: ids[0]!,
+      at: { x: 0, y: 0 },
+    });
+    const d1 = applyCommand(d, pin.command).doc;
+    const j = d1.model.joints[0]!;
+    expect(isDrivable(j)).toBe(true);
+    const drive = createDriveCommand(d1, { jointId: j.id });
+    if (typeof drive === 'string') throw new Error(drive);
+    const d2 = applyCommand(d1, drive.command).doc;
+    expectValid(d2);
+    expect(d2.model.drivers[0]).toMatchObject({ jointId: j.id, coordinate: 'angle', purpose: 'mechanism' });
+    expect(d2.studies[0]).toMatchObject({ kind: 'motion', steps: 72 });
+    expect(createDriveCommand(d2, { jointId: j.id })).toMatch(/already driven/);
+    const cmd = motionRangeCommand(d2, drive.studyId, { from: 0, to: Math.PI, steps: 18 });
+    if (typeof cmd === 'string') throw new Error(cmd);
+    const d3 = applyCommand(d2, cmd).doc;
+    expect(d3.model.drivers[0]!.law).toEqual({ kind: 'linear', start: 0, end: Math.PI });
+    expect(d3.studies[0]!.steps).toBe(18);
+    expect(motionRangeCommand(d2, drive.studyId, { from: 1, to: 1, steps: 4 })).toMatch(/two different ends/);
+    expect(isDrivable({ ...j, kind: 'fixed', relativeAngle: 0 } as Joint)).toBe(false);
+  });
+});
+
+describe('what a study reads', () => {
+  it('a motion reads every measurement (later ones too); a sweep reads the ones chosen', async () => {
+    const { studyMeasurementIds } = await import('../src/study.ts');
+    const d = docWith([], []);
+    const m = {
+      kind: 'position' as const,
+      id: ulid(),
+      name: 'P',
+      point: { kind: 'world' as const, x: 0, y: 0 },
+    };
+    const withM = applyCommand(d, { type: 'add', measurements: [m] }).doc;
+    const base = {
+      id: ulid(),
+      name: 'x',
+      driverIds: [ulid()] as [string],
+      range: [0, 1] as [number, number],
+      steps: 4,
+      onInvalid: 'continue' as const,
+    };
+    expect(studyMeasurementIds(withM, { ...base, kind: 'motion', measurementIds: [] })).toEqual([m.id]);
+    expect(studyMeasurementIds(withM, { ...base, kind: 'sweep', measurementIds: [] })).toEqual([]);
+  });
+});

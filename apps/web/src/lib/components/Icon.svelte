@@ -23,6 +23,7 @@
     part: 'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8',
     image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h0.01',
     play: 'M8 5l11 7-11 7z',
+    pause: 'M8 5v14M16 5v14',
     prev: 'M15 6l-6 6 6 6',
     next: 'M9 6l6 6-6 6',
   } as const;

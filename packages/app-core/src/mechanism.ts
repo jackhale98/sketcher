@@ -414,3 +414,33 @@ export function createDriveCommand(
   };
   return { command: { type: 'add', drivers: [driver], studies: [study] }, studyId: study.id };
 }
+
+/** Joints a driver can attach to (they have a coordinate). */
+export function isDrivable(j: Joint): boolean {
+  return j.kind !== 'fixed' && j.kind !== 'gear';
+}
+
+/**
+ * Change a motion study's range (from/to in the driven coordinate: radians or metres) and step
+ * count, as one command on its driver and the study.
+ */
+export function motionRangeCommand(
+  doc: ProjectDocument,
+  studyId: string,
+  spec: { from: number; to: number; steps: number },
+): Command | string {
+  const study = doc.studies.find((s) => s.id === studyId);
+  const driver = study && doc.model.drivers.find((d) => d.id === study.driverIds[0]);
+  if (!study || !driver) return 'That motion no longer exists.';
+  if (![spec.from, spec.to].every(Number.isFinite) || spec.from === spec.to)
+    return 'The motion needs a range with two different ends.';
+  const steps = Math.round(spec.steps);
+  if (!(steps >= 1 && steps <= 2000)) return 'Steps must be between 1 and 2000.';
+  return {
+    type: 'replace',
+    items: {
+      drivers: [{ ...driver, law: { kind: 'linear', start: spec.from, end: spec.to } }],
+      studies: [{ ...study, steps }],
+    },
+  };
+}
