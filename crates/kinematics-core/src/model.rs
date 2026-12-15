@@ -198,6 +198,23 @@ pub struct GearDef {
     pub theta_b0: f64,
 }
 
+/// Rack and pinion (ADR-014): the pinion (body A) turning by `Δθ` moves the rack (body B) by
+/// `r·Δθ` along the ground-frame direction `axis_angle`:
+/// `r(θ_A − θ_A0) − u·(r_B − r_B0) = 0`, `u = R(θ_g)(cos α, sin α)`; angles, `α` and `r_B0` are
+/// in the ground frame.
+/// MVP: the pinion is pinned to ground and the rack slides on ground without turning.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RackPinionDef {
+    pub id: String,
+    pub body_a: String,
+    pub body_b: String,
+    pub radius: f64,
+    pub axis_angle: f64,
+    pub theta_a0: f64,
+    pub origin_b0: [f64; 2],
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum JointDef {
@@ -207,6 +224,7 @@ pub enum JointDef {
     PinInSlot(PinInSlotDef),
     Gear(GearDef),
     PinOnPath(PinOnPathDef),
+    RackPinion(RackPinionDef),
 }
 
 impl JointDef {
@@ -218,6 +236,7 @@ impl JointDef {
             JointDef::PinInSlot(j) => &j.id,
             JointDef::Gear(j) => &j.id,
             JointDef::PinOnPath(j) => &j.id,
+            JointDef::RackPinion(j) => &j.id,
         }
     }
 
@@ -229,6 +248,7 @@ impl JointDef {
             JointDef::PinInSlot(j) => (&j.body_a, &j.body_b),
             JointDef::Gear(j) => (&j.body_a, &j.body_b),
             JointDef::PinOnPath(j) => (&j.body_a, &j.body_b),
+            JointDef::RackPinion(j) => (&j.body_a, &j.body_b),
         }
     }
 }
@@ -328,6 +348,15 @@ pub(crate) enum CConstraint {
     },
     /// `q[col] − rhs = 0` (drives a path coordinate).
     CoordEq { col: usize, rhs: Rhs },
+    /// `r(θ_A − θ_g − θ_A0) − u·(r_B − r_B0) = 0` (rack and pinion; `u`, `r_B0` in world terms).
+    Rack {
+        a: BodyIdx,
+        b: BodyIdx,
+        r: f64,
+        u: [f64; 2],
+        ta0: f64,
+        o0: [f64; 2],
+    },
     /// `r_A(θ_A − θ_A0) + sign·r_B(θ_B − θ_B0) = 0`.
     Gear {
         a: BodyIdx,
@@ -467,7 +496,10 @@ impl Builder {
         let kinds: &[RowKind] = match &c {
             CConstraint::Coincident { .. } | CConstraint::PathPoint { .. } => &[RowKind::Length, RowKind::Length],
             CConstraint::RelAngle { .. } | CConstraint::PathAngle { .. } => &[RowKind::Angle],
-            CConstraint::LineProj { .. } | CConstraint::Gear { .. } | CConstraint::CoordEq { .. } => &[RowKind::Length],
+            CConstraint::LineProj { .. }
+            | CConstraint::Gear { .. }
+            | CConstraint::Rack { .. }
+            | CConstraint::CoordEq { .. } => &[RowKind::Length],
         };
         for k in kinds {
             self.row_kinds.push(*k);
@@ -526,6 +558,7 @@ impl CompiledModel {
         };
         let mut extent: f64 = 0.0;
         let mut gears: Vec<(String, BodyIdx, BodyIdx)> = Vec::new();
+        let mut racks: Vec<(String, BodyIdx, BodyIdx)> = Vec::new();
         let n_body_coords = initial_q.len();
         let mut paths: Vec<Path> = Vec::new();
         let mut path_cols: Vec<(usize, usize)> = Vec::new();
@@ -698,6 +731,36 @@ impl CompiledModel {
                     );
                     gears.push((id.to_string(), a, bi));
                 }
+                JointDef::RackPinion(g) => {
+                    let vals = [g.radius, g.axis_angle, g.theta_a0, g.origin_b0[0], g.origin_b0[1]];
+                    if vals.iter().any(|v| !v.is_finite()) || g.radius <= 0.0 {
+                        return invalid(format!(
+                            "joint '{id}' needs a positive finite radius and finite reference values"
+                        ));
+                    }
+                    extent = extent.max(g.radius);
+                    // Direction and reference point are given in the ground frame.
+                    let gp = model.ground.pose;
+                    let tg = gp.theta;
+                    let al = g.axis_angle + tg;
+                    let (c, sn) = (tg.cos(), tg.sin());
+                    let o0 = [
+                        gp.x + c * g.origin_b0[0] - sn * g.origin_b0[1],
+                        gp.y + sn * g.origin_b0[0] + c * g.origin_b0[1],
+                    ];
+                    b.push(
+                        owner,
+                        CConstraint::Rack {
+                            a,
+                            b: bi,
+                            r: g.radius,
+                            u: [al.cos(), al.sin()],
+                            ta0: g.theta_a0,
+                            o0,
+                        },
+                    );
+                    racks.push((id.to_string(), a, bi));
+                }
                 JointDef::PinOnPath(p) => {
                     if !finite2(p.pin) || !p.relative_angle.is_finite() {
                         return invalid(format!("joint '{id}' has a non-finite value"));
@@ -788,6 +851,32 @@ impl CompiledModel {
                         "gear '{gid}': each gear body must be pinned to ground by a revolute"
                     ));
                 }
+            }
+        }
+        // Rack and pinion (MVP): the pinion turns on a ground pin; the rack slides on ground.
+        for (rid, ra, rb) in &racks {
+            let joined = |body: &BodyIdx, prismatic: bool| {
+                *body == BodyIdx::Ground
+                    || model.joints.iter().any(|j| {
+                        let (x, y) = match j {
+                            JointDef::Revolute(r) if !prismatic => (&r.body_a, &r.body_b),
+                            JointDef::Prismatic(p) if prismatic => (&p.body_a, &p.body_b),
+                            _ => return false,
+                        };
+                        let (x, y) = (index.get(x).copied(), index.get(y).copied());
+                        (x == Some(*body) && y == Some(BodyIdx::Ground))
+                            || (y == Some(*body) && x == Some(BodyIdx::Ground))
+                    })
+            };
+            if !joined(ra, false) {
+                return invalid(format!(
+                    "rack '{rid}': the pinion must be pinned to ground by a revolute"
+                ));
+            }
+            if !joined(rb, true) {
+                return invalid(format!(
+                    "rack '{rid}': the rack must slide on ground (a prismatic joint)"
+                ));
             }
         }
         let n_joint_rows = b.row_kinds.len();

@@ -158,6 +158,33 @@ export function buildSolverModel(doc: ProjectDocument, opts: { studyId?: string 
         }
         break;
       }
+      case 'belt':
+        // A belt is the gear equation without the mesh: open turns both pulleys the same way
+        // (the internal-mesh sign), crossed turns them opposite ways (external).
+        sj = {
+          kind: 'gear',
+          id: j.id,
+          bodyA: a.id,
+          bodyB: b.id,
+          radiusA: j.radiusA,
+          radiusB: j.radiusB,
+          mesh: j.crossed ? 'external' : 'internal',
+          thetaA0: j.thetaA0,
+          thetaB0: j.thetaB0,
+        };
+        break;
+      case 'rackPinion':
+        sj = {
+          kind: 'rackPinion',
+          id: j.id,
+          bodyA: a.id,
+          bodyB: b.id,
+          radius: j.radius,
+          axisAngle: j.axisAngle,
+          thetaA0: j.thetaA0,
+          originB0: [j.originB0.x, j.originB0.y],
+        };
+        break;
       case 'gear':
         sj = {
           kind: 'gear',
@@ -314,7 +341,12 @@ export function jointCoordinate(doc: ProjectDocument, j: Joint): number | null {
 export function jointWorldPoint(doc: ProjectDocument, j: Joint): { x: number; y: number } | null {
   const b = bodyById(doc, j.bodyB);
   if (!b) return null;
-  const id = j.kind === 'pinInSlot' || j.kind === 'pinOnPath' ? j.pin : j.kind === 'gear' ? null : j.pointB;
+  const id =
+    j.kind === 'pinInSlot' || j.kind === 'pinOnPath'
+      ? j.pin
+      : j.kind === 'gear' || j.kind === 'belt' || j.kind === 'rackPinion'
+        ? null
+        : j.pointB;
   if (id === null) return { x: b.pose.x, y: b.pose.y };
   const p = refPoint(b, id);
   return p ? bodyPointToWorld(b.pose, p[0], p[1]) : null;
@@ -402,8 +434,8 @@ export function createDriveCommand(
 ): { command: Command; studyId: string } | string {
   const j = doc.model.joints.find((x) => x.id === spec.jointId);
   if (!j) return 'That joint no longer exists.';
-  if (j.kind === 'fixed' || j.kind === 'gear')
-    return 'Fixed joints and gear meshes cannot be driven; drive one of the gear axles.';
+  if (!isDrivable(j))
+    return 'Welds, gear meshes, belts and racks cannot be driven; drive one of the axles or the rack’s slider.';
   if (doc.model.drivers.some((d) => d.jointId === j.id)) return 'This joint is already driven.';
   const now = jointCoordinate(doc, j);
   if (now === null) return 'This joint’s points are missing.';
@@ -443,7 +475,7 @@ export function createDriveCommand(
 
 /** Joints a driver can attach to (they have a coordinate). */
 export function isDrivable(j: Joint): boolean {
-  return j.kind !== 'fixed' && j.kind !== 'gear';
+  return j.kind !== 'fixed' && j.kind !== 'gear' && j.kind !== 'belt' && j.kind !== 'rackPinion';
 }
 
 /**

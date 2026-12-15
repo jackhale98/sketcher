@@ -492,3 +492,91 @@ fn sampling_drives_through_a_path_corner_with_fixed_orientation() {
         );
     }
 }
+
+/// ADR-014: rack and pinion. Driving the pinion by Δθ moves the rack r·Δθ along the rack's line;
+/// a joint row with the pinion off the ground, or the rack not sliding on it, is refused.
+#[test]
+fn rack_and_pinion_moves_the_rack_r_times_the_turn() {
+    use kinematics_core::{DriverCoordinate, DriverDef, PrismaticDef, RackPinionDef};
+    let r = 0.02;
+    let ang = 0.3f64; // rack line direction
+    let model = |slides: bool| SolverModel {
+        ground: GroundDef {
+            id: "g".into(),
+            pose: Pose2::default(),
+            geometry: vec![],
+        },
+        bodies: vec![
+            BodyDef {
+                id: "p".into(),
+                pose: Pose2::default(),
+                geometry: vec![],
+            },
+            BodyDef {
+                id: "r".into(),
+                pose: Pose2 {
+                    x: 0.005,
+                    y: -0.02,
+                    theta: 0.0,
+                },
+                geometry: vec![],
+            },
+        ],
+        joints: [
+            vec![JointDef::Revolute(RevoluteDef {
+                id: "axle".into(),
+                body_a: "g".into(),
+                body_b: "p".into(),
+                point_a: [0.0, 0.0],
+                point_b: [0.0, 0.0],
+                limits: None,
+            })],
+            if slides {
+                vec![JointDef::Prismatic(PrismaticDef {
+                    id: "guide".into(),
+                    body_a: "g".into(),
+                    body_b: "r".into(),
+                    point_a: [0.005, -0.02],
+                    point_b: [0.0, 0.0],
+                    axis_angle: ang,
+                    relative_angle: 0.0,
+                    limits: None,
+                })]
+            } else {
+                vec![]
+            },
+            vec![JointDef::RackPinion(RackPinionDef {
+                id: "mesh".into(),
+                body_a: "p".into(),
+                body_b: "r".into(),
+                radius: r,
+                axis_angle: ang,
+                theta_a0: 0.0,
+                origin_b0: [0.005, -0.02],
+            })],
+        ]
+        .concat(),
+        drivers: vec![DriverDef {
+            id: "d".into(),
+            joint_id: "axle".into(),
+            coordinate: DriverCoordinate::Angle,
+        }],
+        characteristic_length: Some(0.05),
+    };
+    assert!(CompiledModel::compile(&model(false)).is_err());
+    let m = CompiledModel::compile(&model(true)).unwrap();
+    let mut q = vec![0.0, 0.0, 0.0, 0.005, -0.02, 0.0];
+    for k in 1..=20 {
+        let t = -1.0 + 0.1 * k as f64;
+        let s = solve_pose(&m, &[t], &q, &SolveOptions::default()).unwrap();
+        assert!(s.status.converged, "{:?}", s.status.message);
+        q = s.q.clone();
+        let along = (q[3] - 0.005) * ang.cos() + (q[4] + 0.02) * ang.sin();
+        assert!(
+            (along - r * t).abs() < 1e-9,
+            "t {t}: rack moved {along}, expected {}",
+            r * t
+        );
+        assert!(q[5].abs() < 1e-12, "the rack does not turn");
+    }
+}

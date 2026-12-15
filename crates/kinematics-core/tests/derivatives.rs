@@ -4,8 +4,8 @@
 use kinematics_core::constraints::{eval_gamma, eval_jacobian, eval_joint_coords, eval_residual, world_point};
 use kinematics_core::{
     BodyDef, CompiledModel, DriverCoordinate, DriverDef, FixedDef, GearDef, GearMesh, GroundDef, JointDef, PathDef,
-    PathOrientation, PathSeg, PinInSlotDef, PinOnPathDef, Pose2, PrismaticDef, RangeLimit, RevoluteDef, SolveOptions,
-    SolverError, SolverModel, accelerations, velocities,
+    PathOrientation, PathSeg, PinInSlotDef, PinOnPathDef, Pose2, PrismaticDef, RackPinionDef, RangeLimit, RevoluteDef,
+    SolveOptions, SolverError, SolverModel, accelerations, velocities,
 };
 use proptest::prelude::*;
 
@@ -199,6 +199,16 @@ fn kitchen_sink(ground: Pose2) -> SolverModel {
                 PathOrientation::Free,
                 0.0,
             ),
+            // Rack and pinion (ADR-014): pinion a (pinned to ground), rack c (slides on ground).
+            JointDef::RackPinion(RackPinionDef {
+                id: "ac".into(),
+                body_a: "a".into(),
+                body_b: "c".into(),
+                radius: 0.025,
+                axis_angle: 0.7,
+                theta_a0: 0.2,
+                origin_b0: [0.01, -0.03],
+            }),
         ],
         drivers: vec![
             drv("d-ga", "ga", DriverCoordinate::Angle),

@@ -325,6 +325,38 @@ pub enum Joint {
         #[serde(rename = "thetaB0")]
         theta_b0: f64,
     },
+    #[serde(rename_all = "camelCase")]
+    Belt {
+        #[serde(flatten)]
+        common: JointCommon,
+        radius_a: f64,
+        radius_b: f64,
+        crossed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style: Option<BeltStyle>,
+        #[serde(rename = "thetaA0")]
+        theta_a0: f64,
+        #[serde(rename = "thetaB0")]
+        theta_b0: f64,
+    },
+    #[serde(rename_all = "camelCase")]
+    RackPinion {
+        #[serde(flatten)]
+        common: JointCommon,
+        radius: f64,
+        axis_angle: f64,
+        #[serde(rename = "thetaA0")]
+        theta_a0: f64,
+        #[serde(rename = "originB0")]
+        origin_b0: Vec2,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BeltStyle {
+    Belt,
+    Chain,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

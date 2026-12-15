@@ -542,6 +542,12 @@
         },
         {
           "$ref": "#/$defs/PinOnPathJoint"
+        },
+        {
+          "$ref": "#/$defs/BeltJoint"
+        },
+        {
+          "$ref": "#/$defs/RackPinionJoint"
         }
       ]
     },
@@ -732,6 +738,68 @@
         },
         "thetaB0": {
           "$ref": "#/$defs/Angle"
+        }
+      }
+    },
+    "BeltJoint": {
+      "description": "Belt or chain between two pulleys on fixed axes (ADR-014): r_A(θ_A − θ_A0) − r_B(θ_B − θ_B0) = 0 for an open belt (both turn the same way), + for a crossed one. Both pulley bodies must be pinned to ground by revolutes (MVP). `style` only changes how it is drawn.",
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/JointCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "radiusA", "radiusB", "crossed", "thetaA0", "thetaB0"],
+      "properties": {
+        "kind": {
+          "const": "belt"
+        },
+        "radiusA": {
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "radiusB": {
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "crossed": {
+          "type": "boolean"
+        },
+        "style": {
+          "enum": ["belt", "chain"]
+        },
+        "thetaA0": {
+          "$ref": "#/$defs/Angle"
+        },
+        "thetaB0": {
+          "$ref": "#/$defs/Angle"
+        }
+      }
+    },
+    "RackPinionJoint": {
+      "description": "Rack and pinion (ADR-014): the pinion (bodyA) turning by Δθ moves the rack (bodyB) by radius·Δθ along axisAngle (ground frame): radius(θ_A − θ_A0) − u·(p_B − originB0) = 0, u = (cos axisAngle, sin axisAngle), p_B the rack body's origin. The pinion must be pinned to ground and the rack slide on ground (MVP).",
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/JointCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "radius", "axisAngle", "thetaA0", "originB0"],
+      "properties": {
+        "kind": {
+          "const": "rackPinion"
+        },
+        "radius": {
+          "$ref": "#/$defs/PositiveLength"
+        },
+        "axisAngle": {
+          "$ref": "#/$defs/Angle"
+        },
+        "thetaA0": {
+          "$ref": "#/$defs/Angle"
+        },
+        "originB0": {
+          "$ref": "#/$defs/Vec2"
         }
       }
     },

@@ -5,9 +5,12 @@ import { applyCommand } from '../src/commands.ts';
 import { bodyPointToWorld, type Point } from '../src/coords.ts';
 import { ulid } from '../src/ids.ts';
 import {
+  beltJointCommand,
   gearJointCommand,
+  rackJointCommand,
   groundPartCommand,
   JointError,
+  jointLabel,
   pinJointCommand,
   sliderJointCommand,
   slotJointCommand,
@@ -627,5 +630,104 @@ describe('three links meeting at one point (owner feedback: hand-drawn six-bar)'
     expectValid(ctx.doc);
     // The real solver sees one compound pin: three links, two pin joints.
     expect(buildSolverModel(ctx.doc).model.joints).toHaveLength(2);
+  });
+});
+
+describe('belts and racks (ADR-014)', () => {
+  it('an open belt turns both pulleys the same way; crossed, opposite ways; unpinned pulleys get axles', () => {
+    const { d, ids } = parts([circle(0, 0, 0.02), circle(0.1, 0, 0.01)]);
+    const [a, b] = d.sketch.primitives;
+    const open = applyCommand(
+      d,
+      beltJointCommand(d, { circleA: a!.id, circleB: b!.id, crossed: false }).command,
+    ).doc;
+    expectValid(open);
+    const js = added(d, open);
+    expect(js.map((j) => j.kind)).toEqual(['revolute', 'revolute', 'belt']);
+    expect(js[2]).toMatchObject({
+      radiusA: 0.02,
+      radiusB: 0.01,
+      crossed: false,
+      bodyA: ids[0],
+      bodyB: ids[1],
+    });
+    const m = buildSolverModel(open);
+    expect(m.issues).toEqual([]);
+    // Open belt: the internal-mesh (same direction) gear equation in the solver.
+    expect(m.model.joints.at(-1)).toMatchObject({
+      kind: 'gear',
+      mesh: 'internal',
+      radiusA: 0.02,
+      radiusB: 0.01,
+    });
+    const crossed = applyCommand(
+      d,
+      beltJointCommand(d, { circleA: a!.id, circleB: b!.id, crossed: true, style: 'chain' }).command,
+    ).doc;
+    expect(buildSolverModel(crossed).model.joints.at(-1)).toMatchObject({ kind: 'gear', mesh: 'external' });
+    expect(jointLabel(crossed, crossed.model.joints.at(-1)!, ids[0]!)).toBe('Chain to Part 2');
+    // Overlapping pulleys cannot carry a crossed belt.
+    const { d: close } = parts([circle(0, 0, 0.02), circle(0.03, 0, 0.02)]);
+    expect(() =>
+      beltJointCommand(close, {
+        circleA: close.sketch.primitives[0]!.id,
+        circleB: close.sketch.primitives[1]!.id,
+        crossed: true,
+      }),
+    ).toThrow(/apart/);
+  });
+
+  it('rack and pinion: pinion pinned, rack set sliding along its line, the direction from the contact side', () => {
+    // Pinion r = 20 mm at the origin; rack pitch line along y = −20 mm (below the pinion).
+    const { d, ids } = parts([circle(0, 0, 0.02), seg(-0.06, -0.02, 0.06, -0.02)]);
+    const [c, line] = d.sketch.primitives;
+    const d2 = applyCommand(d, rackJointCommand(d, { circle: c!.id, rackLine: line!.id }).command).doc;
+    expectValid(d2);
+    const js = added(d, d2);
+    expect(js.map((j) => j.kind)).toEqual(['revolute', 'prismatic', 'rackPinion']);
+    const rp = js[2]!;
+    if (rp.kind !== 'rackPinion') throw new Error();
+    // Below the centre, a counter-clockwise turn moves the contact point (and the rack) +x.
+    expect(rp.axisAngle).toBeCloseTo(0, 12);
+    expect(rp.radius).toBeCloseTo(0.02, 12);
+    expect(rp.bodyA).toBe(ids[0]);
+    expect(rp.bodyB).toBe(ids[1]);
+    expect(buildSolverModel(d2).issues).toEqual([]);
+    expect(jointLabel(d2, rp, ids[0]!)).toBe('Pinion for rack Part 2');
+    // Above the pinion the rack runs the other way.
+    const { d: up } = parts([circle(0, 0, 0.02), seg(-0.06, 0.02, 0.06, 0.02)]);
+    const r2 = added(
+      up,
+      applyCommand(
+        up,
+        rackJointCommand(up, { circle: up.sketch.primitives[0]!.id, rackLine: up.sketch.primitives[1]!.id })
+          .command,
+      ).doc,
+    ).at(-1)!;
+    if (r2.kind !== 'rackPinion') throw new Error();
+    expect(Math.cos(r2.axisAngle)).toBeCloseTo(-1, 12);
+    // A line that misses the pitch circle is refused with distances.
+    const { d: off } = parts([circle(0, 0, 0.02), seg(-0.06, -0.03, 0.06, -0.03)]);
+    expect(() =>
+      rackJointCommand(off, { circle: off.sketch.primitives[0]!.id, rackLine: off.sketch.primitives[1]!.id }),
+    ).toThrow(/30\.0 mm from the centre; it needs 20\.0 mm/);
+  });
+
+  it('the Joint tool builds a crossed belt and a rack in two taps each', () => {
+    const { d } = parts([circle(0, 0, 0.02), circle(0.1, 0, 0.01)]);
+    const ctx = fakeCtx(d);
+    const belt = new JointTool('crossed');
+    belt.up(ctx, at(0.02, 0), 'up');
+    nextPointer();
+    belt.up(ctx, at(0.11, 0), 'up');
+    expect(ctx.commits.map((c) => c.label)).toEqual(['Add crossed belt']);
+    expect(ctx.doc.model.joints.at(-1)).toMatchObject({ kind: 'belt', crossed: true });
+    const { d: rd } = parts([circle(0, 0, 0.02), seg(-0.06, -0.02, 0.06, -0.02)]);
+    const rctx = fakeCtx(rd);
+    const rack = new JointTool('rack');
+    rack.up(rctx, at(0, 0.02), 'up');
+    nextPointer();
+    rack.up(rctx, at(0.04, -0.02), 'up');
+    expect(rctx.commits.map((c) => c.label)).toEqual(['Add rack and pinion']);
   });
 });

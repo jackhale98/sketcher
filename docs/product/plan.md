@@ -151,6 +151,7 @@ The data model should leave room for future additions, but none of them may dela
 - Grounding.
 - Revolute, prismatic, fixed and pin-in-slot joints.
 - Gear-pair relation (fixed-axis gears for the MVP).
+- Belt/chain and rack-and-pinion relations (fixed axes, rack sliding on ground; ADR-014).
 - Rotary and linear drivers.
 - Range limits on slots, sliders and revolute joints.
 - Degrees-of-freedom and constraint status display.
@@ -431,7 +432,7 @@ interface SketchModel {
 interface MechanismModel {
   groundBodyId: Id;
   bodies: Body[];
-  joints: Joint[];              // revolute | prismatic | fixed | pinInSlot | gear
+  joints: Joint[];              // revolute | prismatic | fixed | pinInSlot | gear | pinOnPath | belt | rackPinion
   drivers: Driver[];
 }
 

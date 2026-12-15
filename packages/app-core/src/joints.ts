@@ -21,7 +21,8 @@ export class JointError extends Error {
   }
 }
 
-export type JointMode = 'pin' | 'weld' | 'ground' | 'slider' | 'slot' | 'curved' | 'gear';
+export type JointMode =
+  'pin' | 'weld' | 'ground' | 'slider' | 'slot' | 'curved' | 'gear' | 'belt' | 'crossed' | 'rack';
 
 export const JOINT_MODES: readonly { mode: JointMode; label: string; steps: string[] }[] = [
   { mode: 'pin', label: 'Pin', steps: ['Tap where two parts pin together (or a part and the ground)'] },
@@ -53,6 +54,21 @@ export const JOINT_MODES: readonly { mode: JointMode; label: string; steps: stri
     mode: 'gear',
     label: 'Gears',
     steps: ["Tap the first gear's pitch circle", "Tap the second gear's pitch circle"],
+  },
+  {
+    mode: 'belt',
+    label: 'Belt',
+    steps: ['Tap the first pulley (a circle)', 'Tap the second pulley: they turn the same way'],
+  },
+  {
+    mode: 'crossed',
+    label: 'Crossed belt',
+    steps: ['Tap the first pulley (a circle)', 'Tap the second pulley: they turn opposite ways'],
+  },
+  {
+    mode: 'rack',
+    label: 'Rack',
+    steps: ["Tap the pinion's pitch circle", "Tap the rack's pitch line (a straight line on another part)"],
   },
 ];
 
@@ -280,6 +296,184 @@ export function curvedSlotJointCommand(
 /** Relative tolerance for deciding that two pitch circles touch. */
 const MESH_TOL = 0.05;
 
+/** A pitch circle on its own part, in world terms. */
+function wheel(
+  doc: ProjectDocument,
+  circleId: string,
+  what: string,
+): { id: string; r: number; centre: Point } {
+  const c = doc.sketch.primitives.find((p) => p.id === circleId);
+  if (!c || c.kind !== 'circle')
+    throw new JointError(`Tap each ${what} (a circle drawn with the Circle tool).`);
+  if (!c.ownerBodyId) throw new JointError(`Group each ${what} into its own part first (Make part).`);
+  const o = body(doc, c.ownerBodyId);
+  return { id: c.ownerBodyId, r: c.radius, centre: bodyPointToWorld(o.pose, c.center.x, c.center.y) };
+}
+
+/** Is a part pinned to the ground by a mechanism pin? */
+function pinnedToGround(doc: ProjectDocument, id: string): boolean {
+  const g = doc.model.groundBodyId;
+  return doc.model.joints.some(
+    (j) =>
+      j.kind === 'revolute' &&
+      j.purpose === 'mechanism' &&
+      [j.bodyA, j.bodyB].includes(g) &&
+      [j.bodyA, j.bodyB].includes(id),
+  );
+}
+
+/** Axle pins (to ground, at each wheel's centre) for the wheels not pinned yet. */
+function axlePins(doc: ProjectDocument, wheels: { id: string; centre: Point }[], name: string) {
+  const g = doc.model.groundBodyId;
+  const pins = wheels.filter(
+    (c, i) => !pinnedToGround(doc, c.id) && wheels.findIndex((w) => w.id === c.id) === i,
+  );
+  const { ids, command } = withPoints(
+    doc,
+    pins.flatMap((c) => [
+      { bodyId: g, at: c.centre, name },
+      { bodyId: c.id, at: c.centre, name },
+    ]),
+  );
+  const joints: Joint[] = pins.map((c, i) => ({
+    kind: 'revolute',
+    id: ulid(),
+    bodyA: g,
+    bodyB: c.id,
+    purpose: 'mechanism',
+    pointA: ids[2 * i]!,
+    pointB: ids[2 * i + 1]!,
+  }));
+  return { command, joints };
+}
+
+/**
+ * Belt or chain between two pulleys, each a circle on its own part (ADR-014). Open: both turn
+ * the same way; crossed: opposite ways. Speeds are in inverse ratio to the radii. Pulleys not yet
+ * pinned to the ground are pinned at their centres in the same step (MVP: fixed axes).
+ */
+export function beltJointCommand(
+  doc: ProjectDocument,
+  spec: { circleA: string; circleB: string; crossed: boolean; style?: 'belt' | 'chain' },
+): JointResult {
+  const a = wheel(doc, spec.circleA, 'pulley');
+  const b = wheel(doc, spec.circleB, 'pulley');
+  distinct(a.id, b.id);
+  const d = Math.hypot(b.centre.x - a.centre.x, b.centre.y - a.centre.y);
+  const need = spec.crossed ? a.r + b.r : Math.abs(a.r - b.r);
+  if (d <= need)
+    throw new JointError(
+      spec.crossed
+        ? 'A crossed belt needs the pulleys apart, not overlapping.'
+        : 'An open belt needs one pulley outside the other.',
+    );
+  const ground = body(doc, doc.model.groundBodyId);
+  const { command, joints } = axlePins(doc, [a, b], 'Pulley axle');
+  joints.push({
+    kind: 'belt',
+    id: ulid(),
+    bodyA: a.id,
+    bodyB: b.id,
+    purpose: 'mechanism',
+    radiusA: a.r,
+    radiusB: b.r,
+    crossed: spec.crossed,
+    ...(spec.style ? { style: spec.style } : {}),
+    thetaA0: body(doc, a.id).pose.theta - ground.pose.theta,
+    thetaB0: body(doc, b.id).pose.theta - ground.pose.theta,
+  });
+  return finish(command, joints);
+}
+
+/**
+ * Rack and pinion (ADR-014): the pinion is a pitch circle on its own part, the rack a straight
+ * pitch line on another part, touching the circle. The pinion is pinned to the ground at its
+ * centre and the rack set sliding on the ground along its line, if they are not already, in the
+ * same step. Turning the pinion by Δθ moves the rack r·Δθ.
+ */
+export function rackJointCommand(
+  doc: ProjectDocument,
+  spec: { circle: string; rackLine: string },
+): JointResult {
+  const p = wheel(doc, spec.circle, 'pinion');
+  const line = doc.sketch.primitives.find((x) => x.id === spec.rackLine);
+  if (!line || line.kind !== 'segment') throw new JointError("Tap the rack's pitch line (a straight line).");
+  if (!line.ownerBodyId) throw new JointError('Make the rack a part first (Make part), so it can slide.');
+  const rack = line.ownerBodyId;
+  distinct(p.id, rack);
+  const { a, b } = segmentWorld(doc, line);
+  const foot = project(p.centre, a, b).at;
+  const gap = Math.hypot(foot.x - p.centre.x, foot.y - p.centre.y);
+  if (Math.abs(gap - p.r) > MESH_TOL * p.r)
+    throw new JointError(
+      `The rack's line does not touch the pinion's pitch circle (it is ${(gap * 1000).toFixed(1)} mm from the centre; it needs ${(p.r * 1000).toFixed(1)} mm).`,
+    );
+  const g = doc.model.groundBodyId;
+  const ground = body(doc, g);
+  const R = body(doc, rack);
+  const sliding = doc.model.joints.some(
+    (j) =>
+      j.kind === 'prismatic' &&
+      j.purpose === 'mechanism' &&
+      [j.bodyA, j.bodyB].includes(g) &&
+      [j.bodyA, j.bodyB].includes(rack),
+  );
+  const axle = !pinnedToGround(doc, p.id);
+  const { ids, command } = withPoints(doc, [
+    ...(axle
+      ? [
+          { bodyId: g, at: p.centre, name: 'Pinion axle' },
+          { bodyId: p.id, at: p.centre, name: 'Pinion axle' },
+        ]
+      : []),
+    ...(sliding
+      ? []
+      : [
+          { bodyId: g, at: foot, name: 'Rack guide' },
+          { bodyId: rack, at: foot, name: 'Rack guide' },
+        ]),
+  ]);
+  const joints: Joint[] = [];
+  let k = 0;
+  if (axle)
+    joints.push({
+      kind: 'revolute',
+      id: ulid(),
+      bodyA: g,
+      bodyB: p.id,
+      purpose: 'mechanism',
+      pointA: ids[k++]!,
+      pointB: ids[k++]!,
+    });
+  const lineAngle = Math.atan2(b.y - a.y, b.x - a.x);
+  if (!sliding)
+    joints.push({
+      kind: 'prismatic',
+      id: ulid(),
+      bodyA: g,
+      bodyB: rack,
+      purpose: 'mechanism',
+      pointA: ids[k++]!,
+      pointB: ids[k++]!,
+      axisAngle: lineAngle - ground.pose.theta,
+    });
+  // The pitch point moves at r·ω along the tangent: for a counter-clockwise turn, n rotated +90°.
+  const nx = gap > 0 ? (foot.x - p.centre.x) / gap : Math.sin(lineAngle);
+  const ny = gap > 0 ? (foot.y - p.centre.y) / gap : -Math.cos(lineAngle);
+  joints.push({
+    kind: 'rackPinion',
+    id: ulid(),
+    bodyA: p.id,
+    bodyB: rack,
+    purpose: 'mechanism',
+    radius: p.r,
+    axisAngle: Math.atan2(nx, -ny) - ground.pose.theta,
+    thetaA0: body(doc, p.id).pose.theta - ground.pose.theta,
+    originB0: worldToLocal(ground.pose, { x: R.pose.x, y: R.pose.y }),
+  });
+  return finish(command, joints);
+}
+
 /**
  * Gear pair from two pitch circles, each on its own part. Circles that touch from outside mesh
  * externally; one inside the other, internally. A gear part not yet pinned to the ground is
@@ -289,15 +483,8 @@ export function gearJointCommand(
   doc: ProjectDocument,
   spec: { circleA: string; circleB: string },
 ): JointResult {
-  const circles = [spec.circleA, spec.circleB].map((id) => {
-    const c = doc.sketch.primitives.find((p) => p.id === id);
-    if (!c || c.kind !== 'circle')
-      throw new JointError("Tap each gear's pitch circle (a circle drawn with the Circle tool).");
-    if (!c.ownerBodyId) throw new JointError('Group each gear into its own part first (Make part).');
-    const o = body(doc, c.ownerBodyId);
-    return { id: c.ownerBodyId, r: c.radius, centre: bodyPointToWorld(o.pose, c.center.x, c.center.y) };
-  });
-  const [ga, gb] = circles as [(typeof circles)[0], (typeof circles)[0]];
+  const ga = wheel(doc, spec.circleA, "gear's pitch circle");
+  const gb = wheel(doc, spec.circleB, "gear's pitch circle");
   distinct(ga.id, gb.id);
   const d = Math.hypot(gb.centre.x - ga.centre.x, gb.centre.y - ga.centre.y);
   const tol = MESH_TOL * Math.min(ga.r, gb.r);
@@ -311,33 +498,8 @@ export function gearJointCommand(
     throw new JointError(
       `The pitch circles do not touch (centres ${(d * 1000).toFixed(1)} mm apart; they need ${((ga.r + gb.r) * 1000).toFixed(1)} mm to mesh outside, or ${(Math.abs(ga.r - gb.r) * 1000).toFixed(1)} mm inside).`,
     );
-  const g = doc.model.groundBodyId;
-  const ground = body(doc, g);
-  const pinned = (id: string) =>
-    doc.model.joints.some(
-      (j) =>
-        j.kind === 'revolute' &&
-        j.purpose === 'mechanism' &&
-        [j.bodyA, j.bodyB].includes(g) &&
-        [j.bodyA, j.bodyB].includes(id),
-    );
-  const pins = circles.filter((c) => !pinned(c.id));
-  const { ids, command } = withPoints(
-    doc,
-    pins.flatMap((c) => [
-      { bodyId: g, at: c.centre, name: 'Gear axle' },
-      { bodyId: c.id, at: c.centre, name: 'Gear axle' },
-    ]),
-  );
-  const joints: Joint[] = pins.map((c, i) => ({
-    kind: 'revolute',
-    id: ulid(),
-    bodyA: g,
-    bodyB: c.id,
-    purpose: 'mechanism',
-    pointA: ids[2 * i]!,
-    pointB: ids[2 * i + 1]!,
-  }));
+  const ground = body(doc, doc.model.groundBodyId);
+  const { command, joints } = axlePins(doc, [ga, gb], 'Gear axle');
   joints.push({
     kind: 'gear',
     id: ulid(),
@@ -379,6 +541,10 @@ export function jointLabel(doc: ProjectDocument, j: Joint, from: string): string
       return j.bodyB === from ? `Follows a path on ${name}` : `Path for ${name}`;
     case 'gear':
       return `Gear mesh with ${name}`;
+    case 'belt':
+      return `${j.style === 'chain' ? 'Chain' : j.crossed ? 'Crossed belt' : 'Belt'} to ${name}`;
+    case 'rackPinion':
+      return j.bodyA === from ? `Pinion for rack ${name}` : `Rack on pinion ${name}`;
   }
 }
 
@@ -393,7 +559,8 @@ export function jointLimitsCommand(
 ): Command {
   const j = doc.model.joints.find((x) => x.id === jointId);
   if (!j) throw new JointError('That joint no longer exists.');
-  if (j.kind === 'fixed' || j.kind === 'gear') throw new JointError('This joint has no coordinate to limit.');
+  if (j.kind === 'fixed' || j.kind === 'gear' || j.kind === 'belt' || j.kind === 'rackPinion')
+    throw new JointError('This joint has no coordinate to limit.');
   const min = limits?.min;
   const max = limits?.max;
   if ((min !== undefined && !Number.isFinite(min)) || (max !== undefined && !Number.isFinite(max)))

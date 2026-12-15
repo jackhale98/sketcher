@@ -1,0 +1,250 @@
+{
+  "schemaVersion": 1,
+  "id": "01M9WV7JMGC7T56H9B578AW39D",
+  "title": "Belt and rack",
+  "createdAt": "2026-12-15T12:35:55.662Z",
+  "modifiedAt": "2026-12-15T12:35:55.666Z",
+  "units": {
+    "length": "mm",
+    "lengthPrecision": 1,
+    "angle": "deg",
+    "anglePrecision": 1
+  },
+  "scale": {
+    "status": "uncalibrated",
+    "nominalMetresPerCssPx": 0.00025
+  },
+  "sketch": {
+    "strokes": [],
+    "primitives": [
+      {
+        "kind": "circle",
+        "id": "01JFM8Q7ZX0000000000000B01",
+        "center": {
+          "x": 0,
+          "y": 0
+        },
+        "radius": 0.04,
+        "ownerBodyId": "01M9WV7JMH8GHAQYT1PQRQVK6T"
+      },
+      {
+        "kind": "circle",
+        "id": "01JFM8Q7ZX0000000000000B02",
+        "center": {
+          "x": 0,
+          "y": 0
+        },
+        "radius": 0.016,
+        "ownerBodyId": "01M9WV7JMH8GHAQYT1PQRQVK6V"
+      },
+      {
+        "kind": "circle",
+        "id": "01JFM8Q7ZX0000000000000B03",
+        "center": {
+          "x": 0,
+          "y": 0
+        },
+        "radius": 0.025,
+        "ownerBodyId": "01M9WV7JMH8GHAQYT1PQRQVK6W"
+      },
+      {
+        "kind": "segment",
+        "id": "01JFM8Q7ZX0000000000000B04",
+        "start": {
+          "x": -0.1,
+          "y": 0
+        },
+        "end": {
+          "x": 0.1,
+          "y": 0
+        },
+        "ownerBodyId": "01M9WV7JMH8GHAQYT1PQRQVK6X"
+      }
+    ]
+  },
+  "model": {
+    "groundBodyId": "01M9WV7JMFCJ0YA2J6WHFJWF4C",
+    "bodies": [
+      {
+        "id": "01M9WV7JMFCJ0YA2J6WHFJWF4C",
+        "name": "Ground",
+        "pose": {
+          "x": 0,
+          "y": 0,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01M9WV7JMH8GHAQYT1PQRQVK6Y",
+            "name": "Pulley axle",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "id": "01M9WV7JMH8GHAQYT1PQRQVK70",
+            "name": "Pulley axle",
+            "x": 0.15,
+            "y": 0
+          },
+          {
+            "id": "01M9WV7JMJ64JW854WAAZBS52N",
+            "name": "Pinion axle",
+            "x": 0,
+            "y": -0.12
+          },
+          {
+            "id": "01M9WV7JMJ64JW854WAAZBS52Q",
+            "name": "Rack guide",
+            "x": 0,
+            "y": -0.145
+          }
+        ]
+      },
+      {
+        "id": "01M9WV7JMH8GHAQYT1PQRQVK6T",
+        "name": "Part 1",
+        "pose": {
+          "x": 0,
+          "y": 0,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01M9WV7JMH8GHAQYT1PQRQVK6Z",
+            "name": "Pulley axle",
+            "x": 0,
+            "y": 0
+          }
+        ]
+      },
+      {
+        "id": "01M9WV7JMH8GHAQYT1PQRQVK6V",
+        "name": "Part 2",
+        "pose": {
+          "x": 0.15,
+          "y": 0,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01M9WV7JMH8GHAQYT1PQRQVK71",
+            "name": "Pulley axle",
+            "x": 0,
+            "y": 0
+          }
+        ]
+      },
+      {
+        "id": "01M9WV7JMH8GHAQYT1PQRQVK6W",
+        "name": "Part 3",
+        "pose": {
+          "x": 0,
+          "y": -0.12,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01M9WV7JMJ64JW854WAAZBS52P",
+            "name": "Pinion axle",
+            "x": 0,
+            "y": 0
+          }
+        ]
+      },
+      {
+        "id": "01M9WV7JMH8GHAQYT1PQRQVK6X",
+        "name": "Part 4",
+        "pose": {
+          "x": 0,
+          "y": -0.145,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01M9WV7JMJ64JW854WAAZBS52R",
+            "name": "Rack guide",
+            "x": 0,
+            "y": 0
+          }
+        ]
+      }
+    ],
+    "joints": [
+      {
+        "kind": "revolute",
+        "id": "01M9WV7JMH8GHAQYT1PQRQVK72",
+        "bodyA": "01M9WV7JMFCJ0YA2J6WHFJWF4C",
+        "bodyB": "01M9WV7JMH8GHAQYT1PQRQVK6T",
+        "purpose": "mechanism",
+        "pointA": "01M9WV7JMH8GHAQYT1PQRQVK6Y",
+        "pointB": "01M9WV7JMH8GHAQYT1PQRQVK6Z"
+      },
+      {
+        "kind": "revolute",
+        "id": "01M9WV7JMH8GHAQYT1PQRQVK73",
+        "bodyA": "01M9WV7JMFCJ0YA2J6WHFJWF4C",
+        "bodyB": "01M9WV7JMH8GHAQYT1PQRQVK6V",
+        "purpose": "mechanism",
+        "pointA": "01M9WV7JMH8GHAQYT1PQRQVK70",
+        "pointB": "01M9WV7JMH8GHAQYT1PQRQVK71"
+      },
+      {
+        "kind": "belt",
+        "id": "01M9WV7JMH8GHAQYT1PQRQVK74",
+        "bodyA": "01M9WV7JMH8GHAQYT1PQRQVK6T",
+        "bodyB": "01M9WV7JMH8GHAQYT1PQRQVK6V",
+        "purpose": "mechanism",
+        "radiusA": 0.04,
+        "radiusB": 0.016,
+        "crossed": false,
+        "style": "chain",
+        "thetaA0": 0,
+        "thetaB0": 0
+      },
+      {
+        "kind": "revolute",
+        "id": "01M9WV7JMJ64JW854WAAZBS52S",
+        "bodyA": "01M9WV7JMFCJ0YA2J6WHFJWF4C",
+        "bodyB": "01M9WV7JMH8GHAQYT1PQRQVK6W",
+        "purpose": "mechanism",
+        "pointA": "01M9WV7JMJ64JW854WAAZBS52N",
+        "pointB": "01M9WV7JMJ64JW854WAAZBS52P"
+      },
+      {
+        "kind": "prismatic",
+        "id": "01M9WV7JMJ64JW854WAAZBS52T",
+        "bodyA": "01M9WV7JMFCJ0YA2J6WHFJWF4C",
+        "bodyB": "01M9WV7JMH8GHAQYT1PQRQVK6X",
+        "purpose": "mechanism",
+        "pointA": "01M9WV7JMJ64JW854WAAZBS52Q",
+        "pointB": "01M9WV7JMJ64JW854WAAZBS52R",
+        "axisAngle": 0
+      },
+      {
+        "kind": "rackPinion",
+        "id": "01M9WV7JMJ64JW854WAAZBS52V",
+        "bodyA": "01M9WV7JMH8GHAQYT1PQRQVK6W",
+        "bodyB": "01M9WV7JMH8GHAQYT1PQRQVK6X",
+        "purpose": "mechanism",
+        "radius": 0.025,
+        "axisAngle": 0,
+        "thetaA0": 0,
+        "originB0": {
+          "x": 0,
+          "y": -0.145
+        }
+      }
+    ],
+    "drivers": []
+  },
+  "measurements": [],
+  "studies": [],
+  "underlays": [],
+  "view": {
+    "center": {
+      "x": 0,
+      "y": 0
+    },
+    "zoom": 1
+  }
+}

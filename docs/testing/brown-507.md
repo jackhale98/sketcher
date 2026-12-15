@@ -73,3 +73,7 @@ turbines) and 3-D movements (bevel gears, universal joints, screws) are out of t
 4. **One-sided contact**: cam and follower held by a spring, then intermittent engagement (Geneva,
    ratchet). Large: needs contact and switching in the solver. About 100 movements, including most
    clocks.
+
+## Update (M5, ADR-014)
+
+Belts/chains and rack and pinion were added. The bench now also checks No. 1 and 2 (open and crossed belts: speed ratio and direction) and No. 113 (rack and pinion, driven from either side), against closed form, exactly.

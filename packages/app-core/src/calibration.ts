@@ -20,7 +20,7 @@ import { SAMPLE_STRIDE, strokeChord } from '@mechsketch/sketch';
 import type { DocumentParts, ViewHint } from './commands.ts';
 import type { Point } from './coords.ts';
 import { bodyPointToWorld } from './coords.ts';
-import { worldEntity, worldToLocal } from './bodies.ts';
+import { bodyById, worldEntity, worldToLocal } from './bodies.ts';
 import { dist, scaleAbout } from './geometry.ts';
 
 export class CalibrationError extends Error {
@@ -143,10 +143,21 @@ function scaleBody(b: Body, o: Point, k: number, isGround: boolean): Body {
   };
 }
 
-function scaleJoint(j: Joint, k: number): Joint {
+function scaleJoint(j: Joint, o: Point, k: number, ground: Body): Joint {
   switch (j.kind) {
     case 'gear':
+    case 'belt':
       return { ...j, radiusA: j.radiusA * k, radiusB: j.radiusB * k };
+    case 'rackPinion':
+      // The rack's reference point is in the ground frame; it moves with the content.
+      return {
+        ...j,
+        radius: j.radius * k,
+        originB0: worldToLocal(
+          ground.pose,
+          scaleAbout(bodyPointToWorld(ground.pose, j.originB0.x, j.originB0.y), o, k),
+        ),
+      };
     case 'prismatic':
     case 'pinInSlot':
     case 'pinOnPath':
@@ -196,7 +207,7 @@ export function calibrationParts(
         bodies: doc.model.bodies.map((b) =>
           scaleBody(b, o, k, b.id === doc.model.groundBodyId),
         ) as typeof doc.model.bodies,
-        joints: doc.model.joints.map((j) => scaleJoint(j, k)),
+        joints: doc.model.joints.map((j) => scaleJoint(j, o, k, bodyById(doc, doc.model.groundBodyId)!)),
         drivers: doc.model.drivers.map((d) =>
           d.coordinate === 'displacement' && d.law.kind === 'linear'
             ? { ...d, law: { ...d.law, start: d.law.start * k, end: d.law.end * k } }

@@ -10,6 +10,7 @@
 //! | RelAngle     | 1    | `θ_B − θ_A − c`                                  | fixed, prismatic, angle driver       |
 //! | LineProj     | 1    | `W · (P_B − P_A) − c`, `W = R(θ_A) w`            | prismatic, pin-in-slot, displacement driver |
 //! | Gear         | 1    | `r_A(θ_A − θ_g − θ_A0) + σ r_B(θ_B − θ_g − θ_B0)` | gear (σ = +1 external, −1 internal; θ_g = ground) |
+//! | Rack         | 1    | `r(θ_A − θ_g − θ_A0) − u·(r_B − r_B0)`          | rack and pinion (ADR-014)            |
 //! | PathPoint    | 2    | `r_A + R(θ_A) c(s) − P_B`                        | path joint (ADR-013)                 |
 //! | PathAngle    | 1    | `θ_B − θ_A − φ(s) − c`                           | path joint, tangent orientation      |
 //! | CoordEq      | 1    | `s − u_k`                                        | path driver                          |
@@ -29,7 +30,7 @@
 //! where `γ = (Φ_q q')_q q'` collects the terms quadratic in the rates:
 //!
 //! - Coincident: `γ = −R(θ_A) p_A θ_A'² + R(θ_B) p_B θ_B'²`.
-//! - RelAngle, Gear, CoordEq: linear in `q`, so `γ = 0`.
+//! - RelAngle, Gear, Rack, CoordEq: linear in `q`, so `γ = 0`.
 //! - PathPoint: `γ = −R_A c θ_A'² + 2 B(θ_A) c' θ_A' s' + R_A c'' s'² + R_B p_B θ_B'²`.
 //! - PathAngle: `γ = −κ'(s) s'²`.
 //! - LineProj: with `D = P_B − P_A`, `D' = r_B' + B(θ_B)p_B θ_B' − r_A' − B(θ_A)p_A θ_A'`,
@@ -135,6 +136,12 @@ pub(crate) fn residual(model: &CompiledModel, q: &[f64], inputs: &[f64], phi: &m
             CConstraint::CoordEq { col, rhs } => {
                 phi[r0] = q[col] - rhs_value(rhs, inputs);
             }
+            CConstraint::Rack { a, b, r, u, ta0, o0 } => {
+                let tg = model.ground_pose.theta;
+                let (_, _, ta) = pose_of(model, q, a);
+                let (xb, yb, _) = pose_of(model, q, b);
+                phi[r0] = r * (ta - tg - ta0) - (u[0] * (xb - o0[0]) + u[1] * (yb - o0[1]));
+            }
             CConstraint::Gear {
                 a,
                 b,
@@ -235,6 +242,15 @@ pub(crate) fn jacobian(model: &CompiledModel, q: &[f64], jac: &mut DMatrix<f64>)
             CConstraint::CoordEq { col, .. } => {
                 jac[(r0, col)] += 1.0;
             }
+            CConstraint::Rack { a, b, r, u, .. } => {
+                if let BodyIdx::Moving(i) = a {
+                    jac[(r0, 3 * i + 2)] += r;
+                }
+                if let BodyIdx::Moving(i) = b {
+                    jac[(r0, 3 * i)] -= u[0];
+                    jac[(r0, 3 * i + 1)] -= u[1];
+                }
+            }
             CConstraint::Gear { a, b, ra, rb, sign, .. } => {
                 if let BodyIdx::Moving(i) = a {
                     jac[(r0, 3 * i + 2)] += ra;
@@ -279,7 +295,10 @@ pub(crate) fn gamma(model: &CompiledModel, q: &[f64], qd: &[f64], out: &mut DVec
                 out[r0] = -ra[0] * wa * wa + rb[0] * wb * wb;
                 out[r0 + 1] = -ra[1] * wa * wa + rb[1] * wb * wb;
             }
-            CConstraint::RelAngle { .. } | CConstraint::Gear { .. } | CConstraint::CoordEq { .. } => {}
+            CConstraint::RelAngle { .. }
+            | CConstraint::Gear { .. }
+            | CConstraint::Rack { .. }
+            | CConstraint::CoordEq { .. } => {}
             CConstraint::PathPoint { a, b, path, col, pb } => {
                 let (_, _, ta) = pose_of(model, q, a);
                 let (_, _, tb) = pose_of(model, q, b);

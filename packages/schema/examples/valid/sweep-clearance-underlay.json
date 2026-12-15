@@ -178,17 +178,10 @@
       "id": "01JFM8Q7ZX000000000000001N",
       "name": "Lever swing",
       "kind": "sweep",
-      "driverIds": [
-        "01JFM8Q7ZX000000000000001F"
-      ],
-      "range": [
-        0,
-        1
-      ],
+      "driverIds": ["01JFM8Q7ZX000000000000001F"],
+      "range": [0, 1],
       "steps": 48,
-      "measurementIds": [
-        "01JFM8Q7ZX000000000000001J"
-      ],
+      "measurementIds": ["01JFM8Q7ZX000000000000001J"],
       "onInvalid": "continue"
     }
   ],
@@ -231,7 +224,7 @@
         "x": 0,
         "y": 0,
         "theta": 0.01,
-        "metresPerImagePx": 5e-05
+        "metresPerImagePx": 5e-5
       },
       "opacity": 0.25,
       "locked": false,

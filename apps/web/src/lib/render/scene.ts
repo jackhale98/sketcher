@@ -33,6 +33,7 @@ function anchors(j: SolverJoint): { a: [number, number]; b: [number, number] } |
       return { a: start, b: j.pin };
     }
     case 'gear':
+    case 'rackPinion':
       return null;
   }
 }

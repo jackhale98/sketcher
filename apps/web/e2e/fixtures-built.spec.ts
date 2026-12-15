@@ -217,3 +217,48 @@ test('parallel cranks: a third crank is redundant, and the status says so', asyn
   ]);
   await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF · 1 redundant');
 });
+
+test('crossed belt between two pulleys; driving one turns the other the opposite way (ADR-014)', async ({
+  page,
+}, info) => {
+  await circle(page, [100, 300], 40);
+  await circle(page, [260, 300], 20);
+  await makePart(page, 100, 260);
+  await makePart(page, 260, 280);
+  await joint(page, 'crossed', [
+    [100, 260],
+    [260, 280],
+  ]);
+  await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+  await driveFullTurn(page, [100, 260]);
+  await runsClean(page);
+  await page.getByTestId('study-slider').fill('6');
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-built-belt.png` });
+});
+
+test('rack and pinion: pitch circle and a rack line on its own part; the rack slides (ADR-014)', async ({
+  page,
+}, info) => {
+  await circle(page, [180, 260], 40);
+  await tool(page, 'line');
+  await gesture(page, line([60, 300], [320, 300], 6), { kind: 'mouse', id: 1, alt: true });
+  await gesture(page, line([60, 316], [320, 316], 6), { kind: 'mouse', id: 1, alt: true });
+  await makePart(page, 180, 220);
+  // The rack: both lines, one part.
+  await tool(page, 'select');
+  await page.keyboard.press('Escape');
+  await gesture(page, [[90, 300]], { kind: 'mouse', id: 1 });
+  await gesture(page, [[90, 316]], { kind: 'mouse', id: 1, shift: true });
+  await details(page);
+  await page.getByTestId('make-part').click();
+  await joint(page, 'rack', [
+    [180, 220],
+    [270, 300],
+  ]);
+  await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+  await driveFullTurn(page, [180, 220]);
+  // A whole turn of a 40 px pinion runs the rack 2π·r: well past its drawn length is fine.
+  await runsClean(page);
+  await page.getByTestId('study-slider').fill('6');
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-built-rack.png` });
+});

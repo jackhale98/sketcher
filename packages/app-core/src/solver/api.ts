@@ -88,6 +88,20 @@ export type SolverJoint =
     }
   | {
       /**
+       * ADR-014: rack and pinion. r(θ_A − θ_A0) − u·(p_B − originB0) = 0, u = (cos, sin) of
+       * axisAngle in the ground frame; the pinion is pinned to ground, the rack slides on ground.
+       */
+      kind: 'rackPinion';
+      id: string;
+      bodyA: string;
+      bodyB: string;
+      radius: number;
+      axisAngle: number;
+      thetaA0: number;
+      originB0: Vec2;
+    }
+  | {
+      /**
        * ADR-013: pin (on B) follows `path` (in A's frame). Adds one solver coordinate s (m along
        * the path) after the body coordinates. Open path: ends are limits [0, L]; closed: wraps.
        * fixed: θ_B − θ_A = relativeAngle; tangent: θ_B − θ_A − φ(s) = relativeAngle; free: no

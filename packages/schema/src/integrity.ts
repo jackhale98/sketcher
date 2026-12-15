@@ -14,7 +14,7 @@ export interface IntegrityReport {
 
 const SAMPLE_STRIDE = 4;
 
-/** Coordinate each joint kind can be driven by (plan §9.2). Gear and fixed joints are not drivable. */
+/** Coordinate each joint kind can be driven by (plan §9.2). Gear, belt, rack and fixed joints are not drivable. */
 const DRIVABLE: Record<Joint['kind'], ReadonlyArray<'angle' | 'displacement'>> = {
   revolute: ['angle'],
   prismatic: ['displacement'],
@@ -22,6 +22,8 @@ const DRIVABLE: Record<Joint['kind'], ReadonlyArray<'angle' | 'displacement'>> =
   pinOnPath: ['displacement'],
   fixed: [],
   gear: [],
+  belt: [],
+  rackPinion: [],
 };
 
 /**
@@ -132,6 +134,8 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
         break;
       }
       case 'gear':
+      case 'belt':
+      case 'rackPinion':
         break;
     }
     if (j.limits?.min !== undefined && j.limits.max !== undefined && j.limits.min > j.limits.max) {

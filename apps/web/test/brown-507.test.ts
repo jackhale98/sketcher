@@ -17,7 +17,9 @@ import {
   createSolverClient,
   curvedSlotJointCommand,
   evaluateStudyWithSolver,
+  beltJointCommand,
   gearJointCommand,
+  rackJointCommand,
   groundPartCommand,
   makePartCommand,
   motionRangeCommand,
@@ -124,6 +126,18 @@ class Bench {
   }
   gears(a: Primitive, b: Primitive) {
     this.run(gearJointCommand(this.doc, { circleA: a.id, circleB: b.id }).command);
+  }
+  belt(a: Primitive, b: Primitive, crossed: boolean) {
+    this.run(beltJointCommand(this.doc, { circleA: a.id, circleB: b.id, crossed }).command);
+  }
+  rack(pinion: Primitive, line: Primitive) {
+    this.run(rackJointCommand(this.doc, { circle: pinion.id, rackLine: line.id }).command);
+  }
+  /** The slider joining a part to the ground. */
+  groundSlider(body: string) {
+    return this.doc.model.joints.find(
+      (j) => j.kind === 'prismatic' && j.bodyA === this.ground && j.bodyB === body,
+    )!.id;
   }
   /** The pin joining a part to the ground (made by gears, or by pin()). */
   groundPin(body: string) {
@@ -380,6 +394,50 @@ describe("Brown's 507: straight-line motions and drawing instruments", () => {
       const w = Math.sqrt(half ** 2 - (gap / 2) ** 2);
       expect(tip(i).x).toBeCloseTo(6 * w, 3);
     }
+  });
+});
+
+describe("Brown's 507: belts and racks (ADR-014)", () => {
+  it('1 and 2 open and crossed belts: speeds in inverse ratio to the pulleys, same or opposite way', async () => {
+    for (const crossed of [false, true]) {
+      const b = new Bench();
+      const big = circle([0, 0], 40);
+      const small = circle([150, 0], 16);
+      const driver = b.part([big]);
+      const driven = b.part([small]);
+      b.belt(big, small, crossed);
+      const r = await b.drive(b.groundPin(driver), 0, deg(180), 18);
+      allSolved(r);
+      const a = b.angle(r, driven);
+      for (const i of range(19)) expect(a(i)).toBeCloseTo((crossed ? -1 : 1) * 2.5 * r.coords[i]!, 6);
+    }
+  });
+
+  it('113 rack and pinion: the rack moves r·θ; driving the rack turns the pinion', async () => {
+    const b = new Bench();
+    const pitch = circle([0, 0], 25);
+    const rackLine = seg([-120, -25], [120, -25]);
+    const pinion = b.part([pitch]);
+    const rack = b.part([rackLine, seg([-120, -35], [120, -35])]);
+    b.rack(pitch, rackLine);
+    const r = await b.drive(b.groundPin(pinion), 0, deg(270), 27);
+    allSolved(r);
+    const x = b.track(r, rack, [0, -35]);
+    for (const i of range(28)) {
+      expect(x(i).x).toBeCloseTo(25 * r.coords[i]!, 4);
+      expect(x(i).y).toBeCloseTo(-35, 6);
+    }
+    // The other way round: drive the rack's slider, the pinion follows.
+    const b2 = new Bench();
+    const pitch2 = circle([0, 0], 25);
+    const line2 = seg([-120, -25], [120, -25]);
+    const pinion2 = b2.part([pitch2]);
+    const rack2 = b2.part([line2]);
+    b2.rack(pitch2, line2);
+    const r2 = await b2.drive(b2.groundSlider(rack2), 0, mm(60), 12);
+    allSolved(r2);
+    const t = b2.angle(r2, pinion2);
+    for (const i of range(13)) expect(t(i)).toBeCloseTo(r2.coords[i]! / mm(25), 6);
   });
 });
 

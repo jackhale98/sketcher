@@ -363,8 +363,59 @@ function drawJoints(
         break;
       }
       case 'gear':
+      case 'belt':
+      case 'rackPinion':
         break;
     }
+  }
+  // Belts and chains (ADR-014): the two straight runs between the pulleys, crossing for a
+  // crossed belt; a chain is dashed.
+  for (const j of doc.model.joints) {
+    if (j.kind !== 'belt' || j.purpose !== 'mechanism') continue;
+    const ca = axles.get(j.bodyA);
+    const cb = axles.get(j.bodyB);
+    if (!ca || !cb) continue;
+    const d = Math.hypot(cb.x - ca.x, cb.y - ca.y);
+    const c = (j.crossed ? j.radiusA + j.radiusB : j.radiusA - j.radiusB) / d;
+    if (!(d > 0) || Math.abs(c) >= 1) continue;
+    const u = { x: (cb.x - ca.x) / d, y: (cb.y - ca.y) / d };
+    const h = Math.sqrt(1 - c * c);
+    ctx.save();
+    ctx.strokeStyle = pal.ink;
+    ctx.lineWidth = 1.6;
+    if (j.style === 'chain') ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    for (const side of [1, -1]) {
+      const n = { x: c * u.x - side * h * u.y, y: c * u.y + side * h * u.x };
+      const p1 = scr({ x: ca.x + j.radiusA * n.x, y: ca.y + j.radiusA * n.y });
+      const sb = j.crossed ? -1 : 1;
+      const p2 = scr({ x: cb.x + sb * j.radiusB * n.x, y: cb.y + sb * j.radiusB * n.y });
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  // Rack and pinion: teeth where the pitch line touches the pitch circle.
+  for (const j of doc.model.joints) {
+    if (j.kind !== 'rackPinion' || j.purpose !== 'mechanism') continue;
+    const c = axles.get(j.bodyA);
+    if (!c) continue;
+    const g = doc.model.bodies.find((b) => b.id === ground)?.pose.theta ?? 0;
+    const u = { x: Math.cos(j.axisAngle + g), y: Math.sin(j.axisAngle + g) };
+    const n = { x: u.y, y: -u.x }; // from the pinion's centre towards the rack
+    const contact = scr({ x: c.x + j.radius * n.x, y: c.y + j.radius * n.y });
+    const us = { x: u.x, y: -u.y }; // screen y is down
+    const ns = { x: n.x, y: -n.y };
+    ctx.beginPath();
+    for (let k = -2; k <= 2; k++) {
+      const x = contact.x + us.x * k * 6;
+      const y = contact.y + us.y * k * 6;
+      ctx.moveTo(x - us.x * 3 + ns.x * 3, y - us.y * 3 + ns.y * 3);
+      ctx.lineTo(x - ns.x * 3, y - ns.y * 3);
+      ctx.lineTo(x + us.x * 3 + ns.x * 3, y + us.y * 3 + ns.y * 3);
+    }
+    ctx.stroke();
   }
   // Gear mesh marks: where the pitch circles touch, between the two axles.
   for (const j of doc.model.joints) {

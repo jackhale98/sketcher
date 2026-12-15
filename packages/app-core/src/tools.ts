@@ -23,6 +23,8 @@ import {
   curvedSlotJointCommand,
   groundPartCommand,
   gearJointCommand,
+  beltJointCommand,
+  rackJointCommand,
   JOINT_MODES,
   JointError,
   bodyOfGeometry,
@@ -1258,6 +1260,38 @@ export class JointTool extends BaseTool {
           }
           result = gearJointCommand(ctx.doc, { circleA: this.picks[0]!.prim!, circleB: prim.id });
           label = 'Add gears';
+          break;
+        }
+        case 'belt':
+        case 'crossed': {
+          const hit = hitTest(ctx.index, wp(p), tol);
+          const prim = hit ? ctx.doc.sketch.primitives.find((x) => x.id === hit) : undefined;
+          if (prim?.kind !== 'circle') return fail('Tap a pulley (a circle drawn with the Circle tool).');
+          if (this.picks.length === 0) {
+            this.picks = [{ at: wp(p), prim: prim.id }];
+            this.preview = { kind: 'picks', points: [wp(p)], lines: [] };
+            this.prompt = this.steps()[1]!;
+            return;
+          }
+          const crossed = this.mode === 'crossed';
+          result = beltJointCommand(ctx.doc, { circleA: this.picks[0]!.prim!, circleB: prim.id, crossed });
+          label = crossed ? 'Add crossed belt' : 'Add belt';
+          break;
+        }
+        case 'rack': {
+          const hit = hitTest(ctx.index, wp(p), tol);
+          const prim = hit ? ctx.doc.sketch.primitives.find((x) => x.id === hit) : undefined;
+          if (this.picks.length === 0) {
+            if (prim?.kind !== 'circle')
+              return fail("Tap the pinion's pitch circle (drawn with the Circle tool).");
+            this.picks = [{ at: wp(p), prim: prim.id }];
+            this.preview = { kind: 'picks', points: [wp(p)], lines: [] };
+            this.prompt = this.steps()[1]!;
+            return;
+          }
+          if (prim?.kind !== 'segment') return fail("Tap the rack's pitch line (a straight line).");
+          result = rackJointCommand(ctx.doc, { circle: this.picks[0]!.prim!, rackLine: prim.id });
+          label = 'Add rack and pinion';
           break;
         }
       }

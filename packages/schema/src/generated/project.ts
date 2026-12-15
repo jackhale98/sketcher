@@ -100,7 +100,15 @@ export type PolylinePrimitive = PrimitiveCommon & {
  * This interface was referenced by `ProjectDocument`'s JSON-Schema
  * via the `definition` "Joint".
  */
-export type Joint = RevoluteJoint | PrismaticJoint | FixedJoint | PinInSlotJoint | GearJoint | PinOnPathJoint;
+export type Joint =
+  | RevoluteJoint
+  | PrismaticJoint
+  | FixedJoint
+  | PinInSlotJoint
+  | GearJoint
+  | PinOnPathJoint
+  | BeltJoint
+  | RackPinionJoint;
 /**
  * Point pointA on bodyA coincides with point pointB on bodyB. Coordinate: angle = θ_B − θ_A.
  *
@@ -191,6 +199,34 @@ export type PathRef =
       strokeId: Id;
       reversed?: boolean;
     };
+/**
+ * Belt or chain between two pulleys on fixed axes (ADR-014): r_A(θ_A − θ_A0) − r_B(θ_B − θ_B0) = 0 for an open belt (both turn the same way), + for a crossed one. Both pulley bodies must be pinned to ground by revolutes (MVP). `style` only changes how it is drawn.
+ *
+ * This interface was referenced by `ProjectDocument`'s JSON-Schema
+ * via the `definition` "BeltJoint".
+ */
+export type BeltJoint = JointCommon & {
+  kind: 'belt';
+  radiusA: PositiveLength;
+  radiusB: PositiveLength;
+  crossed: boolean;
+  style?: 'belt' | 'chain';
+  thetaA0: Angle;
+  thetaB0: Angle;
+};
+/**
+ * Rack and pinion (ADR-014): the pinion (bodyA) turning by Δθ moves the rack (bodyB) by radius·Δθ along axisAngle (ground frame): radius(θ_A − θ_A0) − u·(p_B − originB0) = 0, u = (cos axisAngle, sin axisAngle), p_B the rack body's origin. The pinion must be pinned to ground and the rack slide on ground (MVP).
+ *
+ * This interface was referenced by `ProjectDocument`'s JSON-Schema
+ * via the `definition` "RackPinionJoint".
+ */
+export type RackPinionJoint = JointCommon & {
+  kind: 'rackPinion';
+  radius: PositiveLength;
+  axisAngle: Angle;
+  thetaA0: Angle;
+  originB0: Vec2;
+};
 /**
  * References may dangle after deletion; such measurements are reported as broken, not removed.
  *
