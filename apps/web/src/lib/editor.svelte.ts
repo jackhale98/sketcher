@@ -26,6 +26,7 @@ import {
   MeasureTool,
   createDriveCommand,
   motionRangeCommand,
+  jointLimitsCommand,
   JointTool,
   groundPartCommand,
   newUnderlay,
@@ -408,6 +409,19 @@ export class Editor {
       return false;
     }
     return this.execute(cmd, 'Change motion range');
+  }
+
+  /** Set or clear a joint's range limits (radians or metres). */
+  setJointLimits(jointId: string, limits: { min?: number; max?: number } | null): boolean {
+    try {
+      return this.execute(
+        jointLimitsCommand(this.doc, jointId, limits),
+        limits ? 'Set joint range' : 'Clear joint range',
+      );
+    } catch (e) {
+      this.notice = describeError(e);
+      return false;
+    }
   }
 
   /** Delete a mechanism joint (and any driver on it, with its studies). */

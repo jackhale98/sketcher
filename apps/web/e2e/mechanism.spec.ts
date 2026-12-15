@@ -146,3 +146,41 @@ test('a four-bar sketched freehand with the pen, ends not quite meeting: pinned,
   await expect(page.getByTestId('study-limits')).toHaveCount(0);
   await page.screenshot({ path: `test-results/screenshots/${info.project.name}-sketched-mechanism.png` });
 });
+
+test('coupler-point trace, a joint range, and out-of-range steps flagged on the canvas', async ({
+  page,
+}, info) => {
+  await fourBar(page);
+  // Pin a point on the coupler: its path is traced across the motion.
+  await tool(page, 'measure');
+  await page.locator('[data-measure-mode="position"]').click();
+  await tap(page, 165, 220);
+  await tool(page, 'select');
+  await page.keyboard.press('Escape');
+  await tap(page, 100, 270);
+  await details(page);
+  const crankPin = page.getByTestId('part-joints').getByRole('listitem').filter({ hasText: 'Pin to ground' });
+  await crankPin.getByTestId('drive-joint').click();
+  await page.getByTestId('motion-from').fill('0');
+  await page.getByTestId('motion-to').fill('360');
+  await page.getByTestId('motion-steps').fill('36');
+  await page.getByTestId('motion-apply').click();
+  await page.getByTestId('study-slider').fill('9');
+  await expect(page.getByTestId('canvas-step-warning')).toHaveCount(0);
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-trace.png` });
+
+  // Limit the crank to 0–180°: the second half of the turn is flagged, step by step.
+  await page.getByTestId('study-panel').getByRole('button', { name: 'Close motion' }).click();
+  await tap(page, 100, 270);
+  await details(page);
+  await crankPin.getByTestId('joint-range').click();
+  await page.getByTestId('range-min').fill('0');
+  await page.getByTestId('range-max').fill('180');
+  await page.getByTestId('range-apply').click();
+  await expect(crankPin.getByTestId('joint-range')).toHaveText('Range ✓');
+  await crankPin.getByRole('button', { name: /Driven/ }).click();
+  await expect(page.getByTestId('study-limits')).toContainText(/at 1[78] of 37 steps/);
+  await page.getByTestId('study-slider').fill('27');
+  await expect(page.getByTestId('canvas-step-warning')).toHaveText('⚠ A joint is outside its range here');
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-range.png` });
+});

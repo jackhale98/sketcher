@@ -28,7 +28,7 @@ import {
   type ToolPreview,
   type ViewTransform,
 } from '@mechsketch/app-core';
-import type { Pose2, Primitive, ProjectDocument, Stroke, UnitSettings } from '@mechsketch/schema';
+import type { Joint, Pose2, Primitive, ProjectDocument, Stroke, UnitSettings } from '@mechsketch/schema';
 import { inkOutline } from '@mechsketch/sketch';
 
 export interface Palette {
@@ -161,6 +161,50 @@ function drawGrid(ctx: CanvasRenderingContext2D, v: ViewTransform, dpr: number, 
 }
 
 /**
+ * Trajectories of pinned point measurements across the open study (e.g. a coupler point): one
+ * polyline per point, broken where a sample was not solved (never bridged), with the current
+ * sample marked.
+ */
+function drawPointTraces(
+  ctx: CanvasRenderingContext2D,
+  st: { result: StudyResult; index: number },
+  scr: (p: Point) => Point,
+  pal: Palette,
+): void {
+  ctx.save();
+  ctx.strokeStyle = pal.accent;
+  ctx.fillStyle = pal.accent;
+  ctx.lineWidth = 1.5;
+  for (const series of st.result.probes.values()) {
+    if (!series.some((e) => e.value?.kind === 'position')) continue;
+    ctx.globalAlpha = 0.6;
+    ctx.beginPath();
+    let pen = false;
+    series.forEach((e) => {
+      const v = e.value;
+      if (v?.kind !== 'position') {
+        pen = false;
+        return;
+      }
+      const q = scr({ x: v.x, y: v.y });
+      if (pen) ctx.lineTo(q.x, q.y);
+      else ctx.moveTo(q.x, q.y);
+      pen = true;
+    });
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    const cur = series[st.index]?.value;
+    if (cur?.kind === 'position') {
+      const q = scr({ x: cur.x, y: cur.y });
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, 3.5, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/**
  * Mechanism joint symbols at the displayed poses (study and drag poses included): pin ring, weld
  * square, slider block on its axis, slot or path pin, gear mesh mark; a ground symbol where a
  * joint ties a part to the ground. Sweep joints are temporary and not drawn.
@@ -200,6 +244,51 @@ function drawJoints(
     ctx.fill();
     ctx.stroke();
   };
+  /** Ticks across an axis at the ends of a displacement range (from `origin` along `ang`). */
+  const rangeTicks = (origin: Point, ang: number, lim: { min?: number; max?: number }) => {
+    ctx.save();
+    ctx.strokeStyle = pal.accent;
+    ctx.lineWidth = 2;
+    for (const v of [lim.min, lim.max]) {
+      if (v === undefined) continue;
+      const q = scr({ x: origin.x + v * Math.cos(ang), y: origin.y + v * Math.sin(ang) });
+      const n = { x: Math.sin(ang), y: Math.cos(ang) }; // screen normal (y down)
+      ctx.beginPath();
+      ctx.moveTo(q.x - n.x * 8, q.y - n.y * 8);
+      ctx.lineTo(q.x + n.x * 8, q.y + n.y * 8);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+  /**
+   * A pin's range: the arc the link (body B, seen from the pin) may sweep, from its current
+   * direction shifted by (limit − current coordinate).
+   */
+  const drawAngleRange = (j: Extract<Joint, { kind: 'revolute' }>, w: Point, q: Point) => {
+    const a = bodies.get(j.bodyA);
+    const b = bodies.get(j.bodyB);
+    if (!a || !b || !j.limits) return;
+    const cur = b.pose.theta - a.pose.theta;
+    const dir = Math.atan2(b.pose.y - w.y, b.pose.x - w.x);
+    const lo = dir + (j.limits.min ?? cur - Math.PI) - cur;
+    const hi = dir + (j.limits.max ?? cur + Math.PI) - cur;
+    ctx.save();
+    ctx.strokeStyle = pal.accent;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.arc(q.x, q.y, 16, -hi, -lo); // screen angles are mirrored (y down)
+    ctx.stroke();
+    ctx.setLineDash([]);
+    for (const t of [j.limits.min !== undefined ? lo : null, j.limits.max !== undefined ? hi : null]) {
+      if (t === null) continue;
+      ctx.beginPath();
+      ctx.moveTo(q.x + 11 * Math.cos(-t), q.y + 11 * Math.sin(-t));
+      ctx.lineTo(q.x + 21 * Math.cos(-t), q.y + 21 * Math.sin(-t));
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
   ctx.save();
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = pal.ink;
@@ -218,8 +307,10 @@ function drawJoints(
           groundMark(q);
           if (j.kind === 'revolute') axles.set(j.bodyA === ground ? j.bodyB : j.bodyA, w);
         }
-        if (j.kind === 'revolute') ring(q, 5);
-        else {
+        if (j.kind === 'revolute') {
+          if (j.limits) drawAngleRange(j, w, q);
+          ring(q, 5);
+        } else {
           ctx.fillStyle = pal.ink;
           ctx.fillRect(q.x - 4, q.y - 4, 8, 8);
           ctx.fillStyle = pal.paper;
@@ -231,6 +322,10 @@ function drawJoints(
         const a = bodies.get(j.bodyA);
         if (!w || !a) break;
         const q = scr(w);
+        if (j.limits) {
+          const pa = world(j.bodyA, j.pointA);
+          if (pa) rangeTicks(pa, a.pose.theta + j.axisAngle, j.limits);
+        }
         const ang = -(a.pose.theta + j.axisAngle); // screen y points down
         ctx.save();
         ctx.translate(q.x, q.y);
@@ -251,6 +346,11 @@ function drawJoints(
       }
       case 'pinInSlot':
       case 'pinOnPath': {
+        if (j.kind === 'pinInSlot' && j.limits) {
+          const s0 = world(j.bodyA, j.slotStart);
+          const s1 = world(j.bodyA, j.slotEnd);
+          if (s0 && s1) rangeTicks(s0, Math.atan2(s1.y - s0.y, s1.x - s0.x), j.limits);
+        }
         const w = world(j.bodyB, j.pin);
         if (!w) break;
         const q = scr(w);
@@ -588,6 +688,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
 
   drawJoints(ctx, display, scr, pal);
   if (st) drawStudyPath(ctx, s.doc, display, st, scr, pal);
+  if (st) drawPointTraces(ctx, st, scr, pal);
 
   // Selected parts: dashed bounds.
   for (const id of selectedParts) {

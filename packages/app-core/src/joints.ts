@@ -376,3 +376,32 @@ export function jointLabel(doc: ProjectDocument, j: Joint, from: string): string
       return `Gear mesh with ${name}`;
   }
 }
+
+/**
+ * Set or clear a joint's range limits (radians for pins, metres along the axis/slot/path). Limits
+ * are checked after every solve and reported, never solved as equations (plan §9.3).
+ */
+export function jointLimitsCommand(
+  doc: ProjectDocument,
+  jointId: string,
+  limits: { min?: number; max?: number } | null,
+): Command {
+  const j = doc.model.joints.find((x) => x.id === jointId);
+  if (!j) throw new JointError('That joint no longer exists.');
+  if (j.kind === 'fixed' || j.kind === 'gear') throw new JointError('This joint has no coordinate to limit.');
+  const min = limits?.min;
+  const max = limits?.max;
+  if ((min !== undefined && !Number.isFinite(min)) || (max !== undefined && !Number.isFinite(max)))
+    throw new JointError('Limits must be numbers.');
+  if (min !== undefined && max !== undefined && min >= max)
+    throw new JointError('The lower limit must be below the upper one.');
+  const { limits: _old, ...rest } = j;
+  const next: Joint =
+    min === undefined && max === undefined
+      ? (rest as Joint)
+      : ({
+          ...rest,
+          limits: { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) },
+        } as Joint);
+  return { type: 'replace', items: { joints: [next] } };
+}

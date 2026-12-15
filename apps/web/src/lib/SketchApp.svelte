@@ -102,6 +102,19 @@
   function onKeyUp(e: KeyboardEvent) {
     if (e.key === ' ') editor.router.spaceHeld = false;
   }
+
+  /** On the canvas, not only in the panel: the shown step is out of range or not solved (§5.4). */
+  const stepWarning = $derived.by((): string | null => {
+    const r = editor.studyResult;
+    if (!r || r.message) return null;
+    const code = r.codes[editor.studyIndex];
+    if (code === 2)
+      return r.stop && editor.studyIndex >= r.stop.index
+        ? 'Motion stopped before this step: not solved'
+        : 'Not solved at this step';
+    if (code === 1) return 'A joint is outside its range here';
+    return null;
+  });
 </script>
 
 <svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} onblur={() => (editor.router.spaceHeld = false)} />
@@ -168,6 +181,9 @@
     <div class="inspector"><Inspector {editor} onsweep={openSweep} /></div>
     <div class="drawer"><Drawer {editor} /></div>
     <div class="study"><StudyPanel {editor} /></div>
+    {#if stepWarning}
+      <div class="step-warning" role="status" data-testid="canvas-step-warning">⚠ {stepWarning}</div>
+    {/if}
     <ContextMenu {editor} onsweep={openSweep} />
     {#if editor.notice}
       <div class="notice" role="alert">
@@ -351,6 +367,25 @@
     }
     .drawer {
       bottom: 8px;
+    }
+  }
+  .step-warning {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    max-width: min(60%, 360px);
+    padding: 6px 10px;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    background: var(--paper-raised);
+    color: var(--accent);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    pointer-events: none;
+  }
+  @media (max-width: 719px) {
+    .step-warning {
+      top: 52px;
     }
   }
 </style>

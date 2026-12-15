@@ -7,6 +7,7 @@
     metresToUnit,
     unitToMetres,
     isDrivable,
+    jointCoordinate,
     jointLabel,
     mechanismJointsOf,
   } from '@mechsketch/app-core';
@@ -126,6 +127,32 @@
     if (dy < -24) expanded = true;
     else if (dy > 24) expanded = false;
     else expanded = !expanded;
+  }
+
+  // Joint range editing: which joint's range is open, and its fields in display units.
+  let rangeFor = $state<string | null>(null);
+  let rangeMin = $state('');
+  let rangeMax = $state('');
+  const isAngleJoint = (kind: string) => kind === 'revolute';
+  const coordShow = (kind: string, v: number) =>
+    isAngleJoint(kind) ? (v * 180) / Math.PI : metresToUnit(v, u.length);
+  const coordSI = (kind: string, v: number) =>
+    isAngleJoint(kind) ? (v * Math.PI) / 180 : unitToMetres(v, u.length);
+  function openRange(id: string) {
+    const j = editor.doc.model.joints.find((x) => x.id === id);
+    if (!j) return;
+    rangeFor = rangeFor === id ? null : id;
+    const f = (v: number | undefined) => (v === undefined ? '' : String(+coordShow(j.kind, v).toFixed(2)));
+    rangeMin = f(j.limits?.min);
+    rangeMax = f(j.limits?.max);
+  }
+  function applyRange(e: SubmitEvent, id: string, kind: string) {
+    e.preventDefault();
+    const num = (x: string) => (x.trim() === '' ? undefined : coordSI(kind, Number(x.replace(',', '.'))));
+    const min = num(rangeMin);
+    const max = num(rangeMax);
+    if (editor.setJointLimits(id, min === undefined && max === undefined ? null : { min, max }))
+      rangeFor = null;
   }
 
   /** One line shown in the collapsed sheet. */
@@ -342,6 +369,17 @@
                 {@const motion = driver && editor.doc.studies.find((st) => st.driverIds.includes(driver.id))}
                 <li>
                   <span>{jointLabel(editor.doc, j, b.id)}</span>
+                  {#if isDrivable(j)}
+                    <button
+                      class="mini"
+                      class:on={rangeFor === j.id}
+                      aria-expanded={rangeFor === j.id}
+                      onclick={() => openRange(j.id)}
+                      data-testid="joint-range"
+                    >
+                      {j.limits ? 'Range ✓' : 'Range'}
+                    </button>
+                  {/if}
                   {#if motion}
                     <button
                       class="mini"
@@ -363,6 +401,46 @@
                     <Icon name="trash" size={16} />
                   </button>
                 </li>
+                {#if rangeFor === j.id}
+                  {@const cur = jointCoordinate(editor.doc, j)}
+                  {@const unit = isAngleJoint(j.kind) ? '°' : u.length}
+                  <li class="range-row">
+                    <form class="range" onsubmit={(e) => applyRange(e, j.id, j.kind)}>
+                      <label>
+                        Min <input
+                          class="num"
+                          inputmode="decimal"
+                          bind:value={rangeMin}
+                          data-testid="range-min"
+                        />
+                      </label>
+                      <label>
+                        Max <input
+                          class="num"
+                          inputmode="decimal"
+                          bind:value={rangeMax}
+                          data-testid="range-max"
+                        />
+                      </label>
+                      <span class="unit">{unit}</span>
+                      <button type="submit" data-testid="range-apply">Set</button>
+                      {#if j.limits}
+                        <button
+                          type="button"
+                          onclick={() => editor.setJointLimits(j.id, null) && (rangeFor = null)}
+                        >
+                          Clear
+                        </button>
+                      {/if}
+                    </form>
+                    {#if cur !== null}
+                      <span class="hint">
+                        Now {coordShow(j.kind, cur).toFixed(1)}{unit}. Steps outside the range are flagged,
+                        never forced.
+                      </span>
+                    {/if}
+                  </li>
+                {/if}
               {/each}
             </ul>
           {:else}
@@ -763,5 +841,29 @@
     .collapsed {
       overflow: hidden;
     }
+  }
+  .range-row {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 4px 0 6px;
+  }
+  .range {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .range input {
+    width: 64px;
+    min-height: 34px;
+    padding: 0 6px;
+    font-size: 16px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+  }
+  .mini.on {
+    background: var(--paper-sunk);
   }
 </style>

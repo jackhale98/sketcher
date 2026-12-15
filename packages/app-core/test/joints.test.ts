@@ -420,3 +420,27 @@ describe('pinning hand-drawn parts', () => {
     near(pt(ctx.doc, j.bodyB, j.pointB), { x: -0.0003, y: -0.0002 });
   });
 });
+
+describe('joint range limits', () => {
+  it('set, replace and clear limits in one step each; bad ranges are refused', async () => {
+    const { jointLimitsCommand } = await import('../src/joints.ts');
+    const { d, ids } = parts([seg(0, 0, 0.03, 0)]);
+    const d1 = applyCommand(
+      d,
+      pinJointCommand(d, { kind: 'revolute', a: d.model.groundBodyId, b: ids[0]!, at: { x: 0, y: 0 } })
+        .command,
+    ).doc;
+    const id = d1.model.joints[0]!.id;
+    const d2 = applyCommand(d1, jointLimitsCommand(d1, id, { min: -0.5, max: 1 })).doc;
+    expectValid(d2);
+    expect(d2.model.joints[0]!.limits).toEqual({ min: -0.5, max: 1 });
+    const d3 = applyCommand(d2, jointLimitsCommand(d2, id, { max: 2 })).doc;
+    expect(d3.model.joints[0]!.limits).toEqual({ max: 2 });
+    const d4 = applyCommand(d3, jointLimitsCommand(d3, id, null)).doc;
+    expect(d4.model.joints[0]!.limits).toBeUndefined();
+    expectValid(d4);
+    expect(() => jointLimitsCommand(d1, id, { min: 1, max: 1 })).toThrow(/below the upper/);
+    // Limits reach the solver model.
+    expect(buildSolverModel(d2).model.joints[0]).toMatchObject({ limits: { min: -0.5, max: 1 } });
+  });
+});
