@@ -96,6 +96,30 @@
               {l.inMechanism ? 'In use' : 'Use'}
             </button>
           {/if}
+          {#if layers.length > 1}
+            <span class="order">
+              <button
+                class="icon step"
+                onclick={() => editor.moveLayer(l.id, 1)}
+                disabled={i === 0}
+                aria-label="Move {l.name} up"
+                title="Move up the stack"
+                data-testid="layer-up"
+              >
+                <Icon name="up" size={16} />
+              </button>
+              <button
+                class="icon step"
+                onclick={() => editor.moveLayer(l.id, -1)}
+                disabled={i === layers.length - 1}
+                aria-label="Move {l.name} down"
+                title="Move down the stack"
+                data-testid="layer-down"
+              >
+                <Icon name="down" size={16} />
+              </button>
+            </span>
+          {/if}
           <button
             class="icon"
             aria-pressed={!l.visible}
@@ -202,20 +226,6 @@
               An option to compare <span class="hint">(one option is in use at a time)</span>
             </label>
             <div class="actions">
-              <button
-                onclick={() => editor.moveLayer(l.id, 1)}
-                disabled={i === 0}
-                aria-label="Move {l.name} up"
-              >
-                <Icon name="up" size={16} /> Up
-              </button>
-              <button
-                onclick={() => editor.moveLayer(l.id, -1)}
-                disabled={i === layers.length - 1}
-                aria-label="Move {l.name} down"
-              >
-                <Icon name="down" size={16} /> Down
-              </button>
               {#if editor.selection.size}
                 <button onclick={() => editor.moveSelectionToLayer(l.id)} data-testid="layer-move-here">
                   Move selection here
@@ -339,6 +349,16 @@
     justify-content: center;
     background: transparent;
     border-color: transparent;
+  }
+  .order {
+    display: inline-flex;
+    flex: none;
+  }
+  .step {
+    min-width: 30px;
+  }
+  .step:disabled {
+    opacity: 0.3;
   }
   .icon[aria-pressed='true'] {
     color: var(--accent);

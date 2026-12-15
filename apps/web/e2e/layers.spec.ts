@@ -185,3 +185,72 @@ test('planes: a gear train across two layers (weld on a shared shaft), the side 
   await page.keyboard.press('Control+z');
   await expect(page.getByTestId('plane-conflicts')).toHaveCount(0);
 });
+
+test('stacked gears on one shaft: the part offers to join them; welding keeps one axle', async ({
+  page,
+}, info) => {
+  const circleAt = async (c: [number, number], r: number) => {
+    await tool(page, 'circle');
+    await gesture(page, [c, [c[0] + r / 2, c[1]], [c[0] + r, c[1]]], { kind: 'mouse', id: 1 });
+  };
+  const makePart = async (x: number, y: number) => {
+    await tool(page, 'select');
+    await page.keyboard.press('Escape');
+    await tap(page, x, y);
+    await details(page);
+    await page.getByTestId('make-part').click();
+    await page.keyboard.press('Escape');
+  };
+  const gears = async (a: [number, number], b: [number, number]) => {
+    await tool(page, 'joint');
+    await page.locator('[data-joint-mode="gear"]').click();
+    await tap(page, ...a);
+    await tap(page, ...b);
+  };
+  // Both gear pairs first, each with its own axles; C on layer 2 sits over B.
+  await circleAt([140, 220], 40);
+  await circleAt([200, 220], 20);
+  await makePart(100, 220);
+  await makePart(220, 220);
+  await gears([100, 220], [220, 220]);
+  await panel(page);
+  await page.getByTestId('layer-add').click();
+  await closePanel(page);
+  await circleAt([200, 220], 40);
+  await circleAt([260, 220], 20);
+  await makePart(200, 180);
+  await makePart(280, 220);
+  await gears([200, 260], [280, 220]);
+  type D = { model: { joints: { kind: string }[] } };
+  const kinds = async () => ((await savedDoc(page)) as unknown as D).model.joints.map((j) => j.kind).sort();
+  await expect.poll(kinds).toEqual(['gear', 'gear', 'revolute', 'revolute', 'revolute', 'revolute']);
+
+  await tool(page, 'select');
+  await page.keyboard.press('Escape');
+  await tap(page, 200, 180); // C
+  await details(page);
+  const shafts = page.getByTestId('shared-shafts');
+  await expect(shafts).toContainText('Layer 1');
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-shared-shaft.png` });
+  await shafts.getByTestId('shaft-weld').click();
+  await expect.poll(kinds).toEqual(['fixed', 'gear', 'gear', 'revolute', 'revolute', 'revolute']);
+  await expect(shafts).toContainText('turns with it');
+  await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+});
+
+test('layer rows move up and down the stack', async ({ page }, info) => {
+  const p = await panel(page);
+  await p.getByTestId('layer-add').click();
+  await p.getByTestId('layer-add').click();
+  const names = () => p.getByTestId('layer-row').locator('.label').allTextContents();
+  await expect.poll(names).toEqual(['Layer 3', 'Layer 2', 'Layer 1']);
+  await expect(row(page, 'Layer 3').getByTestId('layer-up')).toBeDisabled();
+  await expect(row(page, 'Layer 1').getByTestId('layer-down')).toBeDisabled();
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-layer-order.png` });
+  await row(page, 'Layer 1').getByTestId('layer-up').click();
+  await expect.poll(names).toEqual(['Layer 3', 'Layer 1', 'Layer 2']);
+  await row(page, 'Layer 3').getByTestId('layer-down').click();
+  await expect.poll(names).toEqual(['Layer 1', 'Layer 3', 'Layer 2']);
+  await page.keyboard.press('Control+z');
+  await expect.poll(names).toEqual(['Layer 3', 'Layer 1', 'Layer 2']);
+});

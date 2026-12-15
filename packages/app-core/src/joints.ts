@@ -27,7 +27,13 @@ export type JointMode =
 
 export const JOINT_MODES: readonly { mode: JointMode; label: string; steps: string[] }[] = [
   { mode: 'pin', label: 'Pin', steps: ['Tap where two parts pin together (or a part and the ground)'] },
-  { mode: 'weld', label: 'Weld', steps: ['Tap where two parts join rigidly (or a part and the ground)'] },
+  {
+    mode: 'weld',
+    label: 'Weld',
+    steps: [
+      'Tap where two parts join rigidly (or a part and the ground), or the centre of gears stacked on one shaft',
+    ],
+  },
   {
     mode: 'ground',
     label: 'Ground',

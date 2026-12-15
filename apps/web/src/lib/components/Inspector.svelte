@@ -10,6 +10,8 @@
     isDrivable,
     jointLabel,
     mechanismJointsOf,
+    bodyLayer,
+    sharedShafts,
   } from '@mechsketch/app-core';
   import type { Measurement } from '@mechsketch/schema';
   import { sampleCount, strokeChord } from '@mechsketch/sketch';
@@ -369,6 +371,36 @@
               </label>
             {/each}
           </details>
+        {/if}
+        {@const shafts = sharedShafts(d, b.id)}
+        {#if shafts.length}
+          <div class="shafts" data-testid="shared-shafts">
+            <span class="label">Same shaft</span>
+            {#each shafts as sh (sh.other)}
+              {@const o = d.model.bodies.find((x) => x.id === sh.other)}
+              <div class="shaft">
+                <span>{o?.name ?? 'Part'} · {bodyLayer(d, sh.other)?.name ?? ''}</span>
+                {#if sh.joined === 'fixed'}
+                  <span class="hint">turns with it</span>
+                {:else if sh.joined === 'revolute'}
+                  <span class="hint">turns freely on it</span>
+                {:else}
+                  <button
+                    onclick={() => editor.joinShaft(b.id, sh.other, sh.at, 'fixed')}
+                    data-testid="shaft-weld"
+                  >
+                    Turn together
+                  </button>
+                  <button
+                    onclick={() => editor.joinShaft(b.id, sh.other, sh.at, 'revolute')}
+                    data-testid="shaft-pin"
+                  >
+                    Turn freely
+                  </button>
+                {/if}
+              </div>
+            {/each}
+          </div>
         {/if}
         <dl class="num">
           <dt>Origin</dt>
@@ -828,6 +860,23 @@
   }
   .actions button {
     min-height: 40px;
+  }
+  .shafts {
+    display: grid;
+    gap: 4px;
+    margin: 6px 0;
+  }
+  .shafts .label {
+    color: var(--ink-2);
+  }
+  .shaft {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .shaft > span:first-child {
+    flex: 1 1 auto;
   }
   .dims summary {
     cursor: pointer;

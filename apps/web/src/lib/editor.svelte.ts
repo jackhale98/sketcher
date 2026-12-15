@@ -87,6 +87,7 @@ import {
   type WorldSample,
   ulid,
   resizeCommand,
+  joinShaftCommand,
   addNoteCommand,
   addLayerCommand,
   deleteLayerCommand,
@@ -991,6 +992,14 @@ export class Editor {
     if (this.execute({ type: 'remove', ids: [...ids] }, n === 1 ? 'Delete item' : `Delete ${n} items`)) {
       this.selection = EMPTY;
     }
+  }
+
+  /** Joins two stacked parts on their shared shaft: welded (turn together) or pinned (turn freely). */
+  joinShaft(a: string, b: string, at: { x: number; y: number }, kind: 'fixed' | 'revolute'): void {
+    this.execute(
+      joinShaftCommand(this.doc, a, b, at, kind),
+      kind === 'fixed' ? 'Weld on shaft' : 'Pin on shaft',
+    );
   }
 
   /** A line's length, or a circle's or arc's radius, inside a part (pins and gears follow). */

@@ -21,6 +21,9 @@ Named layers with colours, show/hide, lock and "in the mechanism", plus options 
 - **Planes:** layer thickness and stacking, plane-aware clearance and meshes, compound gear trains on welded shafts, side view (ADR-016).
 - **Racks** mesh where drawn; **gears** drawn within 25% of touching mesh at the drawn ratio; **pen-drawn** wheels and racks work with the Joint tool (ADR-014 owner feedback). Two opposing racks on one pinion are tested end to end.
 - **Pins anywhere inside a closed part** (a disc, a cam, a plate), not only on its outline.
+- **Shared shafts:** a part whose circle shares a centre with a part on another layer lists it under "Same shaft", with **Turn together** (weld; when both already have an axle there, one is kept) and **Turn freely** (pin). The Joint tool's Weld hint mentions stacked gears too.
+- **Layer order** is set with up/down arrows on each layer row.
+- **Supernote wrapper spike** (ADR-010): `spikes/supernote-wrapper`, APK on the `supernote-spike` pre-release; the web app's side is `native-ink.ts` (Settings → Pen ink, inside the wrapper only).
 - **Dimensions inside a part:** a part's details list its lines (length) and circles and arcs (diameter), all editable. A line keeps its start; pins on its end move with it. Gears and belts on a resized circle take the new size. One undo step each.
 - **Suggest** offers gears and belts (ADR-015).
 - **Pictures** can be pasted (Ctrl/⌘+V, or Paste image in the Images tab) or dropped onto the sheet.
