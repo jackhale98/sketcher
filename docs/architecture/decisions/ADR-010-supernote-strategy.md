@@ -1,6 +1,6 @@
 # ADR-010: Supernote strategy
 
-**Status:** Evidence recorded 2026-12-14; decision pending (owner) — direct browser drawing is ruled out · **Date:** 2026-12-14
+**Status:** Accepted 2026-12-15 (owner): hybrid native wrapper (option 2) · **Date:** 2026-12-14
 
 ## Context
 
@@ -43,4 +43,10 @@ The WASM build uses reference types and bulk memory (Rust's default wasm32 featu
 
 ## Decision
 
-_To be written after the test._
+**Option 2, a hybrid Android wrapper** (owner, 2026-12-15). The same web app runs in a WebView. A native ink surface draws the pen stroke itself, on the device's fast pen path where the firmware allows it, and passes each finished stroke (x, y, t, pressure samples) into app-core as an ordinary stroke command. Commands, undo, the schema, the solver and the UI stay in the shared web code; nothing is rewritten in Kotlin.
+
+Consequences:
+
+- app-core stays DOM-free, and a stroke arriving from native ink must go through the same command path as a web stroke. That is already the case for strokes from the PWA.
+- M7 starts with a spike: can a third-party app reach the Supernote's fast pen refresh? If not, the wrapper's own surface still avoids the browser's 34–70 ms. That spike decides whether option 4 (plugin) is needed as well.
+- Project files stay interchangeable with the web build (plan M7 exit).

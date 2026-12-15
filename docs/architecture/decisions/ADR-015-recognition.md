@@ -1,0 +1,35 @@
+# ADR-015: Recognition assistance
+
+**Status:** Accepted (M6) · **Date:** 2026-12-15
+
+## Context
+
+Plan §10: recognition is assistance, never a requirement. Manual authoring (Make part, the Joint tool) already works on freehand ink. M6 adds suggestions that save the taps, without touching the ink.
+
+## Decision
+
+- **Where it runs:** `packages/app-core/src/recognize.ts`, a pure function of the document: `recognize(doc, options) → Suggestion[]`. It is DOM-free and deterministic, and it never edits the document.
+- **What it looks at:** loose ink (strokes and primitives with no part) and existing parts. Loose ink is the ground, as everywhere else in the app.
+- **Pipeline:**
+  1. **Fit** each loose stroke as a line, circle, arc or free curve. A fit is only a reading of the stroke; it changes nothing.
+  2. **Ends:** collect stroke ends and cluster those that nearly meet. Also find an end lying on another stroke (a T) and two strokes crossing mid-length (an X).
+  3. **Roles:** a loose stroke becomes a _link_ (suggested part) when its ends take part in a junction. It stays _ground_ when it is a ground cue: a long line that links end on (not meet end to end), hatching, or a small pivot mark (a little circle or triangle at a link's end).
+  4. **Suggestions:**
+     - one **part** per link stroke;
+     - a **pin** at each cluster of link ends, T or X (between the parts there);
+     - a **ground pin** at a link end on a ground cue;
+     - a **shape**: a stroke that is clearly a line, circle or arc can become that geometry. The new primitive records the stroke in `sourceStrokeIds`, and the ink stays.
+- **Every suggestion carries a reason** in words and numbers ("ends within 0.8 mm", "end on the ground line", "strokes cross"), plus the strokes and points it rests on.
+- **Tolerance:** relative to the drawing, not the screen: the larger of 2.5 × the median pen width and 4% of the median link length. Recognition reads the whole sketch, not the current view.
+- **Accept** applies one ordinary, undoable command: Make part, then the joint, through the same functions the tools use. A pin whose parts are only suggested accepts those parts in the same step. Accepted entities are ordinary entities. Provenance: parts own their strokes, joints sit on those parts, and primitives name their strokes in `sourceStrokeIds`.
+- **Edit:** a pin can become a weld; two suggested parts that share a pin can be joined into one part. **Dismiss** hides a suggestion for this session; dismissals are not saved (no schema change) and "Show dismissed" brings them back.
+- **Never:** delete, move or smooth ink; apply anything without a tap; snap silently.
+- **Measured:** sketch fixtures in `fixtures/sketches/` (noisy, incomplete and ambiguous by design) carry the expected parts and joints. A test scores precision and recall against a baseline recorded in `docs/testing/recognition.md`. The baseline can only rise without owner approval.
+
+## Out of scope for M6
+
+Sliders, slots, gears and belts are not suggested yet (the Joint tool does them in a few taps). There is no learning from the user's accepts and dismisses.
+
+## Revisit if
+
+The fixtures show a ground-cue rule that misfires often, or the owner wants sliders suggested.
