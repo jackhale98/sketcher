@@ -94,7 +94,7 @@ test('Drive the crank: a motion study runs the four-bar; range, steps, play and 
   await expect(page.getByTestId('study-play')).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('a four-bar sketched freehand with the pen: pinned at the stroke ends, 1 DOF, driven through a full turn', async ({
+test('a four-bar sketched freehand with the pen, ends not quite meeting: pinned, 1 DOF, driven through a full turn', async ({
   page,
 }, info) => {
   // Wobbly pen strokes, as drawn by hand: A (100,300) → C1 (100,240) → C2 (230,200) → B (260,300).
@@ -108,19 +108,21 @@ test('a four-bar sketched freehand with the pen: pinned at the stroke ends, 1 DO
       return [a[0] + dx * t - (dy / l) * n, a[1] + dy * t + (dx / l) * n];
     });
   await tool(page, 'pen');
+  // Ends that nearly meet, as by hand (a few px apart).
   await gesture(page, wobble([100, 300], [100, 240]), { kind: 'pen', id: 3 });
-  await gesture(page, wobble([100, 240], [230, 200]), { kind: 'pen', id: 3 });
-  await gesture(page, wobble([230, 200], [260, 300]), { kind: 'pen', id: 3 });
+  await gesture(page, wobble([104, 242], [228, 203]), { kind: 'pen', id: 3 });
+  await gesture(page, wobble([232, 198], [260, 300]), { kind: 'pen', id: 3 });
   await makePartAt(page, 100, 270);
   await makePartAt(page, 165, 220);
   await makePartAt(page, 245, 250);
   await tool(page, 'joint');
   await page.locator('[data-joint-mode="pin"]').click();
+  // Taps a little off the ends: each pin goes where the two ends meet.
   for (const [x, y] of [
-    [100, 300],
-    [100, 240],
-    [230, 200],
-    [260, 300],
+    [101, 302],
+    [103, 239],
+    [231, 202],
+    [258, 301],
   ] as const)
     await tap(page, x, y);
   await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');

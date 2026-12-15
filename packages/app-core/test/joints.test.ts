@@ -353,3 +353,70 @@ describe('what a study reads', () => {
     expect(studyMeasurementIds(withM, { ...base, kind: 'sweep', measurementIds: [] })).toEqual([]);
   });
 });
+
+describe('pinning hand-drawn parts', () => {
+  const ink = (pts: [number, number][]) => ({
+    id: ulid(),
+    sampleLayout: 'x,y,t,p' as const,
+    samples: pts.flatMap(([x, y], i) => [x, y, i * 8, -1]),
+    style: { color: '#1f1d1a', width: 0.0005 },
+  });
+  /** Two pen strokes as parts whose ends nearly meet: (0.02, 0) and (0.0215, 0.0002). */
+  function sketched(loose: ReturnType<typeof ink>[] = []) {
+    const s1 = ink([
+      [0, 0],
+      [0.01, 0.0004],
+      [0.02, 0],
+    ]);
+    const s2 = ink([
+      [0.0215, 0.0002],
+      [0.03, 0.006],
+      [0.04, 0.01],
+    ]);
+    let d = docWith([s1, s2, ...loose], []);
+    const ids: string[] = [];
+    for (const s of [s1, s2]) {
+      const P = makePartCommand(d, [s.id])!;
+      d = applyCommand(d, P.command).doc;
+      ids.push(P.bodyId);
+    }
+    return { d, ids };
+  }
+
+  it('ends that nearly meet: the pin goes midway and joins exactly those two parts', () => {
+    const { d, ids } = sketched();
+    const ctx = fakeCtx(d);
+    const t = new JointTool('pin');
+    t.up(ctx, at(0.0225, 0.001), 'up'); // a little off both ends (within 12 px = 3 mm)
+    const j = ctx.doc.model.joints[0]!;
+    if (j.kind !== 'revolute') throw new Error();
+    expect(new Set([j.bodyA, j.bodyB])).toEqual(new Set(ids));
+    near(pt(ctx.doc, j.bodyA, j.pointA), { x: 0.02075, y: 0.0001 });
+    near(pt(ctx.doc, j.bodyB, j.pointB), { x: 0.02075, y: 0.0001 });
+  });
+
+  it('a finger gets twice the reach; a mouse at the same distance does not reach', () => {
+    const { d } = sketched();
+    const finger = fakeCtx(d);
+    new JointTool('pin').up(finger, at(0.0208, 0.0045, { kind: 'touch' }), 'up'); // ~4.4 mm away: 17.6 px
+    expect(finger.doc.model.joints).toHaveLength(1);
+    nextPointer();
+    const mouse = fakeCtx(d);
+    new JointTool('pin').up(mouse, at(0.0208, 0.0045), 'up');
+    expect(mouse.doc.model.joints).toHaveLength(0);
+  });
+
+  it('a part end next to loose ink pins the part to the ground there', () => {
+    const groundMark = ink([
+      [-0.0006, -0.0004],
+      [-0.01, -0.005],
+    ]);
+    const { d, ids } = sketched([groundMark]);
+    const ctx = fakeCtx(d);
+    new JointTool('pin').up(ctx, at(0, -0.0008), 'up');
+    const j = ctx.doc.model.joints[0]!;
+    expect(j).toMatchObject({ bodyA: d.model.groundBodyId, bodyB: ids[0] });
+    if (j.kind !== 'revolute') throw new Error();
+    near(pt(ctx.doc, j.bodyB, j.pointB), { x: -0.0003, y: -0.0002 });
+  });
+});

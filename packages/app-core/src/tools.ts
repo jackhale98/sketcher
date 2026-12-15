@@ -44,6 +44,7 @@ import {
   entitiesInside,
   hitAll,
   hitTest,
+  snapTargets,
   type SceneIndex,
   type SnapTarget,
 } from './spatial.ts';
@@ -1037,6 +1038,37 @@ export function bodiesAt(ctx: Pick<ToolContext, 'doc' | 'index'>, p: Point, tol:
 }
 
 /**
+ * Where two bodies meet near a tap: ends and centres of geometry from two different bodies
+ * (loose ink is ground) within the snap radius of `p`. Hand-drawn ends rarely coincide, so the
+ * pin goes midway between the two nearest key points, and it joins exactly those two bodies; at
+ * least one must be a part. `scale` widens the radius (2 for a finger). Null when fewer than two
+ * bodies have a key point there.
+ */
+export function meetingPoint(
+  ctx: Pick<ToolContext, 'doc' | 'index' | 'snap' | 'view'>,
+  p: Point,
+  scale = 1,
+): { at: Point; pair: [string, string] } | null {
+  const radius = ctx.snap.radiusPx * mpp(ctx.view) * scale;
+  const ground = ctx.doc.model.groundBodyId;
+  const nearest = new Map<string, { point: Point; d: number }>();
+  for (const t of snapTargets(ctx.index, p, radius, { endpoints: true, midpoints: false })) {
+    const body = ctx.index.owner(t.entityId) ?? ground;
+    const d = dist(t.point, p);
+    const cur = nearest.get(body);
+    if (!cur || d < cur.d) nearest.set(body, { point: t.point, d });
+  }
+  const ranked = [...nearest].sort((x, y) => x[1].d - y[1].d);
+  if (ranked.length < 2) return null;
+  const [ia, a] = ranked[0]!;
+  const [ib, b] = ranked[1]!;
+  if (ia === ground && ib === ground) return null;
+  const at = { x: (a.point.x + b.point.x) / 2, y: (a.point.y + b.point.y) / 2 };
+  // Order: ground first when present (as a tap on one part alone).
+  return { at, pair: ib === ground ? [ib, ia] : [ia, ib] };
+}
+
+/**
  * Joints between parts (plan §5.4). Pin and weld: one tap where the parts meet (one part alone
  * is joined to the ground). Slider: the part, then the line it slides along. Pin in slot: the
  * pin point, then the slot line. Gears: the two pitch circles. Joints are created assembled.
@@ -1064,6 +1096,14 @@ export class JointTool extends BaseTool {
   move(): void {}
 
   override hover(ctx: ToolContext, p: WorldSample): void {
+    if (this.mode === 'pin' || this.mode === 'weld') {
+      // Show where the pin would go: midway between the ends that meet there.
+      const meet = meetingPoint(ctx, wp(p), p.kind === 'touch' ? 2 : 1);
+      if (meet) {
+        this.snap = { point: meet.at, kind: 'endpoint', entityId: '', role: 'at' };
+        return;
+      }
+    }
     this.snap =
       this.mode === 'pin' ||
       this.mode === 'weld' ||
@@ -1087,11 +1127,17 @@ export class JointTool extends BaseTool {
       switch (this.mode) {
         case 'pin':
         case 'weld': {
-          const at = snapPoint(wp(p), ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view)).point;
-          const bodies = bodiesAt(ctx, at, tol);
-          const parts = bodies.filter((b) => b !== ground);
-          if (!parts.length) return fail('Tap on a part (group ink into a part first with Make part).');
-          const [a, b] = parts.length >= 2 ? [parts[0]!, parts[1]!] : [ground, parts[0]!];
+          const meet = meetingPoint(ctx, wp(p), p.kind === 'touch' ? 2 : 1);
+          let at: Point;
+          let pair: [string, string];
+          if (meet) ({ at, pair } = meet);
+          else {
+            at = snapPoint(wp(p), ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view)).point;
+            const parts = bodiesAt(ctx, at, tol * (p.kind === 'touch' ? 2 : 1)).filter((b) => b !== ground);
+            if (!parts.length) return fail('Tap on a part (group ink into a part first with Make part).');
+            pair = parts.length >= 2 ? [parts[0]!, parts[1]!] : [ground, parts[0]!];
+          }
+          const [a, b] = pair;
           result = pinJointCommand(ctx.doc, { kind: this.mode === 'pin' ? 'revolute' : 'fixed', a, b, at });
           label = this.mode === 'pin' ? 'Add pin' : 'Add weld';
           break;
