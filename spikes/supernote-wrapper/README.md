@@ -47,7 +47,9 @@ nothing. The dependable route is from a computer with Android platform tools (`a
 1. Supernote: Settings → Security & Privacy → turn on **Sideloading** (accept the notice).
 2. Download
    https://github.com/jackhale98/sketcher/releases/download/supernote-spike/sketcher-supernote-spike.apk
-   on the computer, connect the Supernote by USB, and run
+   (always the newest build; the release notes also name the numbered file of the newest build,
+   e.g. `sketcher-supernote-spike-7.apk`, handy when a browser keeps an old copy) on the
+   computer, connect the Supernote by USB, and run
    `adb install -r sketcher-supernote-spike.apk` (`adb devices` should list the Supernote first).
 3. Supernote: Settings → Apps → Supernote App Store → **Sketcher (Supernote spike)** → Open.
    After the first open it stays in the sidebar.
