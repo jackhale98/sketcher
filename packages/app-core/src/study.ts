@@ -224,6 +224,12 @@ export interface StudyResult {
   codes: number[];
   /** codes === 0. */
   valid: boolean[];
+  /**
+   * Motions only: each part's rates (ẋ, ẏ, θ̇) per unit of the driven input (per rad or per m),
+   * and second derivatives, per sample; null where unsolved. See probes.ts.
+   */
+  velocities?: (ReadonlyMap<string, Pose2> | null)[];
+  accelerations?: (ReadonlyMap<string, Pose2> | null)[];
   /** Per measurement id, one evaluation per sample. */
   probes: Map<string, Evaluated[]>;
   /** Smallest clearance over all clearance probes and solved samples. */
@@ -421,6 +427,7 @@ export async function evaluateStudyWithSolver(
       params: ins.params,
       coords: ins.coords,
       frames: codes.map((c, k) => (c === SAMPLE_UNSOLVED ? null : posesFromQ(info.bodyIds, r.q, k * n))),
+      ...ratesPerInput(info.bodyIds, codes, n, r.qd, r.qdd, ins.rates[build.drivers.indexOf(first)]),
       codes,
       valid: codes.map((c) => c === SAMPLE_VALID),
       solverMessage: r.status.message,
@@ -448,6 +455,30 @@ export async function evaluateStudyWithSolver(
   } finally {
     void solver.unload(info.handle).catch(() => undefined);
   }
+}
+
+/**
+ * The solver's rates are per unit of the study parameter s; divide by du/ds of the driven input
+ * (a linear law, so d²u/ds² = 0) to get them per radian or per metre of that input.
+ */
+function ratesPerInput(
+  bodyIds: readonly string[],
+  codes: number[],
+  n: number,
+  qd: Float64Array | undefined,
+  qdd: Float64Array | undefined,
+  duds: number | undefined,
+): Pick<StudyResult, 'velocities' | 'accelerations'> {
+  if (!qd || !qdd || !duds) return {};
+  const scaled = (q: Float64Array, k: number, f: number) => {
+    const m = posesFromQ(bodyIds, q, k * n);
+    for (const [id, p] of m) m.set(id, { x: p.x * f, y: p.y * f, theta: p.theta * f });
+    return m;
+  };
+  return {
+    velocities: codes.map((c, k) => (c === SAMPLE_UNSOLVED ? null : scaled(qd, k, 1 / duds))),
+    accelerations: codes.map((c, k) => (c === SAMPLE_UNSOLVED ? null : scaled(qdd, k, 1 / (duds * duds)))),
+  };
 }
 
 /** A locked linkage cannot move; three links pinned in a triangle is the usual cause. */

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { expect, test, type Page } from '@playwright/test';
 import { details, gesture, line, savedDoc, tap, tool } from './helpers';
 
@@ -192,4 +193,70 @@ test('coupler-point trace, a joint range, and out-of-range steps flagged on the 
   await page.getByTestId('study-slider').fill('27');
   await expect(page.getByTestId('canvas-step-warning')).toHaveText('⚠ A joint is outside its range here');
   await page.screenshot({ path: `test-results/screenshots/${info.project.name}-range.png` });
+});
+
+test('M5 plots: velocity, angular velocity and acceleration over a motion, stacked; time axis; tap a plot to go there', async ({
+  page,
+}, info) => {
+  await fourBar(page);
+  await tool(page, 'measure');
+  await page.locator('[data-measure-mode="position"]').click();
+  await tap(page, 165, 220);
+  await tool(page, 'select');
+  await page.keyboard.press('Escape');
+  await tap(page, 100, 270);
+  await details(page);
+  await page
+    .getByTestId('part-joints')
+    .getByRole('listitem')
+    .filter({ hasText: 'Pin to ground' })
+    .getByTestId('drive-joint')
+    .click();
+  await page.getByTestId('motion-from').fill('0');
+  await page.getByTestId('motion-to').fill('360');
+  await page.getByTestId('motion-steps').fill('72');
+  await page.getByTestId('motion-apply').click();
+  const add = page.getByTestId('plot-add');
+  const labels = await add.locator('option').allTextContents();
+  // With no other measurement, the point's speed is plotted first.
+  await expect(page.getByTestId('plot-title').first()).toContainText(/ speed/);
+  await add.selectOption({ label: 'Part 1 angular velocity' });
+  await add.selectOption({ label: labels.find((l) => / acceleration$/.test(l) && !l.startsWith('Part'))! });
+  await expect(page.getByTestId('plot')).toHaveCount(3);
+  // The crank turns at the input speed: 60 rpm = 360°/s, at every step.
+  const crank = page.getByTestId('plot-title').filter({ hasText: 'Part 1 angular velocity' });
+  await expect(crank).toContainText('360 °/s');
+  await page.getByTestId('plot-speed').fill('30');
+  await expect(crank).toContainText('180 °/s');
+  // Against time: one turn at 30 rpm takes 2 s.
+  await page.getByTestId('plot-time').click();
+  await expect(page.getByTestId('plot').first()).toContainText('2 s');
+  // Tap the middle of a plot: the model goes to about half-way.
+  await page.getByTestId('plot').nth(1).scrollIntoViewIfNeeded();
+  const box = (await page.getByTestId('plot').nth(1).boundingBox())!;
+  await page.mouse.click(box.x + 58 + (box.width - 68) / 2, box.y + 40);
+  await expect(page.getByTestId('study-position')).toContainText('37/73');
+  await page.getByTestId('study-panel').evaluate((el) => (el.scrollTop = 0));
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-plots.png` });
+
+  // CSV: read back by Python's csv module (an external reader), every row the same width.
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-csv').click()]);
+  expect(file.suggestedFilename()).toBe('Untitled sketch - Motion 1.csv');
+  const path = info.outputPath('probes.csv');
+  await file.saveAs(path);
+  const out = JSON.parse(
+    execFileSync('python3', [
+      '-c',
+      `import csv,json,sys
+rows=[r for r in csv.reader(open(sys.argv[1],newline='',encoding='utf-8')) if r and not r[0].startswith('#')]
+head=rows[0]; data=rows[1:]
+w=head.index('Part 1 angular velocity (°/s)')
+print(json.dumps({'n':len(data),'widths':sorted({len(r) for r in data}),'cols':len(head),'w':[float(r[w]) for r in data],'time':head[3]}))`,
+      path,
+    ]).toString(),
+  );
+  expect(out.n).toBe(73);
+  expect(out.widths).toEqual([out.cols]);
+  expect(out.time).toBe('time (s)');
+  for (const w of out.w) expect(w).toBeCloseTo(180, 6);
 });

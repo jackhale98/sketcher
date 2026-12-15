@@ -6,8 +6,15 @@
     metresToUnit,
     unitToMetres,
     studyMeasurementIds,
+    studySeries,
+    seriesUnit,
+    sampleTimes,
     type Evaluated,
+    type ProbeSeries,
+    studyCsv,
   } from '@mechsketch/app-core';
+  import { download, fileName } from '../download.ts';
+  import { build } from '../version.ts';
   import type { Measurement } from '@mechsketch/schema';
   import type { Editor } from '../editor.svelte.ts';
   import Icon from './Icon.svelte';
@@ -80,19 +87,6 @@
       .map((id) => editor.doc.measurements.find((m) => m.id === id))
       .filter((m): m is Measurement => !!m),
   );
-  let chosen = $state<string | null>(null);
-  const plotted = $derived.by(() => {
-    const scalarOnes = measurements.filter(
-      (m) => m.kind === 'distance' || m.kind === 'angle' || m.kind === 'clearance',
-    );
-    return (
-      scalarOnes.find((m) => m.id === chosen) ??
-      scalarOnes.find((m) => m.id === r?.minClearance?.measurementId) ??
-      scalarOnes[0] ??
-      null
-    );
-  });
-
   const isAngle = (m: Measurement) => m.kind === 'angle';
   const show = (m: Measurement, v: number) => (isAngle(m) ? formatAngle(v, u) : L(v));
   const disp = (m: Measurement, v: number) => (isAngle(m) ? (v * 180) / Math.PI : metresToUnit(v, u.length));
@@ -120,19 +114,107 @@
     return { min: show(m, Math.min(...vals)), max: show(m, Math.max(...vals)) };
   }
 
-  const fails = $derived(new Set(r?.failures.find((f) => f.measurementId === plotted?.id)?.indices ?? []));
-  const target = $derived.by(() => {
-    const t = plotted?.target;
-    if (!t || !plotted) return null;
-    const tol = t.tolerance ?? 0;
-    const v = disp(plotted, t.value);
-    const dt = disp(plotted, tol);
-    return t.op === '>='
-      ? { lo: v - dt, hi: Infinity }
-      : t.op === '<='
-        ? { lo: -Infinity, hi: v + dt }
-        : { lo: v - dt, hi: v + dt };
+  // Plots (plan §11.2): any probe series, stacked, sharing the input axis and the cursor.
+  let speedText = $state('');
+  $effect(() => {
+    void r?.studyId;
+    speedText = angleDriven ? '60' : '10';
   });
+  const speed = $derived.by(() => {
+    const v = Number(speedText.replace(',', '.'));
+    if (!Number.isFinite(v) || v === 0) return undefined;
+    return angleDriven ? (v * 2 * Math.PI) / 60 : unitToMetres(v, u.length);
+  });
+  let byTime = $state(false);
+  const series = $derived(r && study && !r.message ? studySeries(editor.doc, study, r, { speed }) : []);
+  const hasRates = $derived(
+    series.some((x) => x.quantity === 'velocity' || x.quantity === 'angularVelocity'),
+  );
+  const groups = $derived.by(() => {
+    const by = (f: (x: ProbeSeries) => boolean) => series.filter(f);
+    return [
+      {
+        name: 'Measurements',
+        items: by((x) => !!x.measurementId && (x.quantity === 'length' || x.quantity === 'angle')),
+      },
+      {
+        name: 'Velocity and acceleration',
+        items: by((x) => !!x.measurementId && x.quantity !== 'length' && x.quantity !== 'angle'),
+      },
+      { name: 'Joints', items: by((x) => x.id.startsWith('joint:')) },
+      { name: 'Parts', items: by((x) => x.id.startsWith('part:')) },
+    ].filter((g) => g.items.length);
+  });
+  let shown = $state<string[] | null>(null);
+  $effect(() => {
+    void r?.studyId;
+    shown = null;
+  });
+  // Until something is picked: the minimum clearance, else the first scalar measurement, else a
+  // point's speed.
+  const shownIds = $derived.by(() => {
+    if (shown) return shown.filter((id) => series.some((x) => x.id === id));
+    const first =
+      series.find((x) => x.id === r?.minClearance?.measurementId) ??
+      series.find((x) => x.measurementId && !x.id.includes(':')) ??
+      series.find((x) => x.id.endsWith(':speed')) ??
+      series[0];
+    return first ? [first.id] : [];
+  });
+  function pickMeasurement(m: Measurement) {
+    const id = series.find((x) => x.measurementId === m.id)?.id;
+    if (id) shown = [id, ...shownIds.filter((x) => x !== id)];
+  }
+  const xs = $derived(
+    byTime && speed && hasRates && r
+      ? sampleTimes(r, speed)
+      : (r?.coords ?? []).map((c) =>
+          r?.coordinate === 'angle' ? (c * 180) / Math.PI : metresToUnit(c, u.length),
+        ),
+  );
+  function exportCsv() {
+    if (!r || !study) return;
+    const text = studyCsv(
+      editor.doc,
+      study,
+      r,
+      { appVersion: build.version, commit: build.commit, exportedAt: new Date().toISOString() },
+      { speed },
+    );
+    download(fileName(`${editor.doc.title} - ${study.name}`, 'csv'), text, 'text/csv;charset=utf-8');
+  }
+  const fmt = (v: number) => {
+    const a = Math.abs(v);
+    return String(a >= 1000 || a === 0 ? Math.round(v) : Number(v.toPrecision(3)));
+  };
+  const plots = $derived(
+    shownIds
+      .map((id) => series.find((x) => x.id === id)!)
+      .map((s) => {
+        const { unit, factor } = seriesUnit(s.quantity, u);
+        const m =
+          s.measurementId && s.id === s.measurementId ? measurements.find((x) => x.id === s.id) : undefined;
+        const t = m?.target;
+        let target: { lo: number; hi: number } | null = null;
+        if (t) {
+          const v = t.value * factor;
+          const dt = (t.tolerance ?? 0) * factor;
+          target =
+            t.op === '>='
+              ? { lo: v - dt, hi: Infinity }
+              : t.op === '<='
+                ? { lo: -Infinity, hi: v + dt }
+                : { lo: v - dt, hi: v + dt };
+        }
+        return {
+          s,
+          unit,
+          ys: s.values.map((v) => (v === null ? null : v * factor)),
+          fails: new Set(m ? (r?.failures.find((f) => f.measurementId === m.id)?.indices ?? []) : []),
+          target,
+        };
+      }),
+  );
 </script>
 
 {#if r && study}
@@ -265,7 +347,10 @@
             {#each measurements as m (m.id)}
               {@const e = r.probes.get(m.id)?.[editor.studyIndex]}
               {@const rg = range(m.id, m)}
-              <tr class:on={plotted?.id === m.id} onclick={() => (chosen = m.id)}>
+              <tr
+                class:on={shownIds.some((x) => x === m.id || x.startsWith(`${m.id}:`))}
+                onclick={() => pickMeasurement(m)}
+              >
                 <td class="name">{m.name}</td>
                 <td class:fail={e?.status === 'fail'} class:pass={e?.status === 'pass'}>{text(m, e)}</td>
                 <td>{rg.min}</td>
@@ -274,29 +359,85 @@
             {/each}
           </tbody>
         </table>
-        {#if plotted}
-          <Plot
-            xs={r.coords.map((c) =>
-              r.coordinate === 'angle' ? (c * 180) / Math.PI : metresToUnit(c, u.length),
-            )}
-            ys={(r.probes.get(plotted.id) ?? []).map((e) =>
-              e.scalar === null ? null : disp(plotted, e.scalar),
-            )}
-            index={editor.studyIndex}
-            {fails}
-            {target}
-            xLabel={(x) => `${Number(x.toFixed(1))}${r.coordinate === 'angle' ? '°' : ` ${u.length}`}`}
-            yLabel={(y) => `${Number(y.toFixed(2))}${isAngle(plotted) ? '°' : ''}`}
-            onpick={(i) => editor.setStudyIndex(i)}
-            label="{plotted.name} across the {noun}"
-          />
-        {/if}
       {:else}
         <p class="msg">
           This {noun} reads no measurements. Pin some (Measure tool){noun === 'sweep'
             ? ' and run a new sweep'
             : '; new ones are read automatically'}.
         </p>
+      {/if}
+      {#if series.length}
+        <div class="plots-head">
+          <select
+            aria-label="Add a plot"
+            data-testid="plot-add"
+            value=""
+            onchange={(e) => {
+              const el = e.currentTarget as HTMLSelectElement;
+              if (el.value) shown = [...shownIds.filter((x) => x !== el.value), el.value];
+              el.value = '';
+            }}
+          >
+            <option value="">Add a plot…</option>
+            {#each groups as g (g.name)}
+              <optgroup label={g.name}>
+                {#each g.items as x (x.id)}
+                  <option value={x.id} disabled={shownIds.includes(x.id)}>{x.label}</option>
+                {/each}
+              </optgroup>
+            {/each}
+          </select>
+          {#if hasRates}
+            <label class="speed">
+              at <input
+                class="num"
+                inputmode="decimal"
+                bind:value={speedText}
+                aria-label="Input speed"
+                data-testid="plot-speed"
+              />
+              {angleDriven ? 'rpm' : `${u.length}/s`}
+            </label>
+            <button
+              class="link"
+              aria-pressed={byTime}
+              onclick={() => (byTime = !byTime)}
+              data-testid="plot-time"
+            >
+              {byTime ? 'Against time' : 'Against input'}
+            </button>
+          {/if}
+          <button class="link" onclick={exportCsv} data-testid="export-csv">Export CSV</button>
+        </div>
+        {#each plots as p (p.s.id)}
+          {@const now = p.ys[editor.studyIndex]}
+          <div class="plot-title" data-testid="plot-title">
+            <span class="name">{p.s.label}</span>
+            <span class="num now">{now === null || now === undefined ? '—' : fmt(now)} {p.unit}</span>
+            <button
+              class="icon small"
+              onclick={() => (shown = shownIds.filter((x) => x !== p.s.id))}
+              aria-label="Remove the plot of {p.s.label}"
+            >
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+          <Plot
+            {xs}
+            ys={p.ys}
+            index={editor.studyIndex}
+            fails={p.fails}
+            target={p.target}
+            height={plots.length > 1 ? 110 : 150}
+            xLabel={(x) =>
+              byTime && hasRates
+                ? `${fmt(x)} s`
+                : `${Number(x.toFixed(1))}${r.coordinate === 'angle' ? '°' : ` ${u.length}`}`}
+            yLabel={(y) => `${fmt(y)}${p.unit === '°' ? '°' : ''}`}
+            onpick={(i) => editor.setStudyIndex(i)}
+            label="{p.s.label} ({p.unit}) across the {noun}"
+          />
+        {/each}
       {/if}
     {/if}
   </section>
@@ -425,6 +566,50 @@
   .why {
     color: var(--ink-2);
     margin-top: 2px;
+  }
+  .plots-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 6px 0 2px;
+    color: var(--ink-2);
+  }
+  .plots-head select {
+    min-height: 36px;
+    max-width: 100%;
+    font-size: 16px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+  }
+  .speed input {
+    width: 52px;
+    min-height: 36px;
+    padding: 0 6px;
+    font-size: 16px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+  }
+  .plot-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .plot-title .name {
+    flex: 1;
+    font-weight: 600;
+  }
+  .plot-title .now {
+    color: var(--ink-2);
+  }
+  .icon.small {
+    min-width: 32px;
+    min-height: 32px;
   }
   .why summary {
     cursor: pointer;

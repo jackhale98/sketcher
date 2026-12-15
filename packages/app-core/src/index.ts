@@ -25,4 +25,7 @@ export * from './mechanism.ts';
 export * from './path.ts';
 export * from './joints.ts';
 export * from './range-dial.ts';
+export * from './probes.ts';
+export * from './export-csv.ts';
+export * from './solver/tolerances.ts';
 export * from './underlay.ts';

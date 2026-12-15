@@ -26,6 +26,7 @@ import {
   pinJointCommand,
   sliderJointCommand,
   slotJointCommand,
+  studySeries,
   ulid,
   worldToLocal,
   type Command,
@@ -481,5 +482,58 @@ describe("Brown's 507: gears and cams", () => {
       expect(Math.abs(y(i).y - y(ref).y - (20 / Math.PI) * (r.coords[i]! - r.coords[ref]!))).toBeLessThan(
         0.1,
       );
+  });
+});
+
+describe('M5 probes: velocity and acceleration from the solver', () => {
+  it('slider-crank: the block velocity and acceleration match the closed form, per radian and per second', async () => {
+    const b = new Bench();
+    const guide = b.loose(seg([-20, 0], [140, 0]))[0]!;
+    const crank = b.part([seg([0, 0], [20, 0])]);
+    const rod = b.part([seg([20, 0], [80, 0])]);
+    const rim = circle([80, 0], 6);
+    const block = b.part([rim]);
+    const drive = b.pin(b.ground, crank, [0, 0]);
+    b.pin(crank, rod, [20, 0]);
+    b.pin(rod, block, [80, 0]);
+    b.slider(block, guide);
+    // A point measurement on the block (its circle's centre).
+    b.doc = applyCommand(b.doc, {
+      type: 'add',
+      measurements: [
+        {
+          kind: 'position',
+          id: ulid(),
+          name: 'Block',
+          point: { kind: 'primitivePoint', primitiveId: rim.id, role: 'center' },
+        },
+      ],
+    }).doc;
+    const r = await b.drive(drive, 0, 2 * Math.PI, 72);
+    allSolved(r);
+    const study = b.doc.studies.at(-1)!;
+    const m = b.doc.measurements[0]!.id;
+    const [rr, L] = [mm(20), mm(60)];
+    const S = (t: number) => Math.sqrt(L * L - (rr * Math.sin(t)) ** 2);
+    const v = (t: number) => -rr * Math.sin(t) - (rr * rr * Math.sin(t) * Math.cos(t)) / S(t);
+    const a = (t: number) =>
+      -rr * Math.cos(t) -
+      (rr * rr * Math.cos(2 * t)) / S(t) -
+      (rr * rr * Math.sin(t) * Math.cos(t)) ** 2 / S(t) ** 3;
+    for (const speed of [undefined, 10]) {
+      const k = speed ?? 1;
+      const series = new Map(studySeries(b.doc, study, r, { speed }).map((x) => [x.id, x]));
+      const vx = series.get(`${m}:vx`)!.values;
+      const vy = series.get(`${m}:vy`)!.values;
+      const ax = series.get(`${m}:ax`)!.values;
+      const w = series.get(`part:${crank}:w`)!.values;
+      for (const i of range(73)) {
+        const t = r.coords[i]!;
+        expect(vx[i]!).toBeCloseTo(v(t) * k, 9);
+        expect(vy[i]!).toBeCloseTo(0, 9);
+        expect(ax[i]!).toBeCloseTo(a(t) * k * k, 7);
+        expect(w[i]!).toBeCloseTo(k, 9);
+      }
+    }
   });
 });

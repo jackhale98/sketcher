@@ -13,11 +13,23 @@
     yLabel: (y: number) => string;
     onpick: (i: number) => void;
     label: string;
+    height?: number;
   }
-  let { xs, ys, index, fails = new Set(), target = null, xLabel, yLabel, onpick, label }: Props = $props();
+  let {
+    xs,
+    ys,
+    index,
+    fails = new Set(),
+    target = null,
+    xLabel,
+    yLabel,
+    onpick,
+    label,
+    height = 150,
+  }: Props = $props();
 
   let width = $state(320);
-  const H = 150;
+  const H = $derived(height);
   const M = { l: 58, r: 10, t: 10, b: 26 };
 
   const valid = $derived(ys.filter((y): y is number => y !== null && Number.isFinite(y)));
@@ -62,7 +74,7 @@
   }
 </script>
 
-<div class="plot" bind:clientWidth={width}>
+<div class="plot" bind:clientWidth={width} data-testid="plot">
   <svg {width} height={H} role="img" aria-label={label} onpointerdown={pick}>
     {#if target}
       {@const top = sy(Math.min(target.hi, yr[1]))}
