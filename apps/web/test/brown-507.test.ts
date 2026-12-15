@@ -1,0 +1,427 @@
+/**
+ * Brown's 507 Mechanical Movements (1868) as a test bench (owner request, G3): a spread of the
+ * planar movements built with the app's own authoring commands, driven through the real solver
+ * (WASM), and checked against closed-form kinematics. Numbers are Brown's movement numbers.
+ * Movements the app cannot model yet are listed in docs/testing/brown-507.md, not here.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { Primitive, ProjectDocument, Stroke } from '@mechsketch/schema';
+import {
+  applyCommand,
+  bodyById,
+  bodyPointToWorld,
+  createDocument,
+  createDriveCommand,
+  createSolverClient,
+  curvedSlotJointCommand,
+  evaluateStudyWithSolver,
+  gearJointCommand,
+  groundPartCommand,
+  makePartCommand,
+  motionRangeCommand,
+  pinJointCommand,
+  sliderJointCommand,
+  slotJointCommand,
+  ulid,
+  worldToLocal,
+  type Command,
+  type Point,
+  type PortLike,
+  type SolverApi,
+  type SolverRequest,
+  type StudyResult,
+} from '@mechsketch/app-core';
+import { createHandler } from '../src/lib/solver/handler.ts';
+import * as wasm from '../src/lib/solver/generated/kinematics.js';
+
+let solver: SolverApi;
+beforeAll(() => {
+  wasm.initSync({
+    module: readFileSync(join(import.meta.dirname, '../src/lib/solver/generated/kinematics_bg.wasm')),
+  });
+  const handle = createHandler(wasm);
+  const listeners: ((ev: { data: unknown }) => void)[] = [];
+  solver = createSolverClient({
+    postMessage: (msg: unknown) =>
+      queueMicrotask(() => {
+        const out = handle(msg as SolverRequest);
+        for (const l of listeners) l({ data: out.response });
+      }),
+    addEventListener: (_t: 'message', l: (ev: { data: unknown }) => void) => listeners.push(l),
+    removeEventListener: () => undefined,
+  } as unknown as PortLike);
+});
+
+/** Millimetres to metres. */
+const mm = (v: number) => v / 1000;
+const P = (x: number, y: number): Point => ({ x: mm(x), y: mm(y) });
+const deg = (d: number) => (d * Math.PI) / 180;
+
+const seg = (a: [number, number], b: [number, number]): Primitive => ({
+  kind: 'segment',
+  id: ulid(),
+  start: P(...a),
+  end: P(...b),
+});
+const circle = (c: [number, number], r: number): Primitive => ({
+  kind: 'circle',
+  id: ulid(),
+  center: P(...c),
+  radius: mm(r),
+});
+const strokeOf = (pts: [number, number][]): Stroke => ({
+  id: ulid(),
+  sampleLayout: 'x,y,t,p',
+  samples: pts.flatMap(([x, y], i) => [mm(x), mm(y), i * 8, -1]),
+  style: { color: '#1f1d1a', width: 0.0005 },
+});
+
+/** A mechanism built the way the app builds one: loose ink, Make part, then joint commands. */
+class Bench {
+  doc: ProjectDocument = createDocument();
+  private run(cmd: Command) {
+    this.doc = applyCommand(this.doc, cmd).doc;
+  }
+  /** Loose geometry: it belongs to the ground. */
+  loose(...prims: Primitive[]) {
+    this.run({ type: 'add', primitives: prims });
+    return prims;
+  }
+  /** A part made from new geometry. */
+  part(prims: Primitive[], strokes: Stroke[] = []): string {
+    this.run({ type: 'add', primitives: prims, strokes });
+    const m = makePartCommand(this.doc, [...prims.map((p) => p.id), ...strokes.map((s) => s.id)])!;
+    this.run(m.command);
+    return m.bodyId;
+  }
+  get ground() {
+    return this.doc.model.groundBodyId;
+  }
+  pin(a: string, b: string, at: [number, number]) {
+    const r = pinJointCommand(this.doc, { kind: 'revolute', a, b, at: P(...at) });
+    this.run(r.command);
+    return r.jointId;
+  }
+  fix(body: string) {
+    this.run(groundPartCommand(this.doc, body).command);
+  }
+  slider(body: string, guide: Primitive) {
+    const r = sliderJointCommand(this.doc, { slider: body, guideId: guide.id });
+    this.run(r.command);
+    return r.jointId;
+  }
+  slot(pinBody: string, at: [number, number], slot: Primitive) {
+    const r = slotJointCommand(this.doc, { pinBody, at: P(...at), slotId: slot.id });
+    this.run(r.command);
+    return r.jointId;
+  }
+  curvedSlot(pinBody: string, at: [number, number], stroke: Stroke) {
+    const r = curvedSlotJointCommand(this.doc, { pinBody, at: P(...at), path: { strokeId: stroke.id } });
+    this.run(r.command);
+    return r.jointId;
+  }
+  gears(a: Primitive, b: Primitive) {
+    this.run(gearJointCommand(this.doc, { circleA: a.id, circleB: b.id }).command);
+  }
+  /** The pin joining a part to the ground (made by gears, or by pin()). */
+  groundPin(body: string) {
+    return this.doc.model.joints.find(
+      (j) => j.kind === 'revolute' && j.bodyA === this.ground && j.bodyB === body,
+    )!.id;
+  }
+  /** Drive a joint from..to (rad or m, as its coordinate reads now) and sample the motion. */
+  async drive(jointId: string, from: number, to: number, steps: number): Promise<StudyResult> {
+    const d = createDriveCommand(this.doc, { jointId });
+    if (typeof d === 'string') throw new Error(d);
+    this.run(d.command);
+    const m = motionRangeCommand(this.doc, d.studyId, { from, to, steps });
+    if (typeof m === 'string') throw new Error(m);
+    this.run(m);
+    return evaluateStudyWithSolver(solver, this.doc, d.studyId);
+  }
+  /** Where a point drawn at `at` on a part is at sample i (mm). */
+  track(r: StudyResult, body: string, at: [number, number]): (i: number) => Point {
+    const local = worldToLocal(bodyById(this.doc, body)!.pose, P(...at));
+    return (i) => {
+      const pose = r.frames[i]?.get(body);
+      if (!pose) throw new Error(`sample ${i} not solved: ${r.stop?.text ?? r.message ?? ''}`);
+      const w = bodyPointToWorld(pose, local.x, local.y);
+      return { x: w.x * 1000, y: w.y * 1000 };
+    };
+  }
+  angle(r: StudyResult, body: string): (i: number) => number {
+    const t0 = bodyById(this.doc, body)!.pose.theta;
+    return (i) => r.frames[i]!.get(body)!.theta - t0;
+  }
+}
+
+const allSolved = (r: StudyResult) => {
+  expect(r.message, r.message).toBeUndefined();
+  expect(r.stop, r.stop?.text).toBeUndefined();
+  expect(r.codes.every((c) => c === 0)).toBe(true);
+};
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+describe("Brown's 507: cranks, yokes and slotted levers", () => {
+  it('92 crank and connecting rod: the slider follows r·cosθ + √(L² − r²·sin²θ) over a full turn', async () => {
+    const b = new Bench();
+    const guide = b.loose(seg([-20, 0], [140, 0]))[0]!;
+    const crank = b.part([seg([0, 0], [20, 0])]);
+    const rod = b.part([seg([20, 0], [80, 0])]);
+    const block = b.part([circle([80, 0], 6)]);
+    const drive = b.pin(b.ground, crank, [0, 0]);
+    b.pin(crank, rod, [20, 0]);
+    b.pin(rod, block, [80, 0]);
+    b.slider(block, guide);
+    const r = await b.drive(drive, 0, 2 * Math.PI, 72);
+    allSolved(r);
+    const x = b.track(r, block, [80, 0]);
+    for (const i of range(73)) {
+      const t = r.coords[i]!;
+      expect(x(i).x).toBeCloseTo(20 * Math.cos(t) + Math.sqrt(60 ** 2 - (20 * Math.sin(t)) ** 2), 4);
+      expect(x(i).y).toBeCloseTo(0, 6);
+    }
+  });
+
+  it('93 crank with slotted yoke (Scotch yoke): the yoke moves exactly r·cosθ', async () => {
+    const b = new Bench();
+    const guide = b.loose(seg([0, -40], [140, -40]))[0]!;
+    const crank = b.part([seg([0, 0], [20, 0])]);
+    const slot = seg([20, -30], [20, 30]);
+    const yoke = b.part([slot, seg([20, -40], [90, -40])]);
+    const drive = b.pin(b.ground, crank, [0, 0]);
+    b.slider(yoke, guide);
+    b.slot(crank, [20, 0], slot);
+    const r = await b.drive(drive, 0, 2 * Math.PI, 72);
+    allSolved(r);
+    const y = b.track(r, yoke, [90, -40]);
+    for (const i of range(73)) expect(y(i).x - 90).toBeCloseTo(20 * Math.cos(r.coords[i]!) - 20, 4);
+  });
+
+  it('100 quick-return crank: the lever swings ±30° and returns twice as fast as it cuts', async () => {
+    // Lever pivot O (0,0), slot along the lever; crank centre 50 mm above O, crank 25 mm.
+    const b = new Bench();
+    const slot = seg([0, 0], [0, 100]);
+    const lever = b.part([slot]);
+    const crank = b.part([seg([0, 50], [0, 75])]);
+    b.pin(b.ground, lever, [0, 0]);
+    const drive = b.pin(b.ground, crank, [0, 50]);
+    b.slot(crank, [0, 75], slot);
+    const r = await b.drive(drive, 0, 2 * Math.PI, 360);
+    allSolved(r);
+    const phi = b.angle(r, lever);
+    const swings = range(361).map(phi);
+    expect(Math.max(...swings)).toBeCloseTo(deg(30), 3);
+    expect(Math.min(...swings)).toBeCloseTo(-deg(30), 3);
+    // Steps from one extreme to the other, each way: 240° of crank turn against 120°.
+    const iMax = swings.indexOf(Math.max(...swings));
+    const iMin = swings.indexOf(Math.min(...swings));
+    const oneWay = (iMin - iMax + 360) % 360;
+    expect(Math.max(oneWay, 360 - oneWay) / Math.min(oneWay, 360 - oneWay)).toBeCloseTo(2, 1);
+  });
+
+  it('231 drag link: a double-crank four-bar turns the follower a full turn for each crank turn', async () => {
+    // Ground 20, crank 50, coupler 60, follower 55 (Grashof, shortest link fixed).
+    const A: [number, number] = [0, 50];
+    const O2: [number, number] = [20, 0];
+    // B: 60 from A and 55 from O2 (the upper intersection).
+    const d = Math.hypot(O2[0] - A[0], O2[1] - A[1]);
+    const a = (60 ** 2 - 55 ** 2 + d * d) / (2 * d);
+    const h = Math.sqrt(60 ** 2 - a * a);
+    const ux = (O2[0] - A[0]) / d;
+    const uy = (O2[1] - A[1]) / d;
+    const B: [number, number] = [A[0] + a * ux - h * uy, A[1] + a * uy + h * ux];
+    const b = new Bench();
+    const crank = b.part([seg([0, 0], A)]);
+    const coupler = b.part([seg(A, B)]);
+    const follower = b.part([seg(O2, B)]);
+    const drive = b.pin(b.ground, crank, [0, 0]);
+    b.pin(crank, coupler, A);
+    b.pin(coupler, follower, B);
+    b.pin(b.ground, follower, O2);
+    const r = await b.drive(drive, 0, 2 * Math.PI, 144);
+    allSolved(r);
+    const psi = b.angle(r, follower);
+    let total = 0;
+    for (const i of range(144)) {
+      const dpsi = psi(i + 1) - psi(i);
+      total += Math.atan2(Math.sin(dpsi), Math.cos(dpsi));
+    }
+    expect(total).toBeCloseTo(2 * Math.PI, 3);
+  });
+
+  it('344 oscillating engine: the trunnioned cylinder always points at the crank pin', async () => {
+    const b = new Bench();
+    const crank = b.part([seg([0, 0], [20, 0])]);
+    const rod = b.part([seg([20, 0], [60, 0])]);
+    const bore = seg([50, 0], [100, 0]);
+    const cylinder = b.part([bore]);
+    const drive = b.pin(b.ground, crank, [0, 0]);
+    b.pin(crank, rod, [20, 0]);
+    b.pin(b.ground, cylinder, [100, 0]);
+    b.slider(rod, bore);
+    const r = await b.drive(drive, 0, 2 * Math.PI, 72);
+    allSolved(r);
+    const phi = b.angle(r, cylinder);
+    for (const i of range(73)) {
+      const t = r.coords[i]!;
+      const want = Math.atan2(20 * Math.sin(t), 20 * Math.cos(t) - 100) - Math.PI;
+      const err = Math.atan2(Math.sin(phi(i) - want), Math.cos(phi(i) - want));
+      expect(err).toBeCloseTo(0, 6);
+    }
+  });
+});
+
+describe("Brown's 507: straight-line motions and drawing instruments", () => {
+  it("335 Watt's parallel motion: the coupler's middle stays within 0.5% of its travel of a straight line", async () => {
+    const b = new Bench();
+    const left = b.part([seg([-50, 0], [0, 0])]);
+    const link = b.part([seg([0, 0], [0, 20])]);
+    const right = b.part([seg([0, 20], [50, 20])]);
+    const drive = b.pin(b.ground, left, [-50, 0]);
+    b.pin(left, link, [0, 0]);
+    b.pin(link, right, [0, 20]);
+    b.pin(b.ground, right, [50, 20]);
+    const r = await b.drive(drive, -deg(10), deg(10), 40);
+    allSolved(r);
+    const p = b.track(r, link, [0, 10]);
+    const xs = range(41).map((i) => p(i).x);
+    const ys = range(41).map((i) => p(i).y);
+    const travel = Math.max(...ys) - Math.min(...ys);
+    expect(travel).toBeGreaterThan(15);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(0.005 * travel);
+  });
+
+  it('339 Scott Russell straight line: the bar end moves on an exact straight line', async () => {
+    const s = Math.sqrt(3);
+    const b = new Bench();
+    const slot = b.loose(seg([-70, 0], [70, 0]))[0]!;
+    const radius = b.part([seg([0, 0], [15, 15 * s])]);
+    const bar = b.part([seg([30, 0], [0, 30 * s])]);
+    const drive = b.pin(b.ground, radius, [0, 0]);
+    b.pin(radius, bar, [15, 15 * s]);
+    b.slot(bar, [30, 0], slot);
+    const r = await b.drive(drive, -deg(40), deg(20), 60);
+    allSolved(r);
+    const c = b.track(r, bar, [0, 30 * s]);
+    for (const i of range(61)) expect(c(i).x).toBeCloseTo(0, 5);
+    expect(c(0).y).toBeCloseTo(60 * Math.sin(deg(20)), 4);
+  });
+
+  it('152 ellipsograph: the pencil on the bar draws an exact ellipse', async () => {
+    // Studs A (30,0) and B (0,40) in crossed grooves; pencil P = A + 1.4·(B − A).
+    const b = new Bench();
+    const gx = b.loose(seg([-60, 0], [60, 0]))[0]!;
+    const gy = b.loose(seg([0, -60], [0, 60]))[0]!;
+    const bar = b.part([seg([30, 0], [-12, 56])]);
+    const drive = b.slot(bar, [30, 0], gx);
+    b.slot(bar, [0, 40], gy);
+    // A's coordinate is its distance from the groove's start (−60): 90 mm now; drive to 70.
+    const r = await b.drive(drive, mm(90), mm(65), 50);
+    allSolved(r);
+    const p = b.track(r, bar, [-12, 56]);
+    for (const i of range(51)) {
+      const { x, y } = p(i);
+      expect((x / 20) ** 2 + (y / 70) ** 2).toBeCloseTo(1, 5);
+    }
+  });
+
+  it('246 pantograph: with the tracer led along a line, the pencil follows at exactly twice the scale', async () => {
+    const s = 30 * Math.sqrt(3);
+    const b = new Bench();
+    const guide = b.loose(seg([10, -20], [50, 20]))[0]!;
+    const ob = b.part([seg([0, 0], [30, s])]);
+    const bp = b.part([seg([30, s], [60, 0])]);
+    const dt = b.part([seg([15, s / 2], [30, 0])]);
+    const te = b.part([seg([30, 0], [45, s / 2])]);
+    b.pin(b.ground, ob, [0, 0]);
+    b.pin(ob, bp, [30, s]);
+    b.pin(ob, dt, [15, s / 2]);
+    b.pin(bp, te, [45, s / 2]);
+    b.pin(dt, te, [30, 0]);
+    const drive = b.slot(dt, [30, 0], guide);
+    const now = Math.hypot(20, 20); // T from the guide's start
+    const r = await b.drive(drive, mm(now - 15), mm(now + 15), 30);
+    allSolved(r);
+    const t = b.track(r, dt, [30, 0]);
+    const pen = b.track(r, bp, [60, 0]);
+    for (const i of range(31)) {
+      expect(pen(i).x).toBeCloseTo(2 * t(i).x, 4);
+      expect(pen(i).y).toBeCloseTo(2 * t(i).y, 4);
+    }
+  });
+
+  it('144 lazy tongs: three crossed pairs multiply the handle travel by the tongs’ geometry', async () => {
+    // Units of half-width w = 10 and half-height h = 10: bars at 45°, each 2·√200 long.
+    const b = new Bench();
+    const handle = b.loose(seg([0, -5], [0, 40]))[0]!;
+    const up: string[] = [];
+    const down: string[] = [];
+    for (let k = 0; k < 3; k++) {
+      up.push(b.part([seg([20 * k, -10], [20 * k + 20, 10])]));
+      down.push(b.part([seg([20 * k, 10], [20 * k + 20, -10])]));
+      b.pin(up[k]!, down[k]!, [20 * k + 10, 0]);
+      if (k > 0) {
+        b.pin(up[k - 1]!, down[k]!, [20 * k, 10]);
+        b.pin(down[k - 1]!, up[k]!, [20 * k, -10]);
+      }
+    }
+    b.pin(b.ground, up[0]!, [0, -10]);
+    const drive = b.slot(down[0]!, [0, 10], handle);
+    // The top stud is 15 mm up the handle groove now; close the tongs to 8 mm, open to 25 mm.
+    const r = await b.drive(drive, mm(10), mm(22), 40);
+    allSolved(r);
+    const tip = b.track(r, up[2]!, [60, 10]);
+    const half = Math.sqrt(200);
+    for (const i of range(41)) {
+      const gap = r.coords[i]! * 1000 - 5 + 10; // stud height above the fixed foot
+      const w = Math.sqrt(half ** 2 - (gap / 2) ** 2);
+      expect(tip(i).x).toBeCloseTo(6 * w, 3);
+    }
+  });
+});
+
+describe("Brown's 507: gears and cams", () => {
+  it('34 internal gear and pinion: the pinion turns the same way, three times as fast', async () => {
+    const b = new Bench();
+    const ringRim = circle([0, 0], 60);
+    const pinionRim = circle([40, 0], 20);
+    const ring = b.part([ringRim]);
+    const pinion = b.part([pinionRim]);
+    b.gears(ringRim, pinionRim);
+    const r = await b.drive(b.groundPin(ring), 0, deg(120), 24);
+    allSolved(r);
+    const a = b.angle(r, pinion);
+    for (const i of range(25)) expect(a(i)).toBeCloseTo(3 * r.coords[i]!, 6);
+  });
+
+  it('97 grooved heart cam: a hand-drawn heart groove gives near-uniform traverse', async () => {
+    // Groove radius r(φ) = 15 + (20/π)·|φ| mm, φ from the follower's direction: 20 mm per half turn.
+    const pts: [number, number][] = [];
+    for (let k = -180; k <= 180; k++) {
+      const f = deg(k);
+      const rr = 15 + (20 / Math.PI) * Math.abs(f);
+      pts.push([rr * Math.sin(f), rr * Math.cos(f)]);
+    }
+    const groove = strokeOf(pts);
+    const b = new Bench();
+    const guide = b.loose(seg([0, 10], [0, 80]))[0]!;
+    const cam = b.part([circle([0, 0], 42)], [groove]);
+    const follower = b.part([seg([0, 15], [0, 70])]);
+    const drive = b.pin(b.ground, cam, [0, 0]);
+    b.slider(follower, guide);
+    b.curvedSlot(follower, [0, 15], groove);
+    const r = await b.drive(drive, 0, Math.PI, 90);
+    allSolved(r);
+    const y = b.track(r, follower, [0, 15]);
+    // Uniform traverse away from the heart's two points, which the ink smoothing rounds off (the
+    // follower starts 0.55 mm high on the rounded inner point): slope 20/π mm per radian.
+    const ref = 10;
+    for (const i of range(91).filter((i) => i >= ref && i <= 80))
+      expect(Math.abs(y(i).y - y(ref).y - (20 / Math.PI) * (r.coords[i]! - r.coords[ref]!))).toBeLessThan(
+        0.1,
+      );
+  });
+});
