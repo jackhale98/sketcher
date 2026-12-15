@@ -34,7 +34,7 @@ Not added: `ulid` (a 60-line local implementation in app-core instead, monotonic
 | wasm-bindgen-cli (cargo)     | 0.2.130    | MIT/Apache-2.0 | Generates JS bindings. Used instead of wasm-pack per plan §7.3                            |
 | proptest (cargo, dev)        | 1.12       | MIT/Apache-2.0 | Property tests (Jacobians, invariance)                                                    |
 
-CI-only readers for the export tests (M5 exit: exports open in external tools), installed with apt in the E2E job; nothing ships: qpdf (Apache-2.0, `qpdf --check`), poppler-utils (GPL-2.0, `pdfinfo`, `pdftotext`, `pdftoppm`), librsvg2-bin (LGPL-2.1, `rsvg-convert`). Python's standard `csv` and `xml.etree` read the CSV and SVG. The PDF writer is ~250 lines in app-core (`export-pdf.ts`), so no PDF library was added (ADR-011).
+CI-only readers for the export tests (M5 exit: exports open in external tools), installed with apt in the E2E job; nothing ships (owner-approved 2026-12-15): qpdf (Apache-2.0, `qpdf --check`), poppler-utils (GPL-2.0, `pdfinfo`, `pdftotext`, `pdftoppm`), librsvg2-bin (LGPL-2.1, `rsvg-convert`). Python's standard `csv` and `xml.etree` read the CSV and SVG. The PDF writer is ~250 lines in app-core (`export-pdf.ts`), so no PDF library was added (ADR-011).
 
 ESLint is not yet configured: TypeScript strict mode, svelte-check and the boundary script cover M0. Adding ESLint is an M1 task in docs/project/m0-tasks.md (needs owner approval as a new dependency).
 

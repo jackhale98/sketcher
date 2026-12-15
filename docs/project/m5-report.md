@@ -17,6 +17,7 @@ Also in M5: belt and chain drives (open or crossed) and rack and pinion (ADR-014
 
 - Belt, chain and rack-and-pinion joints (ADR-014).
 - No backwards compatibility needed before release. The project file's `exportedBy` was added to schema v1 without a version bump.
+- CI installs qpdf, poppler-utils and librsvg for the export tests (test-only). The ADR-011 and ADR-007 implementation notes are accepted (2026-12-15).
 
 ## For the owner to try
 
