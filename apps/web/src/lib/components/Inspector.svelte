@@ -331,6 +331,45 @@
               onkeydown={onKey}
             />{/key}
         </label>
+        {@const exact = d.sketch.primitives.filter(
+          (x) => x.ownerBodyId === b.id && (x.kind === 'segment' || x.kind === 'circle' || x.kind === 'arc'),
+        )}
+        {#if exact.length}
+          <details class="dims" open={exact.length <= 4}>
+            <summary>Dimensions</summary>
+            {#each exact as g, i (g.id)}
+              <label class="row">
+                <span>
+                  {g.kind === 'segment' ? 'Line' : g.kind === 'circle' ? 'Circle Ø' : 'Arc Ø'}
+                  {exact.filter((x) => x.kind === g.kind).length > 1
+                    ? ` ${exact.slice(0, i + 1).filter((x) => x.kind === g.kind).length}`
+                    : ''}
+                </span>
+                {#key g}
+                  <input
+                    type="text"
+                    inputmode="decimal"
+                    class="num"
+                    value={fieldValue(
+                      g.kind === 'segment'
+                        ? (g.typedLength ?? Math.hypot(g.end.x - g.start.x, g.end.y - g.start.y))
+                        : g.kind === 'circle' || g.kind === 'arc'
+                          ? 2 * g.radius
+                          : 0,
+                    )}
+                    onchange={(e) =>
+                      commitLength(e, (m) =>
+                        editor.resizeGeometry(g.id, g.kind === 'segment' ? { length: m } : { radius: m / 2 }),
+                      )}
+                    onkeydown={onKey}
+                    data-testid="dimension-input"
+                  />
+                {/key}
+                <span class="unit">{u.length}</span>
+              </label>
+            {/each}
+          </details>
+        {/if}
         <dl class="num">
           <dt>Origin</dt>
           <dd>{L(b.pose.x)}, {L(b.pose.y)}</dd>
@@ -789,6 +828,11 @@
   }
   .actions button {
     min-height: 40px;
+  }
+  .dims summary {
+    cursor: pointer;
+    color: var(--ink-2);
+    margin: 4px 0;
   }
   .hint {
     margin: 4px 0;

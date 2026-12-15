@@ -85,6 +85,7 @@ import {
   type ViewTransform,
   type WorldSample,
   ulid,
+  resizeCommand,
   addNoteCommand,
   addLayerCommand,
   deleteLayerCommand,
@@ -986,6 +987,12 @@ export class Editor {
     if (this.execute({ type: 'remove', ids: [...ids] }, n === 1 ? 'Delete item' : `Delete ${n} items`)) {
       this.selection = EMPTY;
     }
+  }
+
+  /** A line's length, or a circle's or arc's radius, inside a part (pins and gears follow). */
+  resizeGeometry(id: string, size: { length?: number; radius?: number }): void {
+    const c = resizeCommand(this.doc, id, size);
+    if (c) this.execute(c, size.length ? 'Line length' : 'Circle size');
   }
 
   setSegmentLength(id: string, metres: number): void {
