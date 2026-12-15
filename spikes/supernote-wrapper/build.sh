@@ -19,14 +19,21 @@ cp "$OUT/base.apk" "$OUT/unsigned.apk"
 (cd "$OUT/dex" && zip -q ../unsigned.apk classes.dex)
 "$BT/zipalign" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 
-# Signing: the key in SPIKE_KEYSTORE (base64, a GitHub secret) keeps updates installable over
-# the last build. Without it a throwaway key is made, and the old build must be uninstalled first.
+# Signing: one key for every build, so a new build installs over the last one and keeps the
+# sketches saved in it. Taken from SPIKE_KEYSTORE (base64) if set, else from keystore/spike.p12
+# (CI keeps that file in the repository's Actions cache), else made there once.
 KS="$OUT/spike.keystore"
+KEEP=keystore/spike.p12
 if [ -n "${SPIKE_KEYSTORE:-}" ]; then
   printf '%s' "$SPIKE_KEYSTORE" | base64 -d > "$KS"
 else
-  keytool -genkeypair -keystore "$KS" -storepass spikepass -keypass spikepass -alias spike \
-    -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Sketcher spike" >/dev/null 2>&1
+  if [ ! -s "$KEEP" ]; then
+    mkdir -p keystore
+    keytool -genkeypair -keystore "$KEEP" -storetype PKCS12 -storepass spikepass -keypass spikepass \
+      -alias spike -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Sketcher spike" >/dev/null 2>&1
+    echo "made a new signing key: uninstall earlier builds before installing this one"
+  fi
+  cp "$KEEP" "$KS"
 fi
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:spikepass --ks-key-alias spike \
   --out "$OUT/sketcher-supernote-spike.apk" "$OUT/aligned.apk"

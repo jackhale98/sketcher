@@ -48,10 +48,11 @@ publishes the APK to the `supernote-spike` pre-release. Locally, with the Androi
 3. Open **Sketcher (Supernote spike)**. It needs Wi-Fi the first time; after that the web app is
    cached and works offline.
 
-Signing: with a `SPIKE_KEYSTORE` repository secret (a base64 PKCS12 keystore, password and
-key password `spikepass`, alias `spike`) every build has the same key and installs over the
-last one. Without it each build has a throwaway key: uninstall the old build first, which also
-deletes the sketches saved in it.
+Signing: every build uses one key, kept in the repository's Actions cache, so a new build
+installs over the last one and keeps your sketches. GitHub drops a cache entry unused for 7
+days; if that happens the next build makes a new key and its log says so: then uninstall the
+old build first (which deletes the sketches saved in it). A `SPIKE_KEYSTORE` secret (base64
+PKCS12, passwords `spikepass`, alias `spike`) overrides the cache if one is ever added.
 
 ## What to try
 

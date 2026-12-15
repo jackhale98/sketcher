@@ -11,3 +11,4 @@ apps/web/src/lib/solver/generated/
 
 # Supernote spike build output
 spikes/supernote-wrapper/build/
+spikes/supernote-wrapper/keystore/

@@ -22,10 +22,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The signing key lives in the repository's Actions cache (the secrets API is not
+      # reachable from the agent that set this up). Same key every build: updates install over.
+      - name: Restore signing key
+        id: key
+        uses: actions/cache/restore@v4
+        with:
+          path: spikes/supernote-wrapper/keystore/spike.p12
+          key: supernote-spike-keystore-v1
       - name: Build
         env:
           SPIKE_KEYSTORE: ${{ secrets.SPIKE_KEYSTORE }}
         run: bash spikes/supernote-wrapper/build.sh
+      - name: Keep signing key
+        if: steps.key.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: spikes/supernote-wrapper/keystore/spike.p12
+          key: supernote-spike-keystore-v1
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
