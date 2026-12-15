@@ -24,7 +24,7 @@ function train() {
   ];
   let d = docWith([], [ga, gb, gc, gd]);
   d = applyCommand(d, addLayerCommand(d).command).doc;
-  d = applyCommand(d, moveToLayerCommand(d, [gc.id, gd.id], d.layers![1]!.id)).doc;
+  d = applyCommand(d, moveToLayerCommand(d, [gc.id, gd.id], d.layers![1]!.id)!).doc;
   const ids: string[] = [];
   for (const g of [ga, gb, gc, gd]) {
     const P = makePartCommand(d, [g.id])!;
