@@ -214,6 +214,12 @@
     <header>
       <h2>{title}</h2>
       <span class="summary num">{summary}</span>
+      {#if looseCount > 0 && !expanded}
+        <!-- Phones, collapsed sheet: the main action without expanding it. -->
+        <button class="quick primary" onclick={() => editor.makePart()} data-testid="quick-make-part">
+          Make part
+        </button>
+      {/if}
       <button
         class="icon"
         onclick={() => editor.deleteSelection()}
@@ -641,7 +647,8 @@
 
 <style>
   .handle,
-  .summary {
+  .summary,
+  .quick {
     display: none;
   }
   .inspector {
@@ -837,6 +844,13 @@
     }
     .collapsed .body {
       display: none;
+    }
+    .quick {
+      display: inline-flex;
+      align-items: center;
+      min-height: 40px;
+      padding: 0 12px;
+      white-space: nowrap;
     }
     .collapsed {
       overflow: hidden;

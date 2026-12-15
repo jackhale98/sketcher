@@ -1049,10 +1049,16 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: OverlayState): voi
         ctx.arc(c.x, c.y, p.radius * k, 0, 2 * Math.PI);
         ctx.stroke();
       } else if (p.kind === 'marquee') {
+        // CAD convention: a solid window (left to right) selects what it encloses; a dashed
+        // green crossing box (right to left) selects what it touches.
         const a = scr(p.a.x, p.a.y);
         const b = scr(p.b.x, p.b.y);
+        const colour = p.crossing ? pal.ok : pal.geom;
+        ctx.save();
+        ctx.strokeStyle = colour;
+        ctx.fillStyle = colour;
         ctx.lineWidth = 1;
-        ctx.setLineDash([4, 3]);
+        if (p.crossing) ctx.setLineDash([5, 4]);
         ctx.strokeRect(
           Math.min(a.x, b.x) + 0.5,
           Math.min(a.y, b.y) + 0.5,
@@ -1060,9 +1066,11 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: OverlayState): voi
           Math.abs(b.y - a.y),
         );
         ctx.setLineDash([]);
-        ctx.globalAlpha = 0.06;
+        ctx.globalAlpha = 0.08;
         ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
         ctx.globalAlpha = 1;
+        ctx.restore();
+        label(ctx, p.crossing ? 'Touches' : 'Encloses', b.x + 10, b.y + 16, colour, pal);
       } else if (p.kind === 'picks') {
         for (const l of p.lines) {
           const a = scr(l.a.x, l.a.y);

@@ -9,7 +9,18 @@ import { primitiveToWorld, strokeToWorld } from './bodies.ts';
 import { SAMPLE_STRIDE } from '@mechsketch/sketch';
 import type { Point } from './coords.ts';
 import { entityBox, primitiveKeyPoints, type Entity } from './document.ts';
-import { boxContains, boxesOverlap, dist, distToArc, distToSegment, inflate, type Box } from './geometry.ts';
+import {
+  arcTouchesBox,
+  boxContains,
+  boxesOverlap,
+  boxHasPoint,
+  dist,
+  distToArc,
+  distToSegment,
+  inflate,
+  segmentTouchesBox,
+  type Box,
+} from './geometry.ts';
 
 export class GridIndex {
   private readonly cells = new Map<string, Set<string>>();
@@ -207,7 +218,44 @@ export function hitAll(index: SceneIndex, p: Point, tol: number): string[] {
     .filter((id) => distanceToEntity(index.entity(id)!, p) <= tol);
 }
 
-/** Entities whose bounding box lies entirely inside `b` (marquee selection). */
+/** Whether an entity's drawn geometry touches box b (crossing selection). */
+export function entityTouchesBox(e: Entity, b: Box): boolean {
+  if (boxContains(b, entityBox(e))) return true;
+  if (e.kind === 'stroke') {
+    const s = e.value.samples;
+    const n = Math.floor(s.length / SAMPLE_STRIDE);
+    if (n === 1) return boxHasPoint(b, { x: s[0]!, y: s[1]! });
+    for (let i = 1; i < n; i++) {
+      const k = i * SAMPLE_STRIDE;
+      if (segmentTouchesBox({ x: s[k - 4]!, y: s[k - 3]! }, { x: s[k]!, y: s[k + 1]! }, b)) return true;
+    }
+    return false;
+  }
+  const q = e.value;
+  switch (q.kind) {
+    case 'point':
+      return boxHasPoint(b, q.at);
+    case 'segment':
+      return segmentTouchesBox(q.start, q.end, b);
+    case 'circle':
+      return arcTouchesBox(q.center, q.radius, 0, 2 * Math.PI, b);
+    case 'arc':
+      return arcTouchesBox(q.center, q.radius, q.startAngle, q.sweepAngle, b);
+    case 'polyline': {
+      const pts = q.closed ? [...q.points, q.points[0]!] : q.points;
+      if (pts.length === 1) return boxHasPoint(b, pts[0]!);
+      for (let i = 1; i < pts.length; i++) if (segmentTouchesBox(pts[i - 1]!, pts[i]!, b)) return true;
+      return false;
+    }
+  }
+}
+
+/** Entities that touch box b anywhere (crossing selection, drawn right to left). */
+export function entitiesTouching(index: SceneIndex, b: Box): string[] {
+  return index.query(b).filter((id) => entityTouchesBox(index.entity(id)!, b));
+}
+
+/** Entities whose bounding box lies entirely inside `b` (window selection, drawn left to right). */
 export function entitiesInside(index: SceneIndex, b: Box): string[] {
   return index.query(b).filter((id) => {
     const e = index.entity(id)!;

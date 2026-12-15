@@ -42,6 +42,7 @@ import { snapAngle, snapLineEnd, snapPoint, snapRadius, type SnapSettings } from
 import {
   distanceToEntity,
   entitiesInside,
+  entitiesTouching,
   hitAll,
   hitTest,
   snapTargets,
@@ -107,7 +108,8 @@ export type ToolPreview =
   | { kind: 'circle'; center: Point; radius: number }
   | { kind: 'arc'; center: Point; radius: number; startAngle: number; sweep: number; stage: 1 | 2 }
   | { kind: 'erase'; ids: string[]; at: Point; radius: number }
-  | { kind: 'marquee'; a: Point; b: Point }
+  /** crossing: drawn right to left, selects what it touches; else a window (encloses). */
+  | { kind: 'marquee'; a: Point; b: Point; crossing: boolean }
   | { kind: 'picks'; points: Point[]; lines: { a: Point; b: Point }[]; rubber?: { a: Point; b: Point } };
 
 export interface Tool {
@@ -619,7 +621,7 @@ export class SelectTool extends BaseTool {
         break;
       }
       case 'marquee':
-        this.preview = { kind: 'marquee', a: wp(n.start), b: wp(p) };
+        this.preview = { kind: 'marquee', a: wp(n.start), b: wp(p), crossing: p.x < n.start.x };
         break;
     }
   }
@@ -655,7 +657,10 @@ export class SelectTool extends BaseTool {
         maxX: Math.max(a.x, b.x),
         maxY: Math.max(a.y, b.y),
       };
-      const ids = new Set(entitiesInside(ctx.index, box).map((id) => ctx.index.owner(id) ?? id));
+      // CAD convention: left to right selects what the box encloses (window); right to left,
+      // anything it touches (crossing). Direction is judged on screen.
+      const hits = p.x < m.start.x ? entitiesTouching(ctx.index, box) : entitiesInside(ctx.index, box);
+      const ids = new Set(hits.map((id) => ctx.index.owner(id) ?? id));
       ctx.select([...ids], m.start.shift ? 'add' : 'replace');
     } else if (m.kind === 'press' && reason === 'up') {
       const target = m.part ?? m.hit ?? m.underlay?.id ?? null;

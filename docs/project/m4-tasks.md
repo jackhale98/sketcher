@@ -25,3 +25,4 @@ Notes
 - Traces: any Point measurement pinned on a part draws its path across the open sweep or motion (the plan's coupler-point trajectory), with no new document concept.
 - Failure messages (for Gate G3): sampling stops say what happened in plain words, numbered as the panel numbers steps (1-based): a singular position ("a dead point or change point: links line up"), with what to try; or an input beyond reach.
 - In Pin-in-slot mode the pin is the part whose end or centre is at the tap (a crank tip lying on a lever's line is the crank's).
+- Owner feedback (2026-12-14): selection boxes follow the CAD convention — drag left→right for a solid window that selects what it encloses, right→left for a dashed green crossing box that selects what it touches (labelled "Encloses" / "Touches"); on phones the collapsed selection sheet has a Make part button for loose ink.

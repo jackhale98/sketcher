@@ -106,3 +106,53 @@ export function arcBox(c: Point, r: number, start: number, sweep: number): Box {
 export function scaleAbout(p: Point, o: Point, k: number): Point {
   return { x: o.x + (p.x - o.x) * k, y: o.y + (p.y - o.y) * k };
 }
+
+/** Whether a point lies inside (or on) a box. */
+export function boxHasPoint(b: Box, p: Point): boolean {
+  return p.x >= b.minX && p.x <= b.maxX && p.y >= b.minY && p.y <= b.maxY;
+}
+
+function segmentsCross(a: Point, b: Point, c: Point, d: Point): boolean {
+  const o = (p: Point, q: Point, r: Point) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = o(c, d, a);
+  const d2 = o(c, d, b);
+  const d3 = o(a, b, c);
+  const d4 = o(a, b, d);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+  const on = (p: Point, q: Point, r: Point) =>
+    Math.min(p.x, q.x) <= r.x &&
+    r.x <= Math.max(p.x, q.x) &&
+    Math.min(p.y, q.y) <= r.y &&
+    r.y <= Math.max(p.y, q.y);
+  return (
+    (d1 === 0 && on(c, d, a)) ||
+    (d2 === 0 && on(c, d, b)) ||
+    (d3 === 0 && on(a, b, c)) ||
+    (d4 === 0 && on(a, b, d))
+  );
+}
+
+/** Whether segment ab touches box b (an end inside, or crossing an edge). */
+export function segmentTouchesBox(a: Point, b: Point, box: Box): boolean {
+  if (boxHasPoint(box, a) || boxHasPoint(box, b)) return true;
+  const c = [
+    { x: box.minX, y: box.minY },
+    { x: box.maxX, y: box.minY },
+    { x: box.maxX, y: box.maxY },
+    { x: box.minX, y: box.maxY },
+  ];
+  return c.some((p, i) => segmentsCross(a, b, p, c[(i + 1) % 4]!));
+}
+
+/** Whether a circle's outline (or an arc of it) touches box b. */
+export function arcTouchesBox(c: Point, r: number, start: number, sweep: number, box: Box): boolean {
+  // Polygon of the arc, fine enough that the chord error is below 1e-4 of the radius.
+  const n = Math.max(8, Math.ceil((Math.abs(sweep) / (2 * Math.PI)) * 256));
+  let prev = pointOnCircle(c, r, start);
+  for (let i = 1; i <= n; i++) {
+    const q = pointOnCircle(c, r, start + (sweep * i) / n);
+    if (segmentTouchesBox(prev, q, box)) return true;
+    prev = q;
+  }
+  return false;
+}
