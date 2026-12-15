@@ -30,6 +30,7 @@
   }
 
   const KEYS: Record<string, ToolName> = {
+    g: 'suggest',
     v: 'select',
     p: 'pen',
     l: 'line',

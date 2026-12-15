@@ -39,6 +39,7 @@ import { applyCommand, type Command } from './commands.ts';
 import { pxPerMetre, type Point, type ViewTransform } from './coords.ts';
 import { dist, inflate } from './geometry.ts';
 import { ulid } from './ids.ts';
+import type { Suggestion } from './recognize.ts';
 import type { PointerKind, PointerSample, UpReason } from './input.ts';
 import { freehandReadout, lineReadout, type Readout } from './readout.ts';
 import { snapAngle, snapLineEnd, snapPoint, snapRadius, type SnapSettings } from './snapping.ts';
@@ -54,7 +55,17 @@ import {
 } from './spatial.ts';
 
 export type ToolName =
-  'select' | 'pen' | 'line' | 'circle' | 'arc' | 'erase' | 'measure' | 'joint' | 'calibrate' | 'pick';
+  | 'select'
+  | 'pen'
+  | 'line'
+  | 'circle'
+  | 'arc'
+  | 'erase'
+  | 'measure'
+  | 'joint'
+  | 'suggest'
+  | 'calibrate'
+  | 'pick';
 
 /** A pointer sample with its world position. */
 export interface WorldSample extends PointerSample {
@@ -1351,6 +1362,51 @@ export class PickTool extends BaseTool {
   }
 }
 
+/**
+ * Suggestions (ADR-015): a tap picks the suggestion under it (a pin first, then the ink of a
+ * suggested part or shape), or clears the pick. Accepting, editing and dismissing are buttons in
+ * the UI; the tool never changes the document itself.
+ */
+export class SuggestTool extends BaseTool {
+  readonly name = 'suggest';
+  override readonly wantsTap = true;
+
+  constructor(
+    private readonly source: () => readonly Suggestion[],
+    private readonly pick: (id: string | null) => void,
+  ) {
+    super();
+  }
+
+  down(): void {}
+  move(): void {}
+  override hover(): void {}
+
+  up(ctx: ToolContext, p: WorldSample | null, reason: UpReason): void {
+    if (!p || reason !== 'up') return;
+    const at = wp(p);
+    const k = mpp(ctx.view);
+    const reach = (p.kind === 'touch' ? 24 : 14) * k;
+    const list = this.source();
+    let best: Suggestion | null = null;
+    let bestD = reach;
+    for (const s of list) {
+      if (s.kind !== 'pin') continue;
+      const d = dist(s.at, at);
+      if (d < bestD) ((best = s), (bestD = d));
+    }
+    if (!best) {
+      const hit = hitTest(ctx.index, at, reach);
+      if (hit)
+        best =
+          list.find(
+            (s) => (s.kind === 'part' && s.itemIds.includes(hit)) || (s.kind === 'shape' && s.itemId === hit),
+          ) ?? null;
+    }
+    this.pick(best?.id ?? null);
+  }
+}
+
 export function createTool(name: ToolName): Tool {
   switch (name) {
     case 'select':
@@ -1373,5 +1429,7 @@ export function createTool(name: ToolName): Tool {
       return new JointTool();
     case 'pick':
       throw new Error('pick tools are created with new PickTool(steps, done)');
+    case 'suggest':
+      throw new Error('the suggest tool is created with new SuggestTool(source, pick)');
   }
 }

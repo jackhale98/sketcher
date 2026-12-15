@@ -25,6 +25,7 @@ import {
   type SceneIndex,
   type SnapTarget,
   type StudyResult,
+  type Suggestion,
   type ToolPreview,
   type ViewTransform,
 } from '@mechsketch/app-core';
@@ -532,6 +533,8 @@ export interface SceneState {
   /** Rotate handle and pivot of the single selected part (select tool only). */
   handles: { pivot: Point; rotate: Point; bodyId: string } | null;
   study: { result: StudyResult; index: number } | null;
+  /** Recognition suggestions (Suggest tool), and the one picked. */
+  suggestions?: { list: readonly Suggestion[]; selected: string | null };
 }
 
 function setWorld(ctx: CanvasRenderingContext2D, v: ViewTransform, dpr: number): void {
@@ -782,6 +785,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
   }
 
   drawMeasurements(ctx, s);
+  if (s.suggestions) drawSuggestions(ctx, s, s.suggestions);
 
   // Minimum clearance over the study.
   if (st?.result.minClearance) {
@@ -1020,6 +1024,114 @@ function dimLine(ctx: CanvasRenderingContext2D, a: Point, b: Point): void {
   ctx.lineTo(b.x + nx, b.y + ny);
   ctx.stroke();
 }
+
+/**
+ * Suggestions (ADR-015), in the accent colour and dashed so they never read as the drawing: a
+ * halo along a suggested part's ink, a dashed ring at a pin (ticks under it for the ground), the
+ * fitted line, circle or arc of a shape. The picked one is drawn solid.
+ */
+function drawSuggestions(
+  ctx: CanvasRenderingContext2D,
+  s: SceneState,
+  sg: { list: readonly Suggestion[]; selected: string | null },
+): void {
+  const { view: v, dpr, palette: pal, display } = s;
+  const scr = (p: Point) => worldToScreen(v, p.x, p.y);
+  const k = pxPerMetre(v);
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const trace = (pts: Point[]) => {
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const q = scr(p);
+      if (i) ctx.lineTo(q.x, q.y);
+      else ctx.moveTo(q.x, q.y);
+    });
+  };
+  const inkPoints = (id: string): Point[] => {
+    const st = display.sketch.strokes.find((x) => x.id === id);
+    if (st) {
+      const pts: Point[] = [];
+      for (let i = 0; i + 1 < st.samples.length; i += 4)
+        pts.push({ x: st.samples[i]!, y: st.samples[i + 1]! });
+      return pts;
+    }
+    const p = display.sketch.primitives.find((x) => x.id === id);
+    if (p?.kind === 'segment') return [p.start, p.end];
+    if (p?.kind === 'polyline') return p.closed ? [...p.points, p.points[0]] : p.points;
+    if (p?.kind === 'circle' || p?.kind === 'arc') {
+      const a0 = p.kind === 'arc' ? p.startAngle : 0;
+      const sw = p.kind === 'arc' ? p.sweepAngle : 2 * Math.PI;
+      return Array.from({ length: 49 }, (_, i) => ({
+        x: p.center.x + p.radius * Math.cos(a0 + (sw * i) / 48),
+        y: p.center.y + p.radius * Math.sin(a0 + (sw * i) / 48),
+      }));
+    }
+    return [];
+  };
+  // Parts first (under), then shapes, then pins (on top).
+  const order = [...sg.list].sort((a, b) => rank(a) - rank(b));
+  for (const x of order) {
+    const on = x.id === sg.selected;
+    ctx.strokeStyle = pal.accent;
+    ctx.fillStyle = pal.accent;
+    if (x.kind === 'part') {
+      ctx.setLineDash([]);
+      ctx.globalAlpha = on ? 0.4 : 0.16;
+      ctx.lineWidth = on ? 12 : 9;
+      for (const id of x.itemIds) {
+        trace(inkPoints(id));
+        ctx.stroke();
+      }
+    } else if (x.kind === 'shape') {
+      ctx.globalAlpha = on ? 1 : 0.75;
+      ctx.lineWidth = on ? 2.5 : 1.5;
+      ctx.setLineDash(on ? [] : [6, 4]);
+      const p = x.primitive;
+      if (p.kind === 'segment') trace([p.start, p.end]);
+      else if (p.kind === 'circle' || p.kind === 'arc') {
+        const c = scr(p.center);
+        const r = p.radius * k;
+        ctx.beginPath();
+        if (p.kind === 'circle') ctx.arc(c.x, c.y, r, 0, 2 * Math.PI);
+        // Screen y runs down: world angles are negated.
+        else ctx.arc(c.x, c.y, r, -p.startAngle, -(p.startAngle + p.sweepAngle), p.sweepAngle > 0);
+      }
+      ctx.stroke();
+    } else {
+      const c = scr(x.at);
+      ctx.globalAlpha = 1;
+      ctx.setLineDash(on ? [] : [3, 3]);
+      ctx.lineWidth = on ? 2.5 : 1.75;
+      ctx.fillStyle = pal.paper;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, on ? 9 : 7, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = pal.accent;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 2, 0, 2 * Math.PI);
+      ctx.fill();
+      if (x.members.some((m) => m.kind === 'ground')) {
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (const dx of [-6, 0, 6]) {
+          ctx.moveTo(c.x + dx, c.y + 12);
+          ctx.lineTo(c.x + dx - 4, c.y + 17);
+        }
+        ctx.moveTo(c.x - 9, c.y + 12);
+        ctx.lineTo(c.x + 9, c.y + 12);
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
+}
+
+const rank = (x: Suggestion) => (x.kind === 'part' ? 0 : x.kind === 'shape' ? 1 : 2);
 
 export interface OverlayState {
   view: ViewTransform;

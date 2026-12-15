@@ -14,6 +14,7 @@
     { name: 'erase', label: 'Erase', key: 'E' },
     { name: 'measure', label: 'Measure', key: 'M' },
     { name: 'joint', label: 'Joint', key: 'J' },
+    { name: 'suggest', label: 'Suggest', key: 'G' },
     { name: 'calibrate', label: 'Set scale', key: 'K' },
   ];
 </script>

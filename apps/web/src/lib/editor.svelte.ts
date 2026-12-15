@@ -85,6 +85,11 @@ import {
   type ViewTransform,
   type WorldSample,
   ulid,
+  recognize,
+  acceptCommand,
+  SuggestTool,
+  type Suggestion,
+  type AcceptOptions,
   projectFileText,
   readProjectFile,
   drawingSvg,
@@ -133,6 +138,7 @@ export const TOOL_HINTS: Record<ToolName, string> = {
   erase: 'Drag over ink or geometry to erase',
   measure: 'Tap points to pin a measurement',
   joint: 'Tap where parts join',
+  suggest: 'Tap a suggestion to accept, change or dismiss it',
   calibrate: 'Tap a line or stroke of known length, or draw one',
   pick: 'Tap a point',
 };
@@ -379,15 +385,90 @@ export class Editor {
 
   setTool(name: ToolName): void {
     if (name === 'pick') return;
-    // The Joint tool works on taps, not the selection; an open inspector would hide the parts.
-    if (name === 'joint') this.selection = EMPTY;
+    // The Joint and Suggest tools work on taps, not the selection; an open inspector would hide the parts.
+    if (name === 'joint' || name === 'suggest') this.selection = EMPTY;
+    this.selectedSuggestion = null;
     this.useTool(
       name === 'measure'
         ? new MeasureTool(this.measureMode)
         : name === 'joint'
           ? new JointTool(this.jointMode)
-          : createTool(name),
+          : name === 'suggest'
+            ? new SuggestTool(
+                () => this.suggestions,
+                (id) => (this.selectedSuggestion = id),
+              )
+            : createTool(name),
     );
+  }
+
+  // ---------- suggestions (M6, ADR-015) ----------
+
+  /** Suggestions dismissed this session (not saved). */
+  dismissed = $state.raw<ReadonlySet<string>>(new Set());
+  showDismissed = $state(false);
+  selectedSuggestion = $state<string | null>(null);
+  /** Recognition of the committed document, while the Suggest tool is out. */
+  recognition = $derived(this.toolName === 'suggest' ? recognize(this.doc) : null);
+  /** What the overlay shows and taps can pick. */
+  suggestions = $derived(
+    (this.recognition?.suggestions ?? []).filter((s) => this.showDismissed || !this.dismissed.has(s.id)),
+  );
+  get suggestion(): Suggestion | null {
+    return this.suggestions.find((s) => s.id === this.selectedSuggestion) ?? null;
+  }
+  get dismissedCount(): number {
+    return (this.recognition?.suggestions ?? []).filter((s) => this.dismissed.has(s.id)).length;
+  }
+
+  /** Accept one suggestion as one undo step (a pin with its parts, a part, or a shape). */
+  acceptSuggestion(id: string, opts: AcceptOptions = {}): boolean {
+    const s = this.recognition?.suggestions.find((x) => x.id === id);
+    if (!s) return false;
+    try {
+      const { command, label } = acceptCommand(this.doc, s, this.recognition!.suggestions, opts);
+      this.selectedSuggestion = null;
+      return this.execute(command, label);
+    } catch (e) {
+      this.notice = describeError(e);
+      return false;
+    }
+  }
+
+  /** Accept every shown suggestion in one undo step: parts and shapes first, then pins. */
+  acceptAllSuggestions(): void {
+    let d = this.doc;
+    const commands: Command[] = [];
+    const shown = new Set(this.suggestions.map((s) => s.id));
+    const order = [...this.suggestions].sort((a, b) => Number(a.kind === 'pin') - Number(b.kind === 'pin'));
+    let n = 0;
+    for (const s0 of order) {
+      const all = recognize(d).suggestions;
+      const s = all.find((x) => x.id === s0.id);
+      if (!s || !shown.has(s.id)) continue;
+      try {
+        const { command } = acceptCommand(d, s, all);
+        d = applyCommand(d, command).doc;
+        commands.push(command);
+        n++;
+      } catch {
+        // Covered by an earlier accept (its parts were already made): nothing more to do.
+      }
+    }
+    if (!commands.length) return;
+    this.selectedSuggestion = null;
+    this.execute({ type: 'batch', commands }, `Accept ${n} suggestion${n === 1 ? '' : 's'}`);
+  }
+
+  dismissSuggestion(id: string): void {
+    this.dismissed = new Set([...this.dismissed, id]);
+    this.selectedSuggestion = null;
+  }
+
+  restoreSuggestion(id: string): void {
+    const next = new Set(this.dismissed);
+    next.delete(id);
+    this.dismissed = next;
   }
 
   private useTool(t: Tool): void {
@@ -721,6 +802,8 @@ export class Editor {
   }
 
   private resetTo(doc: ProjectDocument): void {
+    this.dismissed = new Set();
+    this.selectedSuggestion = null;
     this.history.reset(doc);
     this.doc = doc;
     this.index.sync(doc);

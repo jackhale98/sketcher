@@ -58,6 +58,10 @@
           evaluated: editor.evaluated,
           handles: handles(),
           study: editor.studyResult ? { result: editor.studyResult, index: editor.studyIndex } : null,
+          suggestions:
+            editor.toolName === 'suggest'
+              ? { list: editor.suggestions, selected: editor.selectedSuggestion }
+              : undefined,
         });
     }
     if (overlayDirty) {
@@ -87,6 +91,8 @@
     void editor.toolName;
     void editor.studyResult;
     void editor.studyIndex;
+    void editor.suggestions;
+    void editor.selectedSuggestion;
     request(true);
   });
   // Redraw the overlay on every tool update.

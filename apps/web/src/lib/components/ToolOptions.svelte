@@ -3,6 +3,26 @@
   import type { Editor } from '../editor.svelte.ts';
 
   let { editor }: { editor: Editor } = $props();
+
+  const sel = $derived(editor.suggestion);
+  const looseMembers = $derived(
+    sel?.kind === 'pin' ? sel.members.filter((m) => m.kind === 'item').length : 0,
+  );
+  const title = $derived.by(() => {
+    if (!sel) return '';
+    if (sel.kind === 'part') return 'Make part';
+    if (sel.kind === 'shape')
+      return sel.shape === 'line' ? 'Straight line' : sel.shape === 'circle' ? 'Circle' : 'Arc';
+    const ground = sel.members.some((m) => m.kind === 'ground');
+    const n = sel.members.length - (ground ? 1 : 0);
+    return ground
+      ? n > 1
+        ? `Pin ${n} parts to the ground`
+        : 'Pin to the ground'
+      : n > 2
+        ? `Pin ${n} parts`
+        : 'Pin';
+  });
 </script>
 
 {#if editor.toolName === 'measure'}
@@ -33,6 +53,73 @@
       </button>
     {/each}
   </div>
+{:else if editor.toolName === 'suggest'}
+  {#if sel}
+    <div class="card" role="group" aria-label="Suggestion" data-testid="suggestion-card">
+      <p><b>{title}</b> <span class="why">{sel.reason}</span></p>
+      <div class="opts">
+        <button
+          class="primary"
+          onclick={() => editor.acceptSuggestion(sel.id)}
+          data-testid="suggestion-accept"
+        >
+          Accept
+        </button>
+        {#if sel.kind === 'pin'}
+          <button
+            onclick={() => editor.acceptSuggestion(sel.id, { weld: true })}
+            data-testid="suggestion-weld"
+          >
+            Weld instead
+          </button>
+          {#if looseMembers >= 2}
+            <button
+              onclick={() => editor.acceptSuggestion(sel.id, { join: true })}
+              data-testid="suggestion-join"
+            >
+              Join into one part
+            </button>
+          {/if}
+        {/if}
+        {#if editor.dismissed.has(sel.id)}
+          <button onclick={() => editor.restoreSuggestion(sel.id)}>Restore</button>
+        {:else}
+          <button onclick={() => editor.dismissSuggestion(sel.id)} data-testid="suggestion-dismiss">
+            Dismiss
+          </button>
+        {/if}
+        <button onclick={() => (editor.selectedSuggestion = null)} aria-label="Back to all suggestions">
+          Back
+        </button>
+      </div>
+    </div>
+  {:else}
+    <div class="opts">
+      <span class="prompt" data-testid="suggestion-count">
+        {editor.suggestions.length === 0
+          ? 'Nothing to suggest: draw links whose ends meet'
+          : `${editor.suggestions.length} suggestion${editor.suggestions.length === 1 ? '' : 's'}`}
+      </span>
+      {#if editor.suggestions.length}
+        <button
+          class="primary"
+          onclick={() => editor.acceptAllSuggestions()}
+          data-testid="suggestion-accept-all"
+        >
+          Accept all
+        </button>
+      {/if}
+      {#if editor.dismissedCount}
+        <button
+          aria-pressed={editor.showDismissed}
+          class:on={editor.showDismissed}
+          onclick={() => (editor.showDismissed = !editor.showDismissed)}
+        >
+          Dismissed ({editor.dismissedCount})
+        </button>
+      {/if}
+    </div>
+  {/if}
 {:else if editor.toolName === 'pick'}
   <div class="opts">
     <span class="prompt">{editor.hint}</span>
@@ -59,6 +146,26 @@
     background: var(--ink);
     color: var(--paper);
     border-color: var(--ink);
+  }
+  button.primary {
+    background: var(--ink);
+    color: var(--paper);
+    border-color: var(--ink);
+  }
+  .card {
+    max-width: min(560px, calc(100vw - 16px));
+    padding: 6px 8px;
+    background: var(--paper-raised);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    pointer-events: auto;
+  }
+  .card p {
+    margin: 0 0 6px;
+    font-size: var(--text-sm);
+  }
+  .why {
+    color: var(--ink-2);
   }
   .prompt {
     padding: 6px 10px;
