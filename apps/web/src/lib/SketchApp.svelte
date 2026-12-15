@@ -65,6 +65,26 @@
     );
   }
 
+  /** Ctrl/⌘+V with a picture on the clipboard adds it as an image (not while typing). */
+  function onPaste(e: ClipboardEvent) {
+    if (typing(e.target) || document.querySelector('dialog[open]')) return;
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (files.some((f) => f.type.startsWith('image/'))) {
+      e.preventDefault();
+      void editor.addImages(files);
+    }
+  }
+  /** A picture file dropped on the app adds it as an image. */
+  function onDragOver(e: DragEvent) {
+    if ([...(e.dataTransfer?.items ?? [])].some((i) => i.kind === 'file')) e.preventDefault();
+  }
+  function onDrop(e: DragEvent) {
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (!files.length) return;
+    e.preventDefault();
+    void editor.addImages(files);
+  }
+
   function onKeyDown(e: KeyboardEvent) {
     if (typing(e.target) || document.querySelector('dialog[open]')) return;
     const mod = e.ctrlKey || e.metaKey;
@@ -119,7 +139,14 @@
   });
 </script>
 
-<svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} onblur={() => (editor.router.spaceHeld = false)} />
+<svelte:window
+  onkeydown={onKeyDown}
+  onkeyup={onKeyUp}
+  onblur={() => (editor.router.spaceHeld = false)}
+  onpaste={onPaste}
+  ondragover={onDragOver}
+  ondrop={onDrop}
+/>
 
 <div class="shell">
   <header class="top">

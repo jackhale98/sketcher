@@ -118,6 +118,7 @@
     {:else if editor.panel === 'images'}
       <p class="row">
         <button class="primary" onclick={() => file?.click()} data-testid="add-image">Add image…</button>
+        <button onclick={() => editor.pasteImage()} data-testid="paste-image">Paste image</button>
         <input
           bind:this={file}
           type="file"
@@ -129,7 +130,8 @@
       </p>
       {#if d.underlays.length === 0}
         <p class="empty">
-          Trace over a photo or drawing: add it, calibrate it from a known length, then lock it.
+          Trace over a photo or drawing: add it (or paste it, or drop the file here), calibrate it from a
+          known length, then lock it.
         </p>
       {:else}
         <ul>

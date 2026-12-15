@@ -25,3 +25,10 @@ Two new joint kinds in the project schema (`project.v1.schema.json`, additive; e
 
 - A document using these joints is refused by older builds of the app (unknown joint kind). Acceptable before any public release; from then on, such additions come with a schema version bump (plan §12).
 - Gears and belts on moving axes (epicyclic trains, sun and planet) are still out; that needs the equation relative to a carrier.
+
+## Owner feedback (2026-12-15)
+
+- **Racks:** the rack's line sets the pitch radius: a rack meshes where it is drawn (its line within 0.5–1.5× the pinion's radius from the centre). The old 5% tangency rule was too tight to hit by hand.
+- **Gears:** circles drawn within 25% of touching mesh, with their pitch radii scaled to the centre distance. This keeps the drawn ratio, which is what the gears do.
+- **Pen-drawn wheels and racks:** a pen stroke on a part that is clearly a circle or a straight line can be tapped for a gear, belt or rack. A fitted circle or line is added to the part (naming the stroke in `sourceStrokeIds`), and the ink stays.
+- **Two racks on one pinion** (or more) work: the pinion keeps its one axle, and each rack gets its own guide. Regression tests: `apps/web/test/brown-507.test.ts` (owner case) and `apps/web/e2e/racks.spec.ts`.

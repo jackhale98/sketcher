@@ -41,7 +41,7 @@ import { applyCommand, type Command } from './commands.ts';
 import { pxPerMetre, type Point, type ViewTransform } from './coords.ts';
 import { dist, inflate } from './geometry.ts';
 import { ulid } from './ids.ts';
-import type { Suggestion } from './recognize.ts';
+import { fitInk, type Suggestion } from './recognize.ts';
 import type { PointerKind, PointerSample, UpReason } from './input.ts';
 import { freehandReadout, lineReadout, type Readout } from './readout.ts';
 import { snapAngle, snapLineEnd, snapPoint, snapRadius, type SnapSettings } from './snapping.ts';
@@ -1183,6 +1183,53 @@ export function bodiesAt(ctx: Pick<ToolContext, 'doc' | 'index'>, p: Point, tol:
   return out;
 }
 
+/**
+ * The circle or straight line a gear/belt/rack tap means: geometry from the Circle or Line tool,
+ * or a pen stroke on a part that is clearly that shape (returned with the fitted geometry to add
+ * to the part, ink untouched). A reason in words when there is none.
+ */
+function driveGeometry(
+  ctx: Pick<ToolContext, 'doc' | 'index'>,
+  p: Point,
+  tol: number,
+  want: 'circle' | 'segment',
+): { id: string; add?: Primitive } | string {
+  const hit = hitTest(ctx.index, p, tol);
+  if (!hit) return 'nothing there.';
+  const prim = ctx.doc.sketch.primitives.find((x) => x.id === hit);
+  if (prim) {
+    if (prim.kind !== want)
+      return want === 'circle' ? 'that is not a circle.' : 'that is not a straight line.';
+    return prim.ownerBodyId ? { id: prim.id } : 'make it a part first (Make part).';
+  }
+  const st = ctx.doc.sketch.strokes.find((x) => x.id === hit);
+  if (!st) return 'nothing there.';
+  if (!st.ownerBodyId) return 'make it a part first (Make part).';
+  // A fitted copy already made from this stroke is used again.
+  const made = ctx.doc.sketch.primitives.find((x) => x.kind === want && x.sourceStrokeIds?.includes(st.id));
+  if (made) return { id: made.id };
+  const fit = fitInk(ctx.doc, st.id);
+  if (!fit || fit.kind !== want)
+    return want === 'circle'
+      ? 'that stroke is not round enough to be a circle.'
+      : 'that stroke is not straight enough.';
+  const b = bodyById(ctx.doc, st.ownerBodyId)!;
+  const local =
+    fit.kind === 'circle'
+      ? { ...fit, center: worldToLocal(b.pose, fit.center) }
+      : fit.kind === 'segment'
+        ? { ...fit, start: worldToLocal(b.pose, fit.start), end: worldToLocal(b.pose, fit.end) }
+        : fit;
+  const add = {
+    ...local,
+    id: ulid(),
+    ownerBodyId: b.id,
+    sourceStrokeIds: [st.id],
+    ...(st.layerId ? { layerId: st.layerId } : {}),
+  } as Primitive;
+  return { id: add.id, add };
+}
+
 /** Parts whose closed outline (circle, closed polyline, or a stroke whose ends meet) contains p. */
 function enclosing(ctx: Pick<ToolContext, 'doc' | 'index'>, p: Point, tol: number): string[] {
   const found: { owner: string; area: number }[] = [];
@@ -1264,7 +1311,7 @@ export function meetingPoint(
 export class JointTool extends BaseTool {
   readonly name = 'joint';
   override readonly wantsTap = true;
-  private picks: { at: Point; body?: string; prim?: string }[] = [];
+  private picks: { at: Point; body?: string; prim?: string; add?: Primitive }[] = [];
 
   constructor(public mode: JointMode = 'pin') {
     super();
@@ -1398,50 +1445,51 @@ export class JointTool extends BaseTool {
           label = this.mode === 'slider' ? 'Add slider' : 'Add pin in slot';
           break;
         }
-        case 'gear': {
-          const hit = hitTest(ctx.index, wp(p), tol);
-          const prim = hit ? ctx.doc.sketch.primitives.find((x) => x.id === hit) : undefined;
-          if (prim?.kind !== 'circle') return fail("Tap a gear's pitch circle (drawn with the Circle tool).");
-          if (this.picks.length === 0) {
-            this.picks = [{ at: wp(p), prim: prim.id }];
-            this.preview = { kind: 'picks', points: [wp(p)], lines: [] };
-            this.prompt = this.steps()[1]!;
-            return;
-          }
-          result = gearJointCommand(ctx.doc, { circleA: this.picks[0]!.prim!, circleB: prim.id });
-          label = 'Add gears';
-          break;
-        }
+        case 'gear':
         case 'belt':
-        case 'crossed': {
-          const hit = hitTest(ctx.index, wp(p), tol);
-          const prim = hit ? ctx.doc.sketch.primitives.find((x) => x.id === hit) : undefined;
-          if (prim?.kind !== 'circle') return fail('Tap a pulley (a circle drawn with the Circle tool).');
-          if (this.picks.length === 0) {
-            this.picks = [{ at: wp(p), prim: prim.id }];
-            this.preview = { kind: 'picks', points: [wp(p)], lines: [] };
-            this.prompt = this.steps()[1]!;
-            return;
-          }
-          const crossed = this.mode === 'crossed';
-          result = beltJointCommand(ctx.doc, { circleA: this.picks[0]!.prim!, circleB: prim.id, crossed });
-          label = crossed ? 'Add crossed belt' : 'Add belt';
-          break;
-        }
+        case 'crossed':
         case 'rack': {
-          const hit = hitTest(ctx.index, wp(p), tol);
-          const prim = hit ? ctx.doc.sketch.primitives.find((x) => x.id === hit) : undefined;
-          if (this.picks.length === 0) {
-            if (prim?.kind !== 'circle')
-              return fail("Tap the pinion's pitch circle (drawn with the Circle tool).");
-            this.picks = [{ at: wp(p), prim: prim.id }];
+          // A circle or line from the Circle/Line tools, or a pen stroke on a part that clearly
+          // is one (a fitted copy is added to the part; the ink stays).
+          const second = this.picks.length > 0;
+          const want = this.mode === 'rack' && second ? 'segment' : 'circle';
+          const what =
+            this.mode === 'gear'
+              ? "a gear's circle"
+              : this.mode === 'rack'
+                ? second
+                  ? "the rack's line"
+                  : "the pinion's circle"
+                : 'a pulley';
+          const got = driveGeometry(ctx, wp(p), tol, want);
+          if (typeof got === 'string') return fail(`Tap ${what}: ${got}`);
+          if (!second) {
+            this.picks = [{ at: wp(p), prim: got.id, ...(got.add ? { add: got.add } : {}) }];
             this.preview = { kind: 'picks', points: [wp(p)], lines: [] };
             this.prompt = this.steps()[1]!;
             return;
           }
-          if (prim?.kind !== 'segment') return fail("Tap the rack's pitch line (a straight line).");
-          result = rackJointCommand(ctx.doc, { circle: this.picks[0]!.prim!, rackLine: prim.id });
-          label = 'Add rack and pinion';
+          const first = this.picks[0]!;
+          const adds = [first.add, got.add].filter((x): x is Primitive => !!x);
+          const doc = adds.length ? applyCommand(ctx.doc, { type: 'add', primitives: adds }).doc : ctx.doc;
+          const a = first.prim!;
+          const r =
+            this.mode === 'gear'
+              ? gearJointCommand(doc, { circleA: a, circleB: got.id })
+              : this.mode === 'rack'
+                ? rackJointCommand(doc, { circle: a, rackLine: got.id })
+                : beltJointCommand(doc, { circleA: a, circleB: got.id, crossed: this.mode === 'crossed' });
+          result = adds.length
+            ? { ...r, command: { type: 'batch', commands: [{ type: 'add', primitives: adds }, r.command] } }
+            : r;
+          label =
+            this.mode === 'gear'
+              ? 'Add gears'
+              : this.mode === 'rack'
+                ? 'Add rack and pinion'
+                : this.mode === 'crossed'
+                  ? 'Add crossed belt'
+                  : 'Add belt';
           break;
         }
       }

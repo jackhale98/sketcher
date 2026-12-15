@@ -537,3 +537,36 @@ describe('M5 probes: velocity and acceleration from the solver', () => {
     }
   });
 });
+
+describe('owner case: two opposing racks on one pinion, each pushing a link', () => {
+  it('the racks move opposite ways by r·θ, and their links follow', async () => {
+    const b = new Bench();
+    const pitch = circle([0, 0], 25);
+    const low = seg([-120, -25], [120, -25]);
+    const high = seg([-120, 25], [120, 25]);
+    const pinion = b.part([pitch]);
+    const rackLow = b.part([low]);
+    const rackHigh = b.part([high]);
+    b.rack(pitch, low);
+    b.rack(pitch, high);
+    // A link from each rack's end to a rocker on the ground (two four-bar-like chains).
+    const l1 = b.part([seg([120, -25], [170, -60])]);
+    const r1 = b.part([seg([170, -60], [170, -110])]);
+    b.pin(rackLow, l1, [120, -25]);
+    b.pin(l1, r1, [170, -60]);
+    b.pin(b.ground, r1, [170, -110]);
+    const l2 = b.part([seg([-120, 25], [-170, 60])]);
+    const r2 = b.part([seg([-170, 60], [-170, 110])]);
+    b.pin(rackHigh, l2, [-120, 25]);
+    b.pin(l2, r2, [-170, 60]);
+    b.pin(b.ground, r2, [-170, 110]);
+    const r = await b.drive(b.groundPin(pinion), 0, deg(40), 8);
+    allSolved(r);
+    const lo = b.track(r, rackLow, [0, -25]);
+    const hi = b.track(r, rackHigh, [0, 25]);
+    for (const i of range(9)) {
+      expect(lo(i).x).toBeCloseTo(25 * r.coords[i]!, 4);
+      expect(hi(i).x).toBeCloseTo(-25 * r.coords[i]!, 4);
+    }
+  });
+});

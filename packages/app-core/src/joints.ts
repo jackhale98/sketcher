@@ -293,9 +293,6 @@ export function curvedSlotJointCommand(
   return finish(command, [joint]);
 }
 
-/** Relative tolerance for deciding that two pitch circles touch. */
-const MESH_TOL = 0.05;
-
 /** A pitch circle on its own part, in world terms. */
 function wheel(
   doc: ProjectDocument,
@@ -404,9 +401,11 @@ export function rackJointCommand(
   const { a, b } = segmentWorld(doc, line);
   const foot = project(p.centre, a, b).at;
   const gap = Math.hypot(foot.x - p.centre.x, foot.y - p.centre.y);
-  if (Math.abs(gap - p.r) > MESH_TOL * p.r)
+  // The rack's line sets the pitch radius: where it is drawn is where it meshes. Drawn by hand it
+  // rarely touches the circle exactly, so anything reasonably close is taken as meant.
+  if (gap < 0.5 * p.r || gap > 1.5 * p.r)
     throw new JointError(
-      `The rack's line does not touch the pinion's pitch circle (it is ${(gap * 1000).toFixed(1)} mm from the centre; it needs ${(p.r * 1000).toFixed(1)} mm).`,
+      `The rack's line is ${(gap * 1000).toFixed(1)} mm from the pinion's centre; draw it near the pinion's circle (radius ${(p.r * 1000).toFixed(1)} mm).`,
     );
   const g = doc.model.groundBodyId;
   const ground = body(doc, g);
@@ -466,7 +465,7 @@ export function rackJointCommand(
     bodyA: p.id,
     bodyB: rack,
     purpose: 'mechanism',
-    radius: p.r,
+    radius: gap,
     axisAngle: Math.atan2(nx, -ny) - ground.pose.theta,
     thetaA0: body(doc, p.id).pose.theta - ground.pose.theta,
     originB0: worldToLocal(ground.pose, { x: R.pose.x, y: R.pose.y }),
@@ -479,6 +478,9 @@ export function rackJointCommand(
  * externally; one inside the other, internally. A gear part not yet pinned to the ground is
  * pinned at its circle's centre in the same step (MVP: fixed axes).
  */
+/** How far from touching (share of the centre distance needed) two gear circles may be drawn. */
+export const GEAR_SNAP = 0.25;
+
 export function gearJointCommand(
   doc: ProjectDocument,
   spec: { circleA: string; circleB: string },
@@ -487,13 +489,18 @@ export function gearJointCommand(
   const gb = wheel(doc, spec.circleB, "gear's pitch circle");
   distinct(ga.id, gb.id);
   const d = Math.hypot(gb.centre.x - ga.centre.x, gb.centre.y - ga.centre.y);
-  const tol = MESH_TOL * Math.min(ga.r, gb.r);
+  // Hand-drawn circles rarely touch exactly: within GEAR_SNAP of touching, the pitch radii are
+  // scaled to the centre distance, keeping the drawn ratio (the ratio is what the gears do).
+  const outside = Math.abs(d - (ga.r + gb.r)) / (ga.r + gb.r);
+  const inside =
+    Math.abs(ga.r - gb.r) > 0 ? Math.abs(d - Math.abs(ga.r - gb.r)) / Math.abs(ga.r - gb.r) : Infinity;
   const mesh =
-    Math.abs(d - (ga.r + gb.r)) <= tol
-      ? 'external'
-      : Math.abs(d - Math.abs(ga.r - gb.r)) <= tol
-        ? 'internal'
-        : null;
+    outside <= GEAR_SNAP && outside <= inside ? 'external' : inside <= GEAR_SNAP ? 'internal' : null;
+  if (mesh) {
+    const k = mesh === 'external' ? d / (ga.r + gb.r) : d / Math.abs(ga.r - gb.r);
+    ga.r *= k;
+    gb.r *= k;
+  }
   if (!mesh)
     throw new JointError(
       `The pitch circles do not touch (centres ${(d * 1000).toFixed(1)} mm apart; they need ${((ga.r + gb.r) * 1000).toFixed(1)} mm to mesh outside, or ${(Math.abs(ga.r - gb.r) * 1000).toFixed(1)} mm inside).`,

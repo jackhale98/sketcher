@@ -735,11 +735,84 @@ describe('belts and racks (ADR-014)', () => {
     ).at(-1)!;
     if (r2.kind !== 'rackPinion') throw new Error();
     expect(Math.cos(r2.axisAngle)).toBeCloseTo(-1, 12);
-    // A line that misses the pitch circle is refused with distances.
-    const { d: off } = parts([circle(0, 0, 0.02), seg(-0.06, -0.03, 0.06, -0.03)]);
+    // A line drawn near the circle (as by hand) meshes where it is drawn: its distance is the pitch radius.
+    const { d: near } = parts([circle(0, 0, 0.02), seg(-0.06, -0.022, 0.06, -0.022)]);
+    const rn = applyCommand(
+      near,
+      rackJointCommand(near, {
+        circle: near.sketch.primitives[0]!.id,
+        rackLine: near.sketch.primitives[1]!.id,
+      }).command,
+    ).doc.model.joints.at(-1)!;
+    expect(rn).toMatchObject({ kind: 'rackPinion' });
+    expect((rn as { radius: number }).radius).toBeCloseTo(0.022, 12);
+    // A line far from the pitch circle is refused with distances.
+    const { d: off } = parts([circle(0, 0, 0.02), seg(-0.06, -0.045, 0.06, -0.045)]);
     expect(() =>
       rackJointCommand(off, { circle: off.sketch.primitives[0]!.id, rackLine: off.sketch.primitives[1]!.id }),
-    ).toThrow(/30\.0 mm from the centre; it needs 20\.0 mm/);
+    ).toThrow(/45\.0 mm from the pinion's centre/);
+  });
+
+  it('owner case: a pen-drawn pinion with two opposing pen-drawn racks, joined in two taps each', () => {
+    const ring = stroke(
+      Array.from({ length: 41 }, (_, k): [number, number] => {
+        const t = (2 * Math.PI * k) / 40;
+        const r = 0.02 + 0.0003 * Math.sin(5 * t);
+        return [r * Math.cos(t), r * Math.sin(t)];
+      }),
+    );
+    // Racks drawn by hand, a little off the circle (21 and 19 mm from the centre).
+    const low = stroke([
+      [-0.08, -0.021],
+      [0, -0.0212],
+      [0.08, -0.021],
+    ]);
+    const high = stroke([
+      [-0.08, 0.019],
+      [0, 0.0188],
+      [0.08, 0.019],
+    ]);
+    let d = docWith([ring, low, high], []);
+    const ids: string[] = [];
+    for (const st of [ring, low, high]) {
+      const P = makePartCommand(d, [st.id])!;
+      d = applyCommand(d, P.command).doc;
+      ids.push(P.bodyId);
+    }
+    const ctx = fakeCtx(d);
+    const t = new JointTool('rack');
+    t.up(ctx, at(0.02, 0), 'up'); // the pinion's ink
+    nextPointer();
+    t.up(ctx, at(0.05, -0.021), 'up'); // the low rack's ink
+    nextPointer();
+    t.up(ctx, at(-0.02, 0), 'up');
+    nextPointer();
+    t.up(ctx, at(-0.05, 0.019), 'up');
+    expect(ctx.commits.map((c) => c.label)).toEqual(['Add rack and pinion', 'Add rack and pinion']);
+    const racks = ctx.doc.model.joints.filter((j) => j.kind === 'rackPinion');
+    expect(racks.map((r) => (r as { radius: number }).radius * 1000).map((x) => Math.round(x))).toEqual([
+      21, 19,
+    ]);
+    // One axle for the pinion, one guide per rack; the fitted circle is reused, and the ink is as drawn.
+    expect(ctx.doc.model.joints.filter((j) => j.kind === 'revolute')).toHaveLength(1);
+    expect(ctx.doc.model.joints.filter((j) => j.kind === 'prismatic')).toHaveLength(2);
+    expect(ctx.doc.sketch.primitives.filter((x) => x.kind === 'circle')).toHaveLength(1);
+    expect(buildSolverModel(ctx.doc).issues).toEqual([]);
+    expectValid(ctx.doc);
+  });
+
+  it('gears drawn not quite touching mesh at the drawn ratio', () => {
+    // Radii 20 and 10 mm, centres 34 mm apart (30 needed): within 25%, scaled to touch.
+    const { d } = parts([circle(0, 0, 0.02), circle(0.034, 0, 0.01)]);
+    const r = gearJointCommand(d, {
+      circleA: d.sketch.primitives[0]!.id,
+      circleB: d.sketch.primitives[1]!.id,
+    });
+    const g = applyCommand(d, r.command).doc.model.joints.find((j) => j.kind === 'gear')!;
+    expect(g).toMatchObject({ mesh: 'external' });
+    const { radiusA, radiusB } = g as { radiusA: number; radiusB: number };
+    expect(radiusA / radiusB).toBeCloseTo(2, 12);
+    expect(radiusA + radiusB).toBeCloseTo(0.034, 12);
   });
 
   it('the Joint tool builds a crossed belt and a rack in two taps each', () => {

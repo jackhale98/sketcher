@@ -1322,6 +1322,40 @@ export class Editor {
     }
   }
 
+  /** Images from the clipboard, a drop, or a share: the first image is added like Add image. */
+  async addImages(items: Iterable<Blob>): Promise<boolean> {
+    for (const b of items) {
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(b.type)) continue;
+      const file =
+        b instanceof File ? b : new File([b], `Pasted image.${b.type.split('/')[1]}`, { type: b.type });
+      await this.importImage(file);
+      return true;
+    }
+    return false;
+  }
+
+  /** The Paste image button (phones and tablets have no Ctrl+V): reads an image from the clipboard. */
+  async pasteImage(): Promise<void> {
+    const clip = (navigator as Navigator & { clipboard?: { read?: () => Promise<ClipboardItem[]> } })
+      .clipboard;
+    if (!clip?.read) {
+      this.notice =
+        'This browser cannot read pictures from the clipboard here. Use Add image, or Ctrl/⌘+V with a keyboard.';
+      return;
+    }
+    try {
+      const blobs: Blob[] = [];
+      for (const item of await clip.read()) {
+        const type = item.types.find((t) => ['image/png', 'image/jpeg', 'image/webp'].includes(t));
+        if (type) blobs.push(await item.getType(type));
+      }
+      if (!(await this.addImages(blobs)))
+        this.notice = 'There is no picture on the clipboard (PNG, JPEG or WebP).';
+    } catch (e) {
+      this.notice = `Could not read the clipboard: ${describeError(e)}`;
+    }
+  }
+
   updateUnderlay(u: Underlay, label = 'Edit image'): void {
     this.execute({ type: 'replace', items: { underlays: [u] } }, label);
   }

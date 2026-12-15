@@ -657,6 +657,20 @@ export function recognize(doc: ProjectDocument): Recognition {
 
 // ---------- accepting ----------
 
+/**
+ * The line or circle a pen stroke clearly is (world terms), or null: for tools that need exact
+ * geometry (gears, belts, racks) when the user drew it by hand.
+ */
+export function fitInk(doc: ProjectDocument, strokeId: string): Primitive | null {
+  const it = itemsOf(doc).find((i) => i.id === strokeId && i.isStroke);
+  if (!it) return null;
+  const a = it.pts[0]!;
+  const b = it.pts[it.pts.length - 1]!;
+  const closed = dist(a, b) < 0.12 * it.length;
+  const f = fitShape(it.pts, closed, it.length);
+  return f.kind === 'line' || f.kind === 'circle' ? (f.primitive ?? null) : null;
+}
+
 /** The circle fitted to an owned stroke, in world terms (recognize() fits owned closed strokes too). */
 function fitOwnedCircle(doc: ProjectDocument, strokeId: string): Primitive | undefined {
   const it = itemsOf(doc).find((i) => i.id === strokeId);
