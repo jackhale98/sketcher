@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     findScaleDimension,
     formatAngle,
@@ -121,8 +122,22 @@
    * screens always show it in full (CSS).
    */
   let expanded = $state(false);
+  // A new selection starts collapsed, so a tap or drag never covers the drawing; a double tap on
+  // the item (or the handle) opens the details.
+  let seenKey = '';
+  let seenRequest = untrack(() => editor.detailsRequest);
+  $effect(() => {
+    const key = ids.join(',');
+    const request = editor.detailsRequest;
+    if (request !== seenRequest) expanded = true;
+    else if (key !== seenKey) expanded = false;
+    seenKey = key;
+    seenRequest = request;
+  });
   let swipeY: number | null = null;
+  /** The whole top row is the handle: swipe it up or down, or tap it (its buttons excepted). */
   function handleDown(e: PointerEvent) {
+    if ((e.target as Element).closest('header button, header input')) return;
     swipeY = e.clientY;
     // Keep the release on the handle even when the finger ends over the canvas.
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
@@ -204,7 +219,13 @@
 </script>
 
 {#if ids.length > 0}
-  <section class="inspector" class:collapsed={!expanded} aria-label="Selection" data-testid="inspector">
+  <section
+    class="inspector"
+    class:collapsed={!expanded}
+    class:dragging={editor.dragging}
+    aria-label="Selection"
+    data-testid="inspector"
+  >
     <button
       class="handle"
       aria-expanded={expanded}
@@ -218,7 +239,8 @@
     >
       <span class="grip" aria-hidden="true"></span>
     </button>
-    <header>
+    <!-- svelte-ignore a11y_no_static_element_interactions (the handle button above is the accessible control) -->
+    <header onpointerdown={handleDown} onpointerup={handleUp} onpointercancel={() => (swipeY = null)}>
       <h2>{title}</h2>
       {#if summary !== title}<span class="summary num">{summary}</span>{/if}
       {#if looseCount > 0 && !expanded}
@@ -882,6 +904,14 @@
     }
     .collapsed {
       overflow: hidden;
+    }
+    .collapsed header {
+      touch-action: none;
+      cursor: grab;
+    }
+    /* Out of the way while a part or the mechanism is dragged. */
+    .dragging {
+      visibility: hidden;
     }
   }
   .range-row {

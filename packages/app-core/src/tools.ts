@@ -21,6 +21,7 @@ import { underlayAt } from './underlay.ts';
 import { pathOwner, pathRefFor } from './path.ts';
 import {
   curvedSlotJointCommand,
+  groundPartCommand,
   gearJointCommand,
   JOINT_MODES,
   JointError,
@@ -77,6 +78,8 @@ export interface ToolContext {
   setPivot(bodyId: string, p: Point): void;
   /** Solved dragging for parts joined into a mechanism (M4). Absent: parts move rigidly. */
   mechanism?: MechanismDragHost;
+  /** Double tap on an item: open its details (the phone sheet expands). */
+  showDetails?(): void;
 }
 
 /**
@@ -536,10 +539,20 @@ type SelectMode =
  * handle to rotate about its pivot (the pivot is set from the inspector, so it never competes
  * with dragging the part). Unlocked images can be dragged.
  */
+/** Two taps on the same item within this time and distance (screen px) are a double tap. */
+const DOUBLE_TAP_MS = 400;
+const DOUBLE_TAP_PX = 24;
+
 export class SelectTool extends BaseTool {
   readonly name = 'select';
   override readonly wantsTap = true;
   private mode: SelectMode = { kind: 'idle' };
+  /** A drag is under way (moving a part, the mechanism or an image, or drawing a box). */
+  get dragging(): boolean {
+    return this.mode.kind !== 'idle' && this.mode.kind !== 'press';
+  }
+  /** The last single tap, to recognise a double tap on the same item. */
+  private lastTap: { id: string; t: number; x: number; y: number } | null = null;
 
   down(ctx: ToolContext, p: WorldSample): void {
     const at = wp(p);
@@ -664,7 +677,18 @@ export class SelectTool extends BaseTool {
       ctx.select([...ids], m.start.shift ? 'add' : 'replace');
     } else if (m.kind === 'press' && reason === 'up') {
       const target = m.part ?? m.hit ?? m.underlay?.id ?? null;
-      if (target) ctx.select([target], m.start.shift ? 'toggle' : 'replace');
+      const last = this.lastTap;
+      const double =
+        !!target &&
+        last?.id === target &&
+        m.start.t - last.t <= DOUBLE_TAP_MS &&
+        Math.hypot(m.start.x - last.x, m.start.y - last.y) <= DOUBLE_TAP_PX;
+      this.lastTap = target && !double ? { id: target, t: m.start.t, x: m.start.x, y: m.start.y } : null;
+      if (double) {
+        // The first tap already chose; the second opens the details (never toggles it back off).
+        ctx.select([target], m.start.shift ? 'add' : 'replace');
+        ctx.showDetails?.();
+      } else if (target) ctx.select([target], m.start.shift ? 'toggle' : 'replace');
       else if (!m.start.shift) ctx.select([], 'replace');
     }
     this.reset();
@@ -1145,6 +1169,14 @@ export class JointTool extends BaseTool {
           const [a, b] = pair;
           result = pinJointCommand(ctx.doc, { kind: this.mode === 'pin' ? 'revolute' : 'fixed', a, b, at });
           label = this.mode === 'pin' ? 'Add pin' : 'Add weld';
+          break;
+        }
+        case 'ground': {
+          const hit = hitTest(ctx.index, wp(p), tol * (p.kind === 'touch' ? 2 : 1));
+          const part = hit ? ctx.index.owner(hit) : undefined;
+          if (!part) return fail('Tap a part (loose ink is already ground; group ink with Make part).');
+          result = groundPartCommand(ctx.doc, part);
+          label = 'Fix to ground';
           break;
         }
         case 'slider':

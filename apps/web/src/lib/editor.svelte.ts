@@ -11,6 +11,7 @@ import {
   createDocument,
   createSweepCommand,
   createTool,
+  SelectTool,
   DEFAULT_SNAP,
   deletionClosure,
   dissolvePartCommand,
@@ -155,6 +156,10 @@ export class Editor {
   selection = $state.raw<ReadonlySet<string>>(EMPTY);
   /** Touch "Select more": taps and boxes add to the selection, as Shift does with a mouse. */
   multiSelect = $state(false);
+  /** Bumped by a double tap on an item: the phone sheet opens its details. */
+  detailsRequest = $state(0);
+  /** A select-tool drag is under way: the phone sheet steps out of the way. */
+  dragging = $state(false);
   /** Bumped whenever the tool preview changes, to redraw the overlay. */
   overlayTick = $state(0);
   readout = $state.raw<Readout | null>(null);
@@ -458,6 +463,8 @@ export class Editor {
   }
 
   private syncTool(): void {
+    const dragging = this.tool instanceof SelectTool && this.tool.dragging;
+    if (dragging !== this.dragging) this.dragging = dragging;
     this.hidden = this.tool.hidden;
     this.readout = this.tool.readout;
     if (this.posePreview !== this.tool.posePreview) this.posePreview = this.tool.posePreview;
@@ -502,6 +509,7 @@ export class Editor {
         move: (t) => this.mechanism.move(t),
         end: (commit) => this.mechanism.end(() => this.doc, commit),
       },
+      showDetails: () => this.detailsRequest++,
     };
   }
 

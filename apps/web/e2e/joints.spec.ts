@@ -76,3 +76,39 @@ test('fix a part to the ground from the inspector', async ({ page }) => {
   await page.getByTestId('fix-to-ground').click();
   await expect(page.getByRole('alert')).toContainText('already fixed');
 });
+
+test('four-bar with a drawn base: floating is flagged, Joint → Ground fixes the base', async ({
+  page,
+}, info) => {
+  // Base (100,340)→(300,340), crank, coupler, rocker: all made parts, pinned at the four corners.
+  // Pen strokes (no length snapping), as drawn by hand.
+  await tool(page, 'pen');
+  await gesture(page, line([100, 340], [300, 340]), { kind: 'mouse', id: 1 });
+  await gesture(page, line([100, 340], [130, 260]), { kind: 'mouse', id: 1 });
+  await gesture(page, line([130, 260], [270, 240]), { kind: 'mouse', id: 1 });
+  await gesture(page, line([270, 240], [300, 340]), { kind: 'mouse', id: 1 });
+  await makePartAt(page, 200, 340);
+  await makePartAt(page, 115, 300);
+  await makePartAt(page, 200, 250);
+  await makePartAt(page, 285, 290);
+  await tool(page, 'joint');
+  for (const [x, y] of [
+    [100, 340],
+    [130, 260],
+    [270, 240],
+    [300, 340],
+  ] as const)
+    await tap(page, x, y);
+  const status = page.getByTestId('mechanism-status');
+  await expect(status).toHaveAttribute('title', /Nothing ties .* to the ground.*Joint → Ground/);
+  await page.locator('[data-joint-mode="ground"]').click();
+  await expect(page.getByTestId('status-hint')).toContainText('Tap the part that stays still');
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-joint-ground-mode.png` });
+  await tap(page, 200, 340);
+  await expect(status).toHaveText('1 DOF');
+  await expect(status).not.toHaveAttribute('title', /Nothing ties/);
+  const d = await doc(page);
+  expect(d.model.joints.filter((j) => j.kind === 'fixed' && j.bodyA === d.model.groundBodyId)).toHaveLength(
+    1,
+  );
+});

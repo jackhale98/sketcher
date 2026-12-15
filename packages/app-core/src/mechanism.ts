@@ -207,6 +207,14 @@ export function buildSolverModel(doc: ProjectDocument, opts: { studyId?: string 
           grew = true;
         }
   }
+  // Parts joined to each other but not to the ground float as a whole: say so, and how to fix it.
+  if (!study) {
+    const floating = doc.model.bodies.filter((b) => moving.has(b.id) && !tied.has(b.id)).map((b) => b.name);
+    if (floating.length)
+      issues.push(
+        `Nothing ties ${floating.length > 3 ? `${floating.slice(0, 3).join(', ')} and ${floating.length - 3} more` : floating.join(', ')} to the ground, so ${floating.length > 1 ? 'they float' : 'it floats'}. Pick Joint → Ground and tap the base part.`,
+      );
+  }
   const g0 = bodyById(doc, ground)!;
   for (const j of joints) {
     if (j.purpose !== 'sweep' || tied.has(j.bodyA) || held.includes(j.bodyA)) continue;

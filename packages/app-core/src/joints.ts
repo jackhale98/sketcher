@@ -21,11 +21,16 @@ export class JointError extends Error {
   }
 }
 
-export type JointMode = 'pin' | 'weld' | 'slider' | 'slot' | 'curved' | 'gear';
+export type JointMode = 'pin' | 'weld' | 'ground' | 'slider' | 'slot' | 'curved' | 'gear';
 
 export const JOINT_MODES: readonly { mode: JointMode; label: string; steps: string[] }[] = [
   { mode: 'pin', label: 'Pin', steps: ['Tap where two parts pin together (or a part and the ground)'] },
   { mode: 'weld', label: 'Weld', steps: ['Tap where two parts join rigidly (or a part and the ground)'] },
+  {
+    mode: 'ground',
+    label: 'Ground',
+    steps: ['Tap the part that stays still (the frame or base link) to fix it to the ground'],
+  },
   {
     mode: 'slider',
     label: 'Slider',

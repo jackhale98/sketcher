@@ -13,7 +13,7 @@ import {
   slotJointCommand,
 } from '../src/joints.ts';
 import { buildSolverModel } from '../src/mechanism.ts';
-import { JointTool } from '../src/tools.ts';
+import { JointTool, SelectTool } from '../src/tools.ts';
 import { at, docWith, expectValid, fakeCtx, nextPointer, seg } from './helpers.ts';
 
 const circle = (x: number, y: number, r: number): Primitive => ({
@@ -197,6 +197,53 @@ describe('Joint tool', () => {
     t.up(ctx, at(0.07, 0), 'up');
     expect(ctx.commits.map((c) => c.label)).toEqual(['Add slider']);
     expect(ctx.doc.model.joints[0]).toMatchObject({ kind: 'prismatic', bodyB: ids[0] });
+  });
+
+  it('ground mode: a tap on a part fixes it to the ground; a second tap explains it already is', () => {
+    const { d, ids } = parts([seg(0, 0, 0.1, 0), seg(0, 0, 0.03, 0.03)]);
+    const ctx = fakeCtx(d);
+    const t = new JointTool('ground');
+    t.up(ctx, at(0.06, 0), 'up');
+    expect(ctx.commits.map((c) => c.label)).toEqual(['Fix to ground']);
+    expect(ctx.doc.model.joints[0]).toMatchObject({
+      kind: 'fixed',
+      bodyA: d.model.groundBodyId,
+      bodyB: ids[0],
+    });
+    nextPointer();
+    t.up(ctx, at(0.06, 0), 'up');
+    expect(ctx.commits).toHaveLength(1);
+    expect(t.prompt).toMatch(/already fixed/);
+    expectValid(ctx.doc);
+  });
+
+  it('a four-bar whose base is a part but not grounded is reported as floating, until it is grounded', () => {
+    // Base, crank, coupler, rocker: all parts, pinned in a loop, nothing on the ground.
+    const { d, ids } = parts([
+      seg(0, 0, 0.1, 0),
+      seg(0, 0, 0.02, 0.04),
+      seg(0.02, 0.04, 0.09, 0.05),
+      seg(0.09, 0.05, 0.1, 0),
+    ]);
+    const ctx = fakeCtx(d);
+    const t = new JointTool('pin');
+    for (const [x, y] of [
+      [0, 0],
+      [0.02, 0.04],
+      [0.09, 0.05],
+      [0.1, 0],
+    ]) {
+      t.up(ctx, at(x!, y!), 'up');
+      nextPointer();
+    }
+    expect(ctx.doc.model.joints.every((j) => j.bodyA !== d.model.groundBodyId)).toBe(true);
+    expect(buildSolverModel(ctx.doc).issues.join(' ')).toMatch(
+      /Nothing ties Part 1, Part 2, Part 3 and 1 more to the ground.*Joint → Ground/,
+    );
+    const g = new JointTool('ground');
+    g.up(ctx, at(0.05, 0), 'up');
+    expect(ctx.doc.model.joints.some((j) => j.kind === 'fixed' && j.bodyB === ids[0])).toBe(true);
+    expect(buildSolverModel(ctx.doc).issues).toEqual([]);
   });
 
   it('a tap on loose ink only asks for a part', () => {
@@ -456,5 +503,33 @@ describe('pin in slot: which part is the pin', () => {
     nextPointer();
     t.up(ctx, at(0, 0.045), 'up'); // the lever as the slot
     expect(ctx.doc.model.joints[0]).toMatchObject({ kind: 'pinInSlot', bodyA: ids[0], bodyB: ids[1] });
+  });
+});
+
+describe('select tool double tap', () => {
+  it('a second tap on the same item opens its details and keeps it selected, even when adding', () => {
+    const { d, ids } = parts([seg(0, 0, 0.1, 0)]);
+    const ctx = fakeCtx(d);
+    let shown = 0;
+    ctx.showDetails = () => shown++;
+    const t = new SelectTool();
+    const tap = (ms: number, shift = false) => {
+      const p = at(0.05, 0, { t: ms, shift });
+      t.down(ctx, p);
+      t.up(ctx, p, 'up');
+      nextPointer();
+    };
+    tap(0);
+    expect(shown).toBe(0);
+    tap(250);
+    expect(shown).toBe(1);
+    expect(ctx.selected).toEqual(ids);
+    tap(2000);
+    tap(3000); // too slow: two single taps
+    expect(shown).toBe(1);
+    tap(5000, true);
+    tap(5200, true); // Select more: the double tap does not toggle it back off
+    expect(shown).toBe(2);
+    expect([...ctx.selection]).toEqual(ids);
   });
 });
