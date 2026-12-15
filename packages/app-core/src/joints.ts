@@ -7,11 +7,12 @@
  * undo step.
  */
 
-import type { Body, Joint, Primitive, ProjectDocument } from '@mechsketch/schema';
+import type { Body, Joint, PathRef, Primitive, ProjectDocument } from '@mechsketch/schema';
 import { bodyById, partPivot, worldToLocal } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { bodyPointToWorld, type Point } from './coords.ts';
 import { ulid } from './ids.ts';
+import { buildPath, PathCurve, PathError, pathOwner } from './path.ts';
 
 export class JointError extends Error {
   constructor(message: string) {
@@ -20,7 +21,7 @@ export class JointError extends Error {
   }
 }
 
-export type JointMode = 'pin' | 'weld' | 'slider' | 'slot' | 'gear';
+export type JointMode = 'pin' | 'weld' | 'slider' | 'slot' | 'curved' | 'gear';
 
 export const JOINT_MODES: readonly { mode: JointMode; label: string; steps: string[] }[] = [
   { mode: 'pin', label: 'Pin', steps: ['Tap where two parts pin together (or a part and the ground)'] },
@@ -34,6 +35,14 @@ export const JOINT_MODES: readonly { mode: JointMode; label: string; steps: stri
     mode: 'slot',
     label: 'Pin in slot',
     steps: ['Tap the pin on the moving part', 'Tap the straight slot it runs in'],
+  },
+  {
+    mode: 'curved',
+    label: 'Curved slot',
+    steps: [
+      'Tap the pin on the moving part',
+      'Tap the slot: a line, arc, circle or stroke on another part or the ground',
+    ],
   },
   {
     mode: 'gear',
@@ -218,6 +227,51 @@ export function slotJointCommand(
   return finish(command, [joint]);
 }
 
+/**
+ * Pin in a curved slot (path joint, orientation 'free', ADR-013): a pin on `pinBody` runs in drawn
+ * geometry on another part or the ground and turns freely in it. The pin is placed at the point
+ * of the slot nearest `at`, so the joint starts assembled.
+ */
+export function curvedSlotJointCommand(
+  doc: ProjectDocument,
+  spec: { pinBody: string; at: Point; path: PathRef },
+): JointResult {
+  const a = pathOwner(doc, spec.path);
+  if (!a) throw new JointError('The slot geometry was deleted.');
+  distinct(a, spec.pinBody);
+  const A = body(doc, a);
+  let curve: PathCurve;
+  try {
+    curve = new PathCurve(buildPath(doc, spec.path, a));
+  } catch (e) {
+    if (e instanceof PathError) throw new JointError(e.message);
+    throw e;
+  }
+  const local = worldToLocal(A.pose, spec.at);
+  const c = curve.at(curve.closest(local)).c;
+  const at = bodyPointToWorld(A.pose, c[0], c[1]);
+  const { ids, command } = withPoints(doc, [{ bodyId: spec.pinBody, at, name: 'Pin' }]);
+  const path: PathRef =
+    'strokeId' in spec.path
+      ? { strokeId: spec.path.strokeId, ...(spec.path.reversed ? { reversed: true } : {}) }
+      : {
+          primitiveIds: [...spec.path.primitiveIds] as [string, ...string[]],
+          ...(spec.path.reversed ? { reversed: true } : {}),
+        };
+  const joint: Joint = {
+    kind: 'pinOnPath',
+    id: ulid(),
+    bodyA: a,
+    bodyB: spec.pinBody,
+    purpose: 'mechanism',
+    pin: ids[0]!,
+    path,
+    orientation: 'free',
+    relativeAngle: 0,
+  };
+  return finish(command, [joint]);
+}
+
 /** Relative tolerance for deciding that two pitch circles touch. */
 const MESH_TOL = 0.05;
 
@@ -315,6 +369,8 @@ export function jointLabel(doc: ProjectDocument, j: Joint, from: string): string
     case 'pinInSlot':
       return j.bodyB === from ? `Pin in slot on ${name}` : `Slot for ${name}`;
     case 'pinOnPath':
+      if (j.orientation === 'free')
+        return j.bodyB === from ? `Pin in curved slot on ${name}` : `Curved slot for ${name}`;
       return j.bodyB === from ? `Follows a path on ${name}` : `Path for ${name}`;
     case 'gear':
       return `Gear mesh with ${name}`;

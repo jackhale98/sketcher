@@ -221,3 +221,42 @@ describe('what a joint tap touches', () => {
     expect(new Set([j.bodyA, j.bodyB])).toEqual(new Set(ids));
   });
 });
+
+describe('curved slot (path joint, free orientation)', () => {
+  it('the pin is placed on the slot nearest the tap; the joint is free; a slot on the moving part is refused', async () => {
+    const { curvedSlotJointCommand } = await import('../src/joints.ts');
+    const { PathCurve, buildPath } = await import('../src/path.ts');
+    const slot: Primitive = {
+      kind: 'arc',
+      id: ulid(),
+      center: { x: 0, y: 0 },
+      radius: 0.03,
+      startAngle: 0,
+      sweepAngle: Math.PI / 2,
+    };
+    const crank = seg(0.04, 0.0, 0.022, 0.022);
+    const { d, ids } = parts([slot, crank]);
+    const r = curvedSlotJointCommand(d, {
+      pinBody: ids[1]!,
+      at: { x: 0.022, y: 0.022 },
+      path: { primitiveIds: [slot.id] },
+    });
+    const d2 = applyCommand(d, r.command).doc;
+    expectValid(d2);
+    const j = added(d, d2)[0]!;
+    expect(j).toMatchObject({ kind: 'pinOnPath', orientation: 'free', bodyA: ids[0], bodyB: ids[1] });
+    if (j.kind !== 'pinOnPath') throw new Error();
+    const p = pt(d2, j.bodyB, j.pin);
+    expect(Math.hypot(p.x, p.y)).toBeCloseTo(0.03, 12); // on the arc
+    expect(Math.atan2(p.y, p.x)).toBeCloseTo(Math.PI / 4, 12); // nearest the tap
+    const curve = new PathCurve(buildPath(d2, j.path, j.bodyA));
+    expect(curve.total).toBeCloseTo(0.015 * Math.PI, 12);
+    expect(() =>
+      curvedSlotJointCommand(d, {
+        pinBody: ids[0]!,
+        at: { x: 0.03, y: 0 },
+        path: { primitiveIds: [slot.id] },
+      }),
+    ).toThrow(JointError);
+  });
+});

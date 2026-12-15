@@ -18,7 +18,9 @@ import type {
 import { bodyById, deletionClosure, rotatePoseAbout, partBox, worldToLocal } from './bodies.ts';
 import { DEFAULT_STROKE_TOLERANCE, defaultMeasurementName, evaluateMeasurement } from './measure.ts';
 import { underlayAt } from './underlay.ts';
+import { pathOwner, pathRefFor } from './path.ts';
 import {
+  curvedSlotJointCommand,
   gearJointCommand,
   JOINT_MODES,
   JointError,
@@ -1022,7 +1024,9 @@ export class JointTool extends BaseTool {
 
   override hover(ctx: ToolContext, p: WorldSample): void {
     this.snap =
-      this.mode === 'pin' || this.mode === 'weld' || (this.mode === 'slot' && this.picks.length === 0)
+      this.mode === 'pin' ||
+      this.mode === 'weld' ||
+      ((this.mode === 'slot' || this.mode === 'curved') && this.picks.length === 0)
         ? (snapPoint(wp(p), ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view)).target ?? null)
         : null;
   }
@@ -1052,10 +1056,11 @@ export class JointTool extends BaseTool {
           break;
         }
         case 'slider':
-        case 'slot': {
+        case 'slot':
+        case 'curved': {
           if (this.picks.length === 0) {
             const at =
-              this.mode === 'slot'
+              this.mode !== 'slider'
                 ? snapPoint(wp(p), ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view)).point
                 : wp(p);
             const part = bodiesAt(ctx, at, tol).find((b) => b !== ground);
@@ -1067,6 +1072,17 @@ export class JointTool extends BaseTool {
           }
           const first = this.picks[0]!;
           const hit = hitTest(ctx.index, wp(p), tol);
+          if (this.mode === 'curved') {
+            const ref = hit ? pathRefFor(ctx.doc, hit) : 'Tap the slot: a line, arc, circle or stroke.';
+            if (typeof ref === 'string') return fail(`${ref} Start again.`);
+            if (pathOwner(ctx.doc, ref) === first.body)
+              return fail(
+                'The slot must be on the ground or on another part, not on the moving part. Start again.',
+              );
+            result = curvedSlotJointCommand(ctx.doc, { pinBody: first.body!, at: first.at, path: ref });
+            label = 'Add curved slot';
+            break;
+          }
           const prim = hit ? ctx.doc.sketch.primitives.find((x) => x.id === hit) : undefined;
           if (prim?.kind !== 'segment')
             return fail('Tap a straight line made with the Line tool. Start again.');

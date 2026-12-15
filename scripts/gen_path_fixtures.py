@@ -256,11 +256,97 @@ def disc_closed_path():
     })
 
 
+def slotted_lever():
+    """A driven crank's pin runs in a curved (arc) slot on a lever pivoted at the origin; the pin
+    turns freely in the slot (orientation 'free'). Closed form for the lever angle: with v the
+    pin position and c0, rho the slot centre and radius in the lever frame,
+    |v - R(theta_L) c0| = rho  =>  theta_L = angle(v) - angle(c0) - acos(k / (|v||c0|)),
+    k = (|v|^2 + |c0|^2 - rho^2) / 2 (the branch is the one the model starts on)."""
+    P, rc = np.array([0.06, 0.0]), 0.02
+    c0, rho = np.array([0.03, 0.05]), 0.03
+    th0, th1 = 0.3, 1.5
+    n = 41
+    ts = [k / (n - 1) for k in range(n)]
+
+    def ang(v, ref):
+        """Angle of vector v on the branch near ref (complex-safe)."""
+        r = (math.cos(ref), math.sin(ref))
+        return ref + np.arctan((r[0] * v[1] - r[1] * v[0]) / (r[0] * v[0] + r[1] * v[1]))
+
+    a_c0 = math.atan2(c0[1], c0[0])
+
+    def pose(t, refs):
+        thc = th0 + (th1 - th0) * t
+        v = P + rc * np.array([np.cos(thc), np.sin(thc)])
+        nv = np.sqrt(v[0] ** 2 + v[1] ** 2)
+        k = (nv**2 + c0 @ c0 - rho**2) / 2
+        thl = ang(v, refs[0]) - a_c0 - np.arccos(k / (nv * math.sqrt(c0 @ c0)))
+        w = rot(-thl, v) - c0  # pin relative to the slot centre, lever frame
+        alpha = ang(w, refs[1])
+        return [0.0 * t, 0.0 * t, thl, P[0] + 0.0 * t, P[1] + 0.0 * t, thc, alpha], alpha
+
+    # Branch references by continuation, then the arc chosen to cover the pin's travel.
+    raw = []
+    prev = None
+    for t in ts:
+        thc = th0 + (th1 - th0) * t
+        v = P + rc * np.array([math.cos(thc), math.sin(thc)])
+        # Seed both references with the real angles (the helper unwraps only within ±90°).
+        thl = float(np.real(pose(t, [math.atan2(v[1], v[0]), 0.0])[0][2]))
+        w = rot(-thl, v) - c0
+        a = math.atan2(float(np.real(w[1])), float(np.real(w[0])))
+        if prev is not None:
+            a = prev + wrap(a - prev)
+        prev = a
+        refs = [math.atan2(v[1], v[0]), a]
+        q, alpha = pose(t, refs)
+        q = [float(np.real(x)) for x in q]
+        raw.append((t, list(refs), q))
+    alphas = [q[6] for _, _, q in raw]
+    start = min(alphas) - 0.3
+    sweep = max(alphas) - min(alphas) + 0.6
+    segs = [{"kind": "arc", "center": list(c0), "radius": rho, "start": start, "sweep": sweep}]
+    expected = []
+    for t, refs, q in raw:
+        f = lambda h, r=refs: (lambda qq: qq[:6] + [(qq[6] - start) * rho])(pose(t + h, r)[0])
+        qd, qdd = derivs(f)
+        expected.append({"code": 0, "q": q[:6] + [(q[6] - start) * rho], "qd": qd, "qdd": qdd})
+    q0 = expected[0]["q"]
+    start_guess = [0.0, 0.0, q0[2] + 0.03, P[0], P[1], q0[5] + 0.02, q0[6] + 0.001]
+    model = {
+        "ground": {"id": "ground", "pose": {"x": 0.0, "y": 0.0, "theta": 0.0}},
+        "bodies": [{"id": "lever", "pose": {"x": 0.0, "y": 0.0, "theta": q0[2]}},
+                   {"id": "crank", "pose": {"x": P[0], "y": P[1], "theta": q0[5]}}],
+        "joints": [{"kind": "revolute", "id": "j-lever", "bodyA": "ground", "bodyB": "lever",
+                    "pointA": [0.0, 0.0], "pointB": [0.0, 0.0]},
+                   {"kind": "revolute", "id": "j-crank", "bodyA": "ground", "bodyB": "crank",
+                    "pointA": list(P), "pointB": [0.0, 0.0]},
+                   {"kind": "pinOnPath", "id": "j-slot", "bodyA": "lever", "bodyB": "crank",
+                    "path": {"segments": segs, "closed": False}, "pin": [rc, 0.0],
+                    "orientation": "free", "relativeAngle": 0.0}],
+        "drivers": [{"id": "d-crank", "jointId": "j-crank", "coordinate": "angle"}],
+    }
+    write("path-curved-slot-lever", {
+        "name": "path-curved-slot-lever",
+        "description": "A crank (20 mm, pivot at (60, 0) mm) drives a lever pivoted at the origin through "
+                       "a pin running in a 30 mm-radius arc slot on the lever. The pin turns freely in the "
+                       "slot (path joint, orientation 'free'). Crank 0.3 to 1.5 rad.",
+        "source": "closed-form lever angle (circle intersection); rates by complex step and differences",
+        "units": UNITS, "qLayout": LAYOUT, "tolerances": TOL, "model": model,
+        "cases": [{"name": "crank-sweep", "start": start_guess, "stopOnLimit": False,
+                   "inputs": [[th0 + (th1 - th0) * t] for t in ts],
+                   "inputRates": [[th1 - th0]] * n, "inputAccels": [[0.0]] * n,
+                   "expected": expected, "expectStop": None}],
+        "checks": {},
+    })
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     line_arc()
     cubic_chain()
     disc_closed_path()
+    slotted_lever()
 
 
 if __name__ == "__main__":

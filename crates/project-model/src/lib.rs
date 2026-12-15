@@ -247,6 +247,8 @@ pub enum Mesh {
 pub enum PathOrientation {
     Fixed,
     Tangent,
+    /// The pin turns freely (a curved slot); `relative_angle` is ignored.
+    Free,
 }
 
 /// Drawn geometry used as a path: a primitive chain in path order, or one freehand stroke.

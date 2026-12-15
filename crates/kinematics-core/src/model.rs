@@ -153,6 +153,9 @@ pub enum PathOrientation {
     Fixed,
     /// `θ_B − θ_A − φ(s) = relative_angle`, φ the path direction.
     Tangent,
+    /// No angle equation: the pin turns freely in the path, like a pin in a slot (a curved
+    /// slot or cam track). `relative_angle` is ignored.
+    Free,
 }
 
 /// Path joint (ADR-013): `pin` (on B) lies on `path` (in A's frame) at distance `s` along it.
@@ -749,6 +752,7 @@ impl CompiledModel {
                                 c: p.relative_angle,
                             },
                         ),
+                        PathOrientation::Free => {}
                     }
                     cj.coord = Some(JointCoord::Path { col });
                     let (lo, hi) = limits_of(p.limits, id)?;

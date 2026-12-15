@@ -478,6 +478,19 @@ function mapSeg(s: SolverPathSeg, f: (p: Vec2) => Vec2, dTheta: number): SolverP
   }
 }
 
+/** Which body a path's geometry belongs to (ground for loose geometry); null if it is missing. */
+export function pathOwner(doc: ProjectDocument, ref: PathRef): string | null {
+  const owner =
+    'strokeId' in ref
+      ? doc.sketch.strokes.find((x) => x.id === ref.strokeId)?.ownerBodyId
+      : doc.sketch.primitives.find((x) => x.id === ref.primitiveIds[0])?.ownerBodyId;
+  const exists =
+    'strokeId' in ref
+      ? doc.sketch.strokes.some((x) => x.id === ref.strokeId)
+      : doc.sketch.primitives.some((x) => x.id === ref.primitiveIds[0]);
+  return exists ? (owner ?? doc.model.groundBodyId) : null;
+}
+
 // ------------------------------------------------------------------------------ picking
 
 const dist2 = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]);

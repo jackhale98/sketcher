@@ -141,3 +141,10 @@ export const tap = (page: Page, x: number, y: number, o: { shift?: boolean } = {
     ],
     { kind: 'mouse', id: 1, ...o },
   );
+
+/** Phones: expand the inspector bottom sheet (collapsed by default). No-op on wider screens. */
+export async function details(page: Page): Promise<void> {
+  const t = page.getByTestId('inspector-toggle');
+  await t.waitFor({ state: 'attached', timeout: 5_000 }).catch(() => undefined);
+  if ((await t.isVisible()) && (await t.getAttribute('aria-expanded')) === 'false') await t.click();
+}

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gesture, line, savedDoc, tap, tool } from './helpers';
+import { gesture, line, savedDoc, tap, tool, details } from './helpers';
 
 /**
  * Sweeps along a drawn path (ADR-013). Nominal scale 0.25 mm per CSS px (uncalibrated): a 150 px
@@ -21,6 +21,7 @@ async function circlePart(page: Page, cx = 100, cy = 300) {
   await gesture(page, line([cx, cy], [cx + 20, cy]), { kind: 'mouse', id: 1 });
   await tool(page, 'select');
   await tap(page, cx, cy - 20);
+  await details(page);
   await page.getByTestId('make-part').click();
 }
 
@@ -34,6 +35,7 @@ async function lPath(page: Page) {
 async function openSweep(page: Page, at: [number, number]) {
   await tool(page, 'select');
   await tap(page, ...at);
+  await details(page);
   await page.getByTestId('sweep').click();
   await expect(page.getByTestId('sweep-dialog')).toBeVisible();
 }

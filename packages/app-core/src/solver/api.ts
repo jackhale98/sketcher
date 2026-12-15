@@ -90,7 +90,8 @@ export type SolverJoint =
       /**
        * ADR-013: pin (on B) follows `path` (in A's frame). Adds one solver coordinate s (m along
        * the path) after the body coordinates. Open path: ends are limits [0, L]; closed: wraps.
-       * fixed: θ_B − θ_A = relativeAngle; tangent: θ_B − θ_A − φ(s) = relativeAngle.
+       * fixed: θ_B − θ_A = relativeAngle; tangent: θ_B − θ_A − φ(s) = relativeAngle; free: no
+       * angle equation (a curved slot; relativeAngle ignored).
        */
       kind: 'pinOnPath';
       id: string;
@@ -98,7 +99,7 @@ export type SolverJoint =
       bodyB: string;
       path: SolverPath;
       pin: Vec2;
-      orientation: 'fixed' | 'tangent';
+      orientation: 'fixed' | 'tangent' | 'free';
       relativeAngle: number;
       limits?: RangeLimit;
     };

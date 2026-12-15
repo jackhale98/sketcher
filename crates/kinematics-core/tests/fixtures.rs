@@ -67,6 +67,10 @@ const FIXTURES: &[(&str, &str)] = &[
         "path-on-turning-disc-closed",
         include_str!("../../../fixtures/mechanisms/path-on-turning-disc-closed.json"),
     ),
+    (
+        "path-curved-slot-lever",
+        include_str!("../../../fixtures/mechanisms/path-curved-slot-lever.json"),
+    ),
 ];
 
 #[derive(Deserialize)]

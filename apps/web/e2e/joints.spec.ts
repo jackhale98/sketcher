@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gesture, line, savedDoc, tap, tool } from './helpers';
+import { gesture, line, savedDoc, tap, tool, details } from './helpers';
 
 /** Joint tool (M4): pins, weld to ground, slider. Coordinates are canvas CSS px. */
 
@@ -10,6 +10,7 @@ async function makePartAt(page: Page, x: number, y: number) {
   await tool(page, 'select');
   await page.keyboard.press('Escape'); // a tap inside a selected part's box keeps that part
   await tap(page, x, y);
+  await details(page);
   await page.getByTestId('make-part').click();
 }
 
@@ -51,10 +52,12 @@ test('pin a crank to ground and a rod to the crank; slide the rod end on a guide
   // The inspector lists a part's joints; one can be deleted (and undone).
   await tool(page, 'select');
   await tap(page, 230, 280);
+  await details(page);
   const list = page.getByTestId('part-joints');
   await expect(list).toContainText('Pin to Part 1');
   await expect(list).toContainText('Pin to Part 3');
   await page.screenshot({ path: `test-results/screenshots/${info.project.name}-joints-inspector.png` });
+  await details(page);
   await list.getByRole('button', { name: 'Delete joint: Pin to Part 3' }).click();
   await expect(list).not.toContainText('Pin to Part 3');
   await page.keyboard.press('Control+z');
@@ -65,8 +68,11 @@ test('fix a part to the ground from the inspector', async ({ page }) => {
   await tool(page, 'line');
   await gesture(page, line([100, 300], [200, 300]), { kind: 'mouse', id: 1 });
   await makePartAt(page, 150, 300);
+  await details(page);
   await page.getByTestId('fix-to-ground').click();
+  await details(page);
   await expect(page.getByTestId('part-joints')).toContainText('Weld to ground');
+  await details(page);
   await page.getByTestId('fix-to-ground').click();
   await expect(page.getByRole('alert')).toContainText('already fixed');
 });

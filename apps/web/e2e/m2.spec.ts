@@ -1,6 +1,6 @@
 import { deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
-import { canvasSize, gesture, line, savedDoc, tap, tool } from './helpers';
+import { canvasSize, gesture, line, savedDoc, tap, tool, details } from './helpers';
 
 /**
  * Milestone 2 exit flow (plan §15 M2): draw → calibrate → pin → group → move → sweep → read minimum
@@ -37,8 +37,10 @@ async function group(page: Page) {
   await tool(page, 'select');
   await tap(page, 150, 300);
   await tap(page, 300, 220, { shift: true });
+  await details(page);
   await page.getByTestId('make-part').click();
   await tap(page, 220, 250);
+  await details(page);
   await page.getByTestId('make-part').click();
 }
 
@@ -67,18 +69,25 @@ test('M2 exit flow: draw → calibrate → group → pin → move → sweep → 
   await calibrate(page);
   await group(page);
   await pinClearance(page);
+  await details(page);
   await expect(page.getByTestId('measurement-value')).toContainText('15.0 mm');
 
   // A target the current pose misses…
+  await details(page);
   await page.getByTestId('target-op').selectOption('>=');
+  await details(page);
   await page.getByTestId('target-value').fill('20');
+  await details(page);
   await page.getByTestId('target-value').press('Enter');
+  await details(page);
   await expect(page.getByTestId('measurement-value')).toContainText('misses target');
 
   // …met after moving the pin 10 mm up by typed value.
   await tool(page, 'select');
   await tap(page, 220, 250);
+  await details(page);
   await page.getByLabel('Move by y').fill('10');
+  await details(page);
   await page.getByTestId('move-by').click();
   await page.getByTestId('open-panel').click();
   await expect(page.getByTestId('drawer')).toContainText('25.0 mm ✓');
@@ -88,6 +97,7 @@ test('M2 exit flow: draw → calibrate → group → pin → move → sweep → 
   // (40 mm) until the pin passes its top end (y = 160 px), then √(100² + 10²) px − 20 px ≈ 40.3 mm at
   // t = 40. So the minimum is 25 mm at the start, and the maximum 40.3 mm at the end.
   await tap(page, 220, 230);
+  await details(page);
   await page.getByTestId('sweep').click();
   await page.getByRole('button', { name: '90 degrees' }).click();
   await page.getByTestId('sweep-from').fill('0');
@@ -152,6 +162,7 @@ test('a measurement on a deleted part shows as broken and can be reattached', as
   await page.locator('[data-measure-mode="distance"]').click();
   await tap(page, 200, 250); // pin centre
   await tap(page, 100, 300); // bracket end
+  await details(page);
   await expect(page.getByTestId('measurement-value')).toContainText('mm');
 
   await tool(page, 'select');
@@ -163,6 +174,7 @@ test('a measurement on a deleted part shows as broken and can be reattached', as
     .getByTestId('drawer')
     .getByRole('button', { name: /Distance 1/ })
     .click();
+  await details(page);
   await expect(page.getByTestId('inspector')).toContainText('Broken');
 
   // Undo brings the part back and the measurement with it.
@@ -222,12 +234,14 @@ test('image underlay: import, calibrate from a known length, survive reload', as
 
   // Two taps 100 px apart across the image's middle: 25 mm at nominal scale; call it 50 mm.
   const { w, h } = await canvasSize(page);
+  await details(page);
   await page.getByTestId('calibrate-image').click();
   await tap(page, w / 2 - 50, h / 2);
   await tap(page, w / 2 + 50, h / 2);
   await expect(page.getByTestId('calibration-dialog')).toContainText('Calibrate image');
   await page.getByTestId('calibration-length').fill('50');
   await page.getByTestId('calibration-dialog').getByRole('button', { name: 'Calibrate' }).click();
+  await details(page);
   await expect(page.getByTestId('inspector')).toContainText('alibrated');
 
   const u1 = (await doc(page)).underlays[0]!;

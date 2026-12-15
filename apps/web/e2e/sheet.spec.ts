@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gesture, line, savedDoc, tap, tool } from './helpers';
+import { gesture, line, savedDoc, tap, tool, details } from './helpers';
 
 /** Owner feedback on M2 (Gate G2): scale dimension, origin, angles, right-click menus. */
 
@@ -37,17 +37,22 @@ test('setting the scale pins a dimension; editing it rescales the whole sheet', 
     .getByTestId('drawer')
     .getByRole('button', { name: /^Scale/ })
     .click();
+  await details(page);
   await expect(page.getByTestId('scale-length')).toHaveValue('100');
 
   // Rescale: 100 → 200 mm. The other line doubles (50 → 100 mm).
+  await details(page);
   await page.getByTestId('scale-length').fill('200');
+  await details(page);
   await page.getByTestId('scale-length').press('Enter');
   await expect(page.getByTestId('drawer')).toContainText('200.0 mm');
   await tool(page, 'select');
   await tap(page, 150, 200);
+  await details(page);
   await expect(page.getByTestId('length-input')).toHaveValue('100');
   // One undo step restores the previous scale.
   await page.keyboard.press('Control+z');
+  await details(page);
   await expect(page.getByTestId('length-input')).toHaveValue('50');
   d = await doc(page);
   expect(d.measurements).toHaveLength(1); // recalibrating does not add another dimension
@@ -64,11 +69,13 @@ test('set origin: positions read from the chosen point; the drawing does not mov
   // Same screen place still hits the line: the view followed.
   await tool(page, 'select');
   await tap(page, 200, 300);
+  await details(page);
   await expect(page.getByTestId('length-input')).toBeVisible();
   // A point measurement at the line's end reads (50 mm, 0).
   await tool(page, 'measure');
   await page.locator('[data-measure-mode="position"]').click();
   await tap(page, 300, 300);
+  await details(page);
   await expect(page.getByTestId('measurement-value')).toContainText('x ~50.0 mm · y ~0.0 mm');
   // Undo puts the origin back.
   await page.keyboard.press('Control+z');
@@ -90,12 +97,14 @@ test('angles: line angle and 3-point angle are pinned; freehand lines are explai
   await expect(page.getByTestId('status-hint')).toContainText('Line tool');
   await tap(page, 120, 300);
   await tap(page, 285, 220);
+  await details(page);
   await expect(page.getByTestId('measurement-value')).toContainText('°');
   await page.locator('[data-measure-mode="angle3"]').click();
   await tap(page, 60, 300);
   await tap(page, 200, 300);
   await tap(page, 330, 160);
   // The third tap lands off the (angle-snapped) second line, so it is a free point; ~133°.
+  await details(page);
   await expect(page.getByTestId('measurement-value')).toContainText(/13\d\.\d°/);
   const d = await doc(page);
   expect(d.measurements.filter((m) => m.kind === 'angle')).toHaveLength(2);

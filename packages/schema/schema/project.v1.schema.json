@@ -642,7 +642,7 @@
       }
     },
     "PinOnPathJoint": {
-      "description": "Pin point on bodyB follows a drawn path owned by bodyA (ADR-013). Coordinate: distance along the path from its start (m); on an open path the ends are range limits, a closed path wraps. orientation 'fixed': θ_B − θ_A = relativeAngle; 'tangent': θ_B − θ_A − φ(s) = relativeAngle, φ the path direction.",
+      "description": "Pin point on bodyB follows a drawn path owned by bodyA (ADR-013). Coordinate: distance along the path from its start (m); on an open path the ends are range limits, a closed path wraps. orientation 'fixed': θ_B − θ_A = relativeAngle; 'tangent': θ_B − θ_A − φ(s) = relativeAngle, φ the path direction; 'free': the pin turns freely in the path, like a pin in a slot (relativeAngle is ignored).",
       "type": "object",
       "allOf": [
         {
@@ -662,7 +662,7 @@
           "$ref": "#/$defs/PathRef"
         },
         "orientation": {
-          "enum": ["fixed", "tangent"]
+          "enum": ["fixed", "tangent", "free"]
         },
         "relativeAngle": {
           "$ref": "#/$defs/Angle"

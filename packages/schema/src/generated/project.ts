@@ -161,7 +161,7 @@ export type GearJoint = JointCommon & {
   thetaB0: Angle;
 };
 /**
- * Pin point on bodyB follows a drawn path owned by bodyA (ADR-013). Coordinate: distance along the path from its start (m); on an open path the ends are range limits, a closed path wraps. orientation 'fixed': θ_B − θ_A = relativeAngle; 'tangent': θ_B − θ_A − φ(s) = relativeAngle, φ the path direction.
+ * Pin point on bodyB follows a drawn path owned by bodyA (ADR-013). Coordinate: distance along the path from its start (m); on an open path the ends are range limits, a closed path wraps. orientation 'fixed': θ_B − θ_A = relativeAngle; 'tangent': θ_B − θ_A − φ(s) = relativeAngle, φ the path direction; 'free': the pin turns freely in the path, like a pin in a slot (relativeAngle is ignored).
  *
  * This interface was referenced by `ProjectDocument`'s JSON-Schema
  * via the `definition` "PinOnPathJoint".
@@ -170,7 +170,7 @@ export type PinOnPathJoint = JointCommon & {
   kind: 'pinOnPath';
   pin: Id;
   path: PathRef;
-  orientation: 'fixed' | 'tangent';
+  orientation: 'fixed' | 'tangent' | 'free';
   relativeAngle: Angle;
 };
 /**

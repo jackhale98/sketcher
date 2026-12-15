@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { corruptSavedDoc, gesture, line, savedDoc, tool } from './helpers';
+import { corruptSavedDoc, gesture, line, savedDoc, tool, details } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -46,6 +46,7 @@ test('calibrate from a line: everything scales, undo and redo restore exactly', 
   await page.getByTestId('calibration-length').fill('110');
   await page.getByTestId('calibration-dialog').getByRole('button', { name: 'Set scale' }).click();
   await expect(page.getByTestId('scale-status')).toHaveText('Calibrated · ref 110.0 mm');
+  await details(page);
   await expect(page.getByTestId('inspector')).toContainText('110.0 mm');
   const after = (await savedDoc(page))!;
   expect(after.scale.status).toBe('calibrated');
@@ -86,9 +87,11 @@ test('typed length on a selected line', async ({ page }) => {
     ],
     { kind: 'mouse', id: 1 },
   );
+  await details(page);
   const input = page.getByTestId('length-input');
   await input.fill('42');
   await input.press('Enter');
+  await details(page);
   await expect(page.getByTestId('inspector')).toContainText('~42.0 mm');
 });
 
@@ -250,6 +253,7 @@ test('straight lines are drawn in device pixels (WebKit-safe)', async ({ page })
   await gesture(page, line([150, 200], [180, 200]), { kind: 'touch', id: 7 });
   await tool(page, 'select');
   await gesture(page, line([150, 300], [150, 300]), { kind: 'mouse', id: 1 });
+  await details(page);
   await expect(page.getByTestId('inspector')).toBeVisible();
   expect((await savedDoc(page))!.sketch.primitives).toHaveLength(3);
   expect(await page.evaluate(() => (window as unknown as { worldLineTos: number }).worldLineTos)).toBe(0);

@@ -110,3 +110,84 @@ it('every joint kind is created assembled: the solver converges without moving a
   const moved = Math.max(...Array.from(r.q, (v, i) => Math.abs(v - info.initialPose[i]!)));
   expect(moved).toBeLessThan(1e-12);
 });
+
+it('a crank pin in a curved slot drives the slotted lever; the pin stays on the slot all the way', async () => {
+  const { createDriveCommand, evaluateStudyWithSolver, curvedSlotJointCommand } =
+    await import('@mechsketch/app-core');
+  // Lever pivoted at the origin with an arc slot (centre (30, 50) mm, r 30 mm); crank pivoted at (60, 0) mm.
+  const c0 = { x: 0.03, y: 0.05 };
+  const rho = 0.03;
+  const slot: Primitive = {
+    kind: 'arc',
+    id: ulid(),
+    center: c0,
+    radius: rho,
+    startAngle: -3.8,
+    sweepAngle: 3.6,
+  };
+  const leverBar = seg(0, 0, 0.03, 0.05);
+  const P = { x: 0.06, y: 0 };
+  const thc = 2.2;
+  const tip = { x: P.x + 0.02 * Math.cos(thc), y: P.y + 0.02 * Math.sin(thc) };
+  const crank = seg(P.x, P.y, tip.x, tip.y);
+  let d: ProjectDocument = createDocument({ now: new Date('2026-12-14T12:00:00Z') });
+  d = applyCommand(d, { type: 'add', primitives: [slot, leverBar, crank] }).doc;
+  const L = makePartCommand(d, [slot.id, leverBar.id], 'Lever')!;
+  d = applyCommand(d, L.command).doc;
+  const C = makePartCommand(d, [crank.id], 'Crank')!;
+  d = applyCommand(d, C.command).doc;
+  const g = d.model.groundBodyId;
+  d = applyCommand(
+    d,
+    pinJointCommand(d, { kind: 'revolute', a: g, b: L.bodyId, at: { x: 0, y: 0 } }).command,
+  ).doc;
+  const cr = pinJointCommand(d, { kind: 'revolute', a: g, b: C.bodyId, at: P });
+  d = applyCommand(d, cr.command).doc;
+  // The tip must start on the slot: the lever is turned so the slot passes through it.
+  const slotJoint = curvedSlotJointCommand(d, {
+    pinBody: C.bodyId,
+    at: tip,
+    path: { primitiveIds: [slot.id] },
+  });
+  d = applyCommand(d, slotJoint.command).doc;
+  const drive = createDriveCommand(d, { jointId: cr.jointId, travel: -0.8, steps: 40 });
+  if (typeof drive === 'string') throw new Error(drive);
+  d = applyCommand(d, drive.command).doc;
+  const r = await evaluateStudyWithSolver(solver, d, drive.studyId);
+  expect(r.message, r.message).toBeUndefined();
+  expect(r.stop, r.solverMessage).toBeUndefined();
+  expect(
+    r.codes.every((c) => c === 0),
+    r.codes.join(''),
+  ).toBe(true);
+  // Closure: the joint's pin (a point on the crank) lies on the lever's slot circle at every sample.
+  const joint = d.model.joints.find((x) => x.kind === 'pinOnPath')!;
+  if (joint.kind !== 'pinOnPath') throw new Error();
+  const pinRef = d.model.bodies
+    .find((b) => b.id === C.bodyId)!
+    .referencePoints.find((x) => x.id === joint.pin)!;
+  const leverRef = d.model.bodies.find((b) => b.id === L.bodyId)!;
+  const toLocal = (pose: { x: number; y: number; theta: number }, w: { x: number; y: number }) => {
+    const dx = w.x - pose.x;
+    const dy = w.y - pose.y;
+    return {
+      x: Math.cos(pose.theta) * dx + Math.sin(pose.theta) * dy,
+      y: -Math.sin(pose.theta) * dx + Math.cos(pose.theta) * dy,
+    };
+  };
+  const toWorld = (pose: { x: number; y: number; theta: number }, l: { x: number; y: number }) => ({
+    x: pose.x + Math.cos(pose.theta) * l.x - Math.sin(pose.theta) * l.y,
+    y: pose.y + Math.sin(pose.theta) * l.x + Math.cos(pose.theta) * l.y,
+  });
+  const cLocal = toLocal(leverRef.pose, c0);
+  let worst = 0;
+  for (const f of r.frames) {
+    const centre = toWorld(f!.get(L.bodyId)!, cLocal);
+    const pin = toWorld(f!.get(C.bodyId)!, pinRef);
+    worst = Math.max(worst, Math.abs(Math.hypot(pin.x - centre.x, pin.y - centre.y) - rho));
+  }
+  // The lever really turns (the slot drives it).
+  const th = r.frames.map((f) => f!.get(L.bodyId)!.theta);
+  expect(Math.max(...th) - Math.min(...th)).toBeGreaterThan(0.05);
+  expect(worst).toBeLessThan(1e-9);
+});

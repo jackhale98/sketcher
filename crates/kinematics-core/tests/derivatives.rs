@@ -88,7 +88,7 @@ fn circle_path(c: [f64; 2], r: f64, start: f64, sweep: f64) -> PathDef {
 }
 
 const N_BODIES: usize = 8;
-const N_COORDS: usize = 3 * N_BODIES + 3; // three path joints
+const N_COORDS: usize = 3 * N_BODIES + 4; // four path joints
 const N_INPUTS: usize = 4;
 
 /// Every joint kind, with ground on side A and on side B, off-axis points, and both driver
@@ -189,6 +189,15 @@ fn kitchen_sink(ground: Pose2) -> SolverModel {
                 [0.0, 0.03],
                 PathOrientation::Tangent,
                 -0.2,
+            ),
+            on_path(
+                "af2",
+                "a",
+                "e",
+                smooth_path(),
+                [0.012, 0.004],
+                PathOrientation::Free,
+                0.0,
             ),
         ],
         drivers: vec![
@@ -300,8 +309,8 @@ proptest! {
         let r1 = eval_residual(&m1, &q1, &u);
         // Coincident-point rows are a world vector (they rotate with the scene); every other
         // row is a scalar and must be unchanged. Coincident rows: joints ga, ad, gf; path-point
-        // rows: gh, hk, gk (path coordinates are unchanged by the motion).
-        let pairs = [(0, 1), (6, 7), (11, 12), (14, 15), (17, 18), (20, 21)];
+        // rows: gh, hk, gk, af2 (path coordinates are unchanged by the motion).
+        let pairs = [(0, 1), (6, 7), (11, 12), (14, 15), (17, 18), (20, 21), (23, 24)];
         for &(i, k) in &pairs {
             let rot = world_point(0.0, 0.0, rt, [r0[i], r0[k]]);
             prop_assert!((rot[0] - r1[i]).abs() < 1e-12 && (rot[1] - r1[k]).abs() < 1e-12);

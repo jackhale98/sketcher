@@ -282,6 +282,10 @@
     .studying .inspector {
       display: none;
     }
+    /* The inspector is a full-width bottom sheet above the tool rail. */
+    .inspector {
+      left: 8px;
+    }
     .study {
       right: 8px;
     }
