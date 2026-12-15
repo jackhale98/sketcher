@@ -10,7 +10,15 @@ import { drawingShapes, type Shape } from './export-drawing.ts';
 import type { Box } from './geometry.ts';
 
 /** Ink and geometry colours of the exported drawing (print-friendly, theme-independent). */
-export const EXPORT_COLORS = { ink: '#1f1d1a', geom: '#2f4b66', pin: '#1f1d1a', paper: '#ffffff' } as const;
+export const EXPORT_COLORS = {
+  ink: '#1f1d1a',
+  geom: '#2f4b66',
+  pin: '#1f1d1a',
+  paper: '#ffffff',
+  /** Moving parts at other steps: a light tint, not transparency (PDF 1.4 base has none). */
+  ghost: '#c3ccd4',
+  trace: '#c8553d',
+} as const;
 
 const esc = (s: string) =>
   s.replace(
@@ -24,20 +32,24 @@ export interface SvgOptions {
   box: Box;
   /** A margin around the box (m). */
   margin?: number;
+  /** What to draw (default: the drawing alone); see `exportShapes` for traces and positions. */
+  shapes?: Shape[];
 }
 
 function shapeSvg(s: Shape, line: number): string {
   const P = (x: number, y: number) => `${n(x * 1000)},${n(y * 1000)}`;
+  const geom = s.ghost ? EXPORT_COLORS.ghost : EXPORT_COLORS.geom;
+  const cls = s.ghost ? ' class="ghost"' : '';
   switch (s.kind) {
     case 'ink': {
       let d = '';
       for (let i = 0; i < s.xy.length; i += 2) d += `${i ? 'L' : 'M'}${P(s.xy[i]!, s.xy[i + 1]!)}`;
-      return `<path d="${d}Z" fill="${esc(s.color ?? EXPORT_COLORS.ink)}"/>`;
+      return `<path${cls} d="${d}Z" fill="${esc(s.ghost ? EXPORT_COLORS.ghost : (s.color ?? EXPORT_COLORS.ink))}"/>`;
     }
     case 'line':
-      return `<${s.closed ? 'polygon' : 'polyline'} points="${s.points.map((p) => P(p.x, p.y)).join(' ')}" fill="none" stroke="${EXPORT_COLORS.geom}" stroke-width="${n(line)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      return `<${s.closed ? 'polygon' : 'polyline'}${cls} points="${s.points.map((p) => P(p.x, p.y)).join(' ')}" fill="none" stroke="${geom}" stroke-width="${n(line)}" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'circle':
-      return `<circle cx="${n(s.center.x * 1000)}" cy="${n(s.center.y * 1000)}" r="${n(s.r * 1000)}" fill="none" stroke="${EXPORT_COLORS.geom}" stroke-width="${n(line)}"/>`;
+      return `<circle${cls} cx="${n(s.center.x * 1000)}" cy="${n(s.center.y * 1000)}" r="${n(s.r * 1000)}" fill="none" stroke="${geom}" stroke-width="${n(line)}"/>`;
     case 'arc': {
       const a1 = s.start + s.sweep;
       const x0 = s.center.x + s.r * Math.cos(s.start);
@@ -46,12 +58,14 @@ function shapeSvg(s: Shape, line: number): string {
       const y1 = s.center.y + s.r * Math.sin(a1);
       const r = n(s.r * 1000);
       if (Math.abs(s.sweep) >= 2 * Math.PI - 1e-9)
-        return `<circle cx="${n(s.center.x * 1000)}" cy="${n(s.center.y * 1000)}" r="${r}" fill="none" stroke="${EXPORT_COLORS.geom}" stroke-width="${n(line)}"/>`;
+        return `<circle${cls} cx="${n(s.center.x * 1000)}" cy="${n(s.center.y * 1000)}" r="${r}" fill="none" stroke="${geom}" stroke-width="${n(line)}"/>`;
       // In the flipped frame CCW in the world is the SVG positive-angle direction: sweep flag 1.
-      return `<path d="M${P(x0, y0)}A${r},${r} 0 ${Math.abs(s.sweep) > Math.PI ? 1 : 0} ${s.sweep > 0 ? 1 : 0} ${P(x1, y1)}" fill="none" stroke="${EXPORT_COLORS.geom}" stroke-width="${n(line)}" stroke-linecap="round"/>`;
+      return `<path${cls} d="M${P(x0, y0)}A${r},${r} 0 ${Math.abs(s.sweep) > Math.PI ? 1 : 0} ${s.sweep > 0 ? 1 : 0} ${P(x1, y1)}" fill="none" stroke="${geom}" stroke-width="${n(line)}" stroke-linecap="round"/>`;
     }
     case 'dot':
-      return `<circle cx="${n(s.at.x * 1000)}" cy="${n(s.at.y * 1000)}" r="${n(line * 1.5)}" fill="${EXPORT_COLORS.geom}"/>`;
+      return `<circle cx="${n(s.at.x * 1000)}" cy="${n(s.at.y * 1000)}" r="${n(line * 1.5)}" fill="${geom}"/>`;
+    case 'trace':
+      return `<polyline class="trace" points="${s.points.map((p) => P(p.x, p.y)).join(' ')}" fill="none" stroke="${EXPORT_COLORS.trace}" stroke-width="${n(line)}" stroke-linejoin="round"/>`;
     case 'pin':
       return `<circle cx="${n(s.at.x * 1000)}" cy="${n(s.at.y * 1000)}" r="${n(line * 4)}" fill="${EXPORT_COLORS.paper}" stroke="${EXPORT_COLORS.pin}" stroke-width="${n(line)}"${s.ground ? ' data-ground="true"' : ''}/>`;
   }
@@ -77,7 +91,7 @@ export function drawingSvg(doc: ProjectDocument, info: ExportInfo, opts: SvgOpti
       : doc.scale.status === 'declared'
         ? 'declared: true scale (1 user unit = 1 mm)'
         : 'uncalibrated: lengths are approximate; user units are nominal mm';
-  const shapes = drawingShapes(doc).map((s) => shapeSvg(s, line));
+  const shapes = (opts.shapes ?? drawingShapes(doc)).map((s) => shapeSvg(s, line));
   const meta = [
     ['title', doc.title],
     ['scale', scale],

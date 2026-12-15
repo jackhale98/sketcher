@@ -24,7 +24,7 @@ Also in M5: belt and chain drives (open or crossed) and rack and pinion (ADR-014
 1. Drive a four-bar, add a Point on the coupler, and open the study panel. Add a plot of the point's speed and of the crank's angular velocity, then change the input speed (rpm).
 2. Switch to Against time, then tap a plot to jump to that step.
 3. Export CSV and open it in a spreadsheet: the header block is at the top, and units are in the column names.
-4. Menu → Export: Project file, Drawing (SVG), Snapshot (PDF). Open the SVG and PDF on the computer, and print the PDF of a sketch with its scale set: it should be full size.
+4. Menu → Export: Project file, Drawing (SVG), Snapshot (PDF). With a motion open, tick Point paths and Motion to add the traces and the parts at 8 steps. Open the SVG and PDF on the computer, and print the PDF of a sketch with its scale set: it should be full size.
 5. Menu → Open: pick the project file. It opens as "(copy)", with any images.
 
 ## Known limits

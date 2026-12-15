@@ -19,6 +19,14 @@
     trash = await editor.listTrash();
   }
   let newScale = $state('later');
+  // Exports: the open study's point paths and the moving parts at a few steps.
+  const POSITIONS = 8;
+  let withTraces = $state(true);
+  let withPositions = $state(false);
+  const overlay = $derived({
+    traces: editor.canExportStudy && withTraces,
+    positions: editor.canExportStudy && withPositions ? POSITIONS : 0,
+  });
   const base = import.meta.env.BASE_URL;
 
   $effect(() => {
@@ -84,12 +92,36 @@
     <div class="row exports">
       <span>Export</span>
       <button onclick={() => editor.exportProject()} data-testid="export-project">Project file</button>
-      <button onclick={() => editor.exportSvg()} data-testid="export-svg">Drawing (SVG)</button>
-      <button onclick={() => editor.exportPdf()} data-testid="export-pdf">Snapshot (PDF)</button>
+      <button onclick={() => editor.exportSvg(overlay)} data-testid="export-svg">Drawing (SVG)</button>
+      <button onclick={() => editor.exportPdf(overlay)} data-testid="export-pdf">Snapshot (PDF)</button>
+    </div>
+    <div class="row" role="group" aria-label="With the drawing and snapshot">
+      <span>With</span>
+      <label class="check">
+        <input
+          type="checkbox"
+          bind:checked={withTraces}
+          disabled={!editor.canExportStudy}
+          data-testid="export-traces"
+        />
+        Point paths
+      </label>
+      <label class="check">
+        <input
+          type="checkbox"
+          bind:checked={withPositions}
+          disabled={!editor.canExportStudy}
+          data-testid="export-positions"
+        />
+        Motion (parts at {POSITIONS} steps)
+      </label>
     </div>
     <p class="small">
       The drawing and snapshot show the part of the sketch on screen now, as it stands (a motion at its
       current step); at true scale once the scale is set.
+      {editor.canExportStudy
+        ? 'Point paths and motion come from the open motion or sweep.'
+        : 'Open a motion or sweep to add its point paths and motion.'}
     </p>
     <label class="row">
       <span>Open</span>

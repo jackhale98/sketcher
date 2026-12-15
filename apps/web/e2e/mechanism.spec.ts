@@ -259,4 +259,36 @@ print(json.dumps({'n':len(data),'widths':sorted({len(r) for r in data}),'cols':l
   expect(out.widths).toEqual([out.cols]);
   expect(out.time).toBe('time (s)');
   for (const w of out.w) expect(w).toBeCloseTo(180, 6);
+
+  // SVG and PDF with the coupler point's path and the links at 8 steps, read by outside tools.
+  await page.getByTestId('open-settings').click();
+  const s = page.getByTestId('settings');
+  await expect(s.getByTestId('export-traces')).toBeChecked();
+  await s.getByTestId('export-positions').check();
+  await s.getByTestId('export-positions').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-export-options.png` });
+  const [svgFile] = await Promise.all([page.waitForEvent('download'), s.getByTestId('export-svg').click()]);
+  const svgPath = info.outputPath('motion.svg');
+  await svgFile.saveAs(svgPath);
+  const counts = JSON.parse(
+    execFileSync('python3', [
+      '-c',
+      `import sys,json,xml.etree.ElementTree as E
+r=E.parse(sys.argv[1]).getroot()
+print(json.dumps({c: sum(1 for e in r.iter() if e.get('class')==c) for c in ('trace','ghost')}))`,
+      svgPath,
+    ]).toString(),
+  );
+  // One closed coupler curve; three moving links (segments) at 8 steps.
+  expect(counts).toEqual({ trace: 1, ghost: 24 });
+  execFileSync('rsvg-convert', ['-w', '700', '-o', info.outputPath('motion-svg.png'), svgPath]);
+  const [pdfFile] = await Promise.all([page.waitForEvent('download'), s.getByTestId('export-pdf').click()]);
+  const pdfPath = info.outputPath('motion.pdf');
+  await pdfFile.saveAs(pdfPath);
+  execFileSync('qpdf', ['--check', pdfPath]);
+  const text = execFileSync('pdftotext', ['-layout', pdfPath, '-']).toString();
+  expect(text).toContain('Motion 1, step 37 of 73');
+  expect(text).toContain('red: point paths');
+  expect(text).toContain('grey: moving parts at 8 steps');
+  execFileSync('pdftoppm', ['-png', '-r', '60', '-singlefile', pdfPath, info.outputPath('motion-pdf')]);
 });

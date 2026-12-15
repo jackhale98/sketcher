@@ -1,7 +1,7 @@
-import type { Primitive, ProjectDocument, Stroke } from '@mechsketch/schema';
+import type { Measurement, Primitive, ProjectDocument, Stroke } from '@mechsketch/schema';
 import { validateDocument, describeValidation } from '@mechsketch/schema';
 import { expect } from 'vitest';
-import { partPivot } from '../src/bodies.ts';
+import { makePartCommand, partPivot } from '../src/bodies.ts';
 import { applyCommand, type Command } from '../src/commands.ts';
 import type { ViewTransform } from '../src/coords.ts';
 import { createDocument } from '../src/document.ts';
@@ -9,6 +9,7 @@ import { ulid } from '../src/ids.ts';
 import type { PointerSample } from '../src/input.ts';
 import { DEFAULT_SNAP, type SnapSettings } from '../src/snapping.ts';
 import { SceneIndex } from '../src/spatial.ts';
+import { createSweepCommand, evaluateStudy } from '../src/study.ts';
 import type { CalibrationRequest, ToolContext, WorldSample } from '../src/tools.ts';
 
 export const T0 = new Date('2026-12-14T12:00:00.000Z');
@@ -120,4 +121,43 @@ export function at(wx: number, wy: number, o: Partial<PointerSample> = {}): Worl
 }
 export function nextPointer(): void {
   pid++;
+}
+
+/**
+ * A circle part (the pin) slid 10 mm up past a fixed bar in 10 steps, with a clearance and a
+ * position measurement (the circle's centre), evaluated.
+ */
+export function sweepFixture() {
+  const bar = seg(-0.05, 0.02, 0.05, 0.02);
+  const c = { kind: 'circle' as const, id: ulid(), center: { x: 0, y: 0 }, radius: 0.005 };
+  let d = docWith([], [bar, c]);
+  d = { ...d, title: 'Pin, "test", bar' };
+  d = applyCommand(d, makePartCommand(d, [bar.id], 'Bar')!.command).doc;
+  const Q = makePartCommand(d, [c.id], 'Pin')!;
+  d = applyCommand(d, Q.command).doc;
+  const m: Measurement = {
+    kind: 'clearance',
+    id: ulid(),
+    name: 'Pin to bar',
+    bodyA: Q.bodyId,
+    bodyB: d.model.bodies.find((b) => b.name === 'Bar')!.id,
+    strokeTolerance: 1e-4,
+  };
+  const p: Measurement = {
+    kind: 'position',
+    id: ulid(),
+    name: 'Centre',
+    point: { kind: 'primitivePoint', primitiveId: c.id, role: 'center' },
+  };
+  d = applyCommand(d, { type: 'add', measurements: [m, p] }).doc;
+  const { command, studyId } = createSweepCommand(d, {
+    bodyId: Q.bodyId,
+    kind: 'slide',
+    axisAngle: Math.PI / 2,
+    from: 0,
+    to: 0.01,
+    steps: 10,
+  });
+  d = applyCommand(d, command).doc;
+  return { d, study: d.studies.find((s) => s.id === studyId)!, r: evaluateStudy(d, studyId), m, p };
 }

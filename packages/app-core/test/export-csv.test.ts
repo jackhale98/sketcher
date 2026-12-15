@@ -1,13 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { Measurement } from '@mechsketch/schema';
-import { makePartCommand } from '../src/bodies.ts';
-import { applyCommand } from '../src/commands.ts';
 import { studyCsv } from '../src/export-csv.ts';
-import { ulid } from '../src/ids.ts';
 import { SOLVER_TOLERANCES } from '../src/solver/tolerances.ts';
-import { createSweepCommand, evaluateStudy, type StudyResult } from '../src/study.ts';
-import { docWith, seg } from './helpers.ts';
+import type { StudyResult } from '../src/study.ts';
+import { sweepFixture as sweep } from './helpers.ts';
 
 /** RFC 4180 parse (quoted fields, doubled quotes, CRLF), enough to read back what we write. */
 function parse(text: string): string[][] {
@@ -31,41 +27,6 @@ function parse(text: string): string[][] {
 }
 
 const INFO = { appVersion: '0.5.0', commit: 'abc1234', exportedAt: '2026-12-15T10:00:00.000Z' };
-
-function sweep() {
-  const bar = seg(-0.05, 0.02, 0.05, 0.02);
-  const c = { kind: 'circle' as const, id: ulid(), center: { x: 0, y: 0 }, radius: 0.005 };
-  let d = docWith([], [bar, c]);
-  d = { ...d, title: 'Pin, "test", bar' };
-  d = applyCommand(d, makePartCommand(d, [bar.id], 'Bar')!.command).doc;
-  const Q = makePartCommand(d, [c.id], 'Pin')!;
-  d = applyCommand(d, Q.command).doc;
-  const m: Measurement = {
-    kind: 'clearance',
-    id: ulid(),
-    name: 'Pin to bar',
-    bodyA: Q.bodyId,
-    bodyB: d.model.bodies.find((b) => b.name === 'Bar')!.id,
-    strokeTolerance: 1e-4,
-  };
-  const p: Measurement = {
-    kind: 'position',
-    id: ulid(),
-    name: 'Centre',
-    point: { kind: 'primitivePoint', primitiveId: c.id, role: 'center' },
-  };
-  d = applyCommand(d, { type: 'add', measurements: [m, p] }).doc;
-  const { command, studyId } = createSweepCommand(d, {
-    bodyId: Q.bodyId,
-    kind: 'slide',
-    axisAngle: Math.PI / 2,
-    from: 0,
-    to: 0.01,
-    steps: 10,
-  });
-  d = applyCommand(d, command).doc;
-  return { d, study: d.studies.find((s) => s.id === studyId)!, r: evaluateStudy(d, studyId), m, p };
-}
 
 describe('CSV probe export (ADR-011)', () => {
   it('header block, units in the column names, one row per sample, values in display units', () => {

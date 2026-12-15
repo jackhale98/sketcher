@@ -10,7 +10,7 @@
  */
 import type { Measurement, ProjectDocument } from '@mechsketch/schema';
 import type { ExportInfo } from './export-csv.ts';
-import { arcBeziers, drawingShapes } from './export-drawing.ts';
+import { arcBeziers, drawingShapes, type Shape } from './export-drawing.ts';
 import { EXPORT_COLORS } from './export-svg.ts';
 import type { Box } from './geometry.ts';
 import { evaluateMeasurement, type Evaluated } from './measure.ts';
@@ -126,7 +126,7 @@ const RATIOS = [10, 5, 2, 1, 1 / 2, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 1 / 
 export function snapshotPdf(
   doc: ProjectDocument,
   info: ExportInfo,
-  opts: { box: Box; subtitle?: string },
+  opts: { box: Box; subtitle?: string; shapes?: Shape[] },
 ): Uint8Array {
   const trueScale = doc.scale.status !== 'uncalibrated';
   const b = opts.box;
@@ -154,17 +154,22 @@ export function snapshotPdf(
   // Drawing, clipped to its area.
   c.push('q', `${n(area.x)} ${n(area.y)} ${n(area.w)} ${n(area.h)} re W n`, '1 J 1 j');
   const lw = 0.8;
-  for (const s of drawingShapes(doc)) {
+  for (const s of opts.shapes ?? drawingShapes(doc)) {
+    const geom = rgb(s.ghost ? EXPORT_COLORS.ghost : EXPORT_COLORS.geom);
     switch (s.kind) {
+      case 'trace':
+        c.push(`${rgb(EXPORT_COLORS.trace)} RG ${lw} w`);
+        c.push(...s.points.map((p, i) => `${X(p.x)} ${Y(p.y)} ${i ? 'l' : 'm'}`), 'S');
+        break;
       case 'ink': {
         const pts: string[] = [];
         for (let i = 0; i < s.xy.length; i += 2)
           pts.push(`${X(s.xy[i]!)} ${Y(s.xy[i + 1]!)} ${i ? 'l' : 'm'}`);
-        c.push(`${rgb(s.color ?? EXPORT_COLORS.ink)} rg`, ...pts, 'h f');
+        c.push(`${s.ghost ? geom : rgb(s.color ?? EXPORT_COLORS.ink)} rg`, ...pts, 'h f');
         break;
       }
       case 'line':
-        c.push(`${rgb(EXPORT_COLORS.geom)} RG ${lw} w`);
+        c.push(`${geom} RG ${lw} w`);
         c.push(...s.points.map((p, i) => `${X(p.x)} ${Y(p.y)} ${i ? 'l' : 'm'}`), s.closed ? 's' : 'S');
         break;
       case 'circle':
@@ -172,7 +177,7 @@ export function snapshotPdf(
         const sweep = s.kind === 'circle' ? 2 * Math.PI : s.sweep;
         const start = s.kind === 'circle' ? 0 : s.start;
         const bz = arcBeziers(s.center, s.r, start, sweep);
-        c.push(`${rgb(EXPORT_COLORS.geom)} RG ${lw} w`, `${X(bz[0]![0]!.x)} ${Y(bz[0]![0]!.y)} m`);
+        c.push(`${geom} RG ${lw} w`, `${X(bz[0]![0]!.x)} ${Y(bz[0]![0]!.y)} m`);
         for (const q of bz)
           c.push(`${X(q[1]!.x)} ${Y(q[1]!.y)} ${X(q[2]!.x)} ${Y(q[2]!.y)} ${X(q[3]!.x)} ${Y(q[3]!.y)} c`);
         c.push(s.kind === 'circle' ? 's' : 'S');
@@ -188,7 +193,7 @@ export function snapshotPdf(
         c.push(
           s.kind === 'pin'
             ? `${rgb(EXPORT_COLORS.paper)} rg ${rgb(EXPORT_COLORS.pin)} RG ${lw} w`
-            : `${rgb(EXPORT_COLORS.geom)} rg`,
+            : `${geom} rg`,
           `${P(bz[0]![0]!)} m`,
           ...bz.map((q) => `${P(q[1]!)} ${P(q[2]!)} ${P(q[3]!)} c`),
           s.kind === 'pin' ? 'b' : 'f',

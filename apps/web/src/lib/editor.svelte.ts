@@ -89,7 +89,10 @@ import {
   readProjectFile,
   drawingSvg,
   snapshotPdf,
-  drawingBox,
+  exportShapes,
+  shapesBox,
+  type Shape,
+  type StudyShapeOptions,
 } from '@mechsketch/app-core';
 import type {
   Body,
@@ -1174,11 +1177,16 @@ export class Editor {
     return { appVersion: build.version, commit: build.commit, exportedAt: new Date().toISOString() };
   }
 
+  /** An export's shapes: the displayed drawing, with the open study's traces and positions if asked. */
+  private exportShapes(o: StudyShapeOptions): Shape[] {
+    return exportShapes(this.displayDoc, this.studyResult, o);
+  }
+
   /**
-   * What an export shows: the drawing as far as it is on screen now, with a small margin (empty
-   * canvas around it is left out); the whole view when nothing is drawn there.
+   * What an export shows: the shapes as far as they are on screen now, with a small margin (empty
+   * canvas around them is left out); the whole view when nothing is drawn there.
    */
-  private viewBox() {
+  private exportBox(shapes: readonly Shape[]) {
     const a = screenToWorld(this.view, 0, 0);
     const b = screenToWorld(this.view, this.view.width, this.view.height);
     const v = {
@@ -1187,7 +1195,7 @@ export class Editor {
       maxX: Math.max(a.x, b.x),
       maxY: Math.max(a.y, b.y),
     };
-    const d = drawingBox(this.displayDoc);
+    const d = shapesBox(shapes);
     const m = 0.05 * Math.max(d.maxX - d.minX, d.maxY - d.minY, 0.002);
     const box = {
       minX: Math.max(v.minX, d.minX - m),
@@ -1198,25 +1206,37 @@ export class Editor {
     return box.minX < box.maxX && box.minY < box.maxY ? box : v;
   }
 
-  /** What the snapshot shows besides the drawing: the open study and its step. */
-  private snapshotSubtitle(): string | undefined {
+  /** A study is open with results: its traces and positions can be exported. */
+  get canExportStudy(): boolean {
+    return !!this.studyResult && !this.studyResult.message;
+  }
+
+  /** What the snapshot shows besides the drawing: the open study, its step, and what is overlaid. */
+  private snapshotSubtitle(o: StudyShapeOptions): string | undefined {
     const r = this.studyResult;
     const st = r && this.doc.studies.find((s) => s.id === r.studyId);
     if (!r || !st || r.message) return undefined;
-    return `${st.name}, step ${this.studyIndex + 1} of ${r.params.length}`;
+    const extra = [
+      o.traces ? 'red: point paths' : '',
+      o.positions ? `grey: moving parts at ${o.positions} steps` : '',
+    ].filter(Boolean);
+    return [`${st.name}, step ${this.studyIndex + 1} of ${r.params.length}`, ...extra].join(' · ');
   }
 
   /** SVG of the current view, as displayed (study and drag poses included). */
-  exportSvg(): void {
-    const svg = drawingSvg(this.displayDoc, this.exportInfo(), { box: this.viewBox() });
+  exportSvg(o: StudyShapeOptions = { traces: false, positions: 0 }): void {
+    const shapes = this.exportShapes(o);
+    const svg = drawingSvg(this.displayDoc, this.exportInfo(), { box: this.exportBox(shapes), shapes });
     download(fileName(this.doc.title, 'svg'), svg, 'image/svg+xml');
   }
 
   /** PDF snapshot of the current view with the measurement table. */
-  exportPdf(): void {
+  exportPdf(o: StudyShapeOptions = { traces: false, positions: 0 }): void {
+    const shapes = this.exportShapes(o);
     const pdf = snapshotPdf(this.displayDoc, this.exportInfo(), {
-      box: this.viewBox(),
-      subtitle: this.snapshotSubtitle(),
+      box: this.exportBox(shapes),
+      subtitle: this.snapshotSubtitle(o),
+      shapes,
     });
     download(fileName(this.doc.title, 'pdf'), pdf as Uint8Array<ArrayBuffer>, 'application/pdf');
   }

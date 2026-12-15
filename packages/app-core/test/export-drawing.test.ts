@@ -2,11 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import type { Measurement } from '@mechsketch/schema';
 import { applyCommand } from '../src/commands.ts';
-import { drawingBox, drawingShapes } from '../src/export-drawing.ts';
+import { drawingBox, drawingShapes, exportShapes, shapesBox } from '../src/export-drawing.ts';
 import { pdfText, snapshotPdf, textWidth } from '../src/export-pdf.ts';
 import { drawingSvg } from '../src/export-svg.ts';
 import { ulid } from '../src/ids.ts';
-import { docWith, seg, stroke } from './helpers.ts';
+import type { StudyResult } from '../src/study.ts';
+import { docWith, seg, stroke, sweepFixture } from './helpers.ts';
 
 const INFO = { appVersion: '0.5.0', commit: 'abc1234', exportedAt: '2026-12-15T10:00:00.000Z' };
 
@@ -118,5 +119,70 @@ describe('drawing export: PDF snapshot', () => {
     expect(pdfText('12.5° (a) \\ x²')).toBe('12.5\\260 \\(a\\) \\\\ x\\262');
     expect(pdfText('≥ 3 −1 漢')).toBe('>= 3 -1 ?');
     expect(textWidth('AV', 10)).toBeCloseTo(13.34, 2);
+  });
+});
+
+describe('exports with the study: traces and positions', () => {
+  it('a point trace over the sweep, and the moving part at evenly spread steps, under the drawing', () => {
+    const { d, r } = sweepFixture();
+    const shapes = exportShapes(d, r, { traces: true, positions: 3 });
+    const traces = shapes.filter((s) => s.kind === 'trace');
+    expect(traces).toHaveLength(1);
+    const pts = traces[0]!.kind === 'trace' ? traces[0]!.points : [];
+    expect(pts).toHaveLength(11);
+    expect(pts[0]!.y).toBeCloseTo(0, 12);
+    expect(pts[10]!.y).toBeCloseTo(0.01, 12);
+    // Ghosts: the pin's circle at steps 0, 5 and 10 (the bar does not move, so it has none).
+    const ghosts = shapes.filter((s) => s.ghost);
+    expect(ghosts.map((g) => (g.kind === 'circle' ? +g.center.y.toFixed(6) : g.kind))).toEqual([
+      0, 0.005, 0.01,
+    ]);
+    expect(shapes.findIndex((s) => s.ghost)).toBe(0);
+    expect(shapes.at(-1)!.kind).toBe('trace');
+    expect(shapesBox(shapes).maxY).toBeCloseTo(0.02, 9);
+  });
+
+  it('a full turn is not drawn twice: its last step is its first', () => {
+    const { d, r: r0 } = sweepFixture();
+    const r: StudyResult = { ...r0, frames: [...r0.frames.slice(0, 8), r0.frames[0]!] };
+    const ys = exportShapes(d, r, { traces: false, positions: 4 })
+      .filter((s) => s.ghost)
+      .map((g) => (g.kind === 'circle' ? +(g.center.y * 1000).toFixed(6) : NaN));
+    expect(ys).toEqual([0, 2, 4, 6]);
+  });
+
+  it('an unsolved step breaks the trace and has no ghost; none without the options or a study', () => {
+    const { d, r: r0 } = sweepFixture();
+    const r: StudyResult = {
+      ...r0,
+      frames: r0.frames.map((f, i) => (i === 5 ? null : f)),
+      probes: new Map(
+        [...r0.probes].map(([id, l]) => [
+          id,
+          l.map((e, i) => (i === 5 ? { id, broken: false, scalar: null, status: null } : e)),
+        ]),
+      ),
+    };
+    const shapes = exportShapes(d, r, { traces: true, positions: 3 });
+    expect(
+      shapes.filter((s) => s.kind === 'trace').map((s) => (s.kind === 'trace' ? s.points.length : 0)),
+    ).toEqual([5, 5]);
+    expect(shapes.filter((s) => s.ghost)).toHaveLength(2);
+    expect(exportShapes(d, r, { traces: false, positions: 0 })).toEqual(drawingShapes(d));
+    expect(exportShapes(d, null, { traces: true, positions: 8 })).toEqual(drawingShapes(d));
+  });
+
+  it('SVG and PDF draw them: classed in the SVG, tinted in the PDF', () => {
+    const { d, r } = sweepFixture();
+    const shapes = exportShapes(d, r, { traces: true, positions: 3 });
+    const svg = drawingSvg(d, INFO, { box: shapesBox(shapes), shapes });
+    expect(svg.match(/class="trace"/g)).toHaveLength(1);
+    expect(svg.match(/class="ghost"/g)).toHaveLength(3);
+    execFileSync('python3', ['-c', 'import sys,xml.etree.ElementTree as E; E.fromstring(sys.stdin.read())'], {
+      input: svg,
+    });
+    const pdf = String.fromCharCode(...snapshotPdf(d, INFO, { box: shapesBox(shapes), shapes }));
+    expect(pdf).toContain('0.78 0.33 0.24 RG');
+    expect(pdf).toContain('0.76 0.8 0.83 RG');
   });
 });
