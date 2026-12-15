@@ -20,6 +20,9 @@
   const L = (m: number) => formatLength(m, u, { approximate: approx });
   const coordText = (v: number) => (r?.coordinate === 'angle' ? formatAngle(v, u) : L(v));
   const n = $derived(r?.params.length ?? 0);
+  // Solver codes per sample: 0 valid, 1 solved but a joint is outside its range, 2 not solved.
+  const limitSteps = $derived((r?.codes ?? []).flatMap((c, i) => (c === 1 ? [i] : [])));
+  const here = $derived(r?.codes[editor.studyIndex] ?? 0);
 
   const measurements = $derived(
     (study?.measurementIds ?? [])
@@ -125,6 +128,22 @@
           {editor.studyIndex + 1}/{n} · {coordText(r.coords[editor.studyIndex] ?? 0)}
         </span>
       </div>
+      {#if here === 2}
+        <p class="summary bad" role="status" data-testid="study-step-state">Not solved at this step.</p>
+      {:else if here === 1}
+        <p class="summary bad" role="status" data-testid="study-step-state">
+          A joint is outside its range at this step.
+        </p>
+      {/if}
+      {#if r.stop}
+        <p class="summary bad" data-testid="study-stop">{r.stop.text}</p>
+      {/if}
+      {#if limitSteps.length}
+        <p class="summary bad" data-testid="study-limits">
+          Outside a joint's range at {limitSteps.length} of {n} steps.
+          <button class="link" onclick={() => editor.setStudyIndex(limitSteps[0]!)}>Go to the first</button>
+        </p>
+      {/if}
       {#if r.minClearance}
         {@const mc = r.minClearance}
         <p class="summary num" class:bad={mc.overlap} data-testid="min-clearance">

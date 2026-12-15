@@ -132,3 +132,21 @@ test('right-click a path: "Sweep a part along this…", then tap the part (deskt
   await page.getByTestId('run-sweep').click();
   await expect(page.getByTestId('study-panel')).toBeVisible();
 });
+
+test('running past the end of a path is shown as out of range, step by step', async ({ page }, info) => {
+  await lPath(page);
+  await circlePart(page);
+  await openSweep(page, [100, 280]);
+  await page.getByTestId('sweep-kind-path').click();
+  await page.getByTestId('pick-path').click();
+  await tap(page, 180, 300);
+  await expect(page.getByTestId('sweep-dialog')).toBeVisible();
+  const total = Number((await page.getByTestId('sweep-to').inputValue()).replace(',', '.'));
+  await page.getByTestId('sweep-to').fill(String(total + 20));
+  await page.getByTestId('run-sweep').click();
+  const limits = page.getByTestId('study-limits');
+  await expect(limits).toContainText(/Outside a joint's range at \d+ of 41 steps/);
+  await limits.getByRole('button', { name: 'Go to the first' }).click();
+  await expect(page.getByTestId('study-step-state')).toHaveText('A joint is outside its range at this step.');
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-path-sweep-overrun.png` });
+});

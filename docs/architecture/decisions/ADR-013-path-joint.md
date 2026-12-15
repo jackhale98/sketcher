@@ -82,5 +82,5 @@ The path is a reference, so editing the drawing changes the path. Raw ink is nev
 - M4 mechanisms can use the same joint as a curved slot or cam track.
 - Every q vector the app reads is still 3 per body first, so pose extraction is unchanged; `nCoords` grows by one per path joint.
 - No tolerance changes.
-- For now the editor sweeps along paths drawn on the ground. A path on another part works in the solver and in the document, but the editor's sweeps still use the direct evaluation until M4 moves studies onto the solver.
+- Since M4 task 2 the editor's sweeps run through the solver, so a path can also be drawn on another part. During the sweep that part stays where it is (a solver-only fixed joint to ground), unless a mechanism joint ties it to ground.
 - A curved slot in a mechanism usually lets the pin turn freely, like `pinInSlot`. A `free` orientation would need a further schema value; that is for M4, with the owner's approval.

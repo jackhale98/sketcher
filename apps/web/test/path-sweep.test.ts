@@ -180,4 +180,42 @@ describe('path sweeps through the WASM solver match the direct evaluation', () =
     expect(solved.codes[0]).toBe(0);
     expect(solved.solverMessage).toMatch(/limit/i);
   });
+
+  it('a path drawn on another part: that part stays put, the swept part follows its path', async () => {
+    // A tilted rail (a line grouped into its own part) and the block part.
+    const rail = seg(0.02, 0.03, 0.08, 0.06);
+    const { d: d1, part } = scene({ primitives: [rail] });
+    const R = makePartCommand(d1, [rail.id], 'Rail')!;
+    const d0 = applyCommand(d1, R.command).doc;
+    const { command, studyId } = createSweepCommand(d0, {
+      bodyId: part,
+      kind: 'path',
+      path: { primitiveIds: [rail.id] },
+      orientation: 'tangent',
+      from: 0,
+      to: Math.hypot(0.06, 0.03),
+      steps: 20,
+    });
+    const d = applyCommand(d0, command).doc;
+    const r = await evaluateStudyWithSolver(solver, d, studyId);
+    expect(r.message, r.message).toBeUndefined();
+    expect(r.codes.every((c) => c === 0)).toBe(true);
+    const railPose = d.model.bodies.find((b) => b.id === R.bodyId)!.pose;
+    const ang = Math.atan2(0.03, 0.06);
+    r.frames.forEach((f, i) => {
+      const rp = f!.get(R.bodyId)!;
+      expect(Math.hypot(rp.x - railPose.x, rp.y - railPose.y)).toBeLessThan(1e-12);
+      expect(Math.abs(rp.theta - railPose.theta)).toBeLessThan(1e-12);
+      // The block keeps its starting angle to the (straight) rail, and its centre (the pin) is
+      // on the rail at s.
+      const b = f!.get(part)!;
+      expect(b.theta).toBeCloseTo(0, 12);
+      const s = r.coords[i]!;
+      const pin = d.model.bodies.find((x) => x.id === part)!.referencePoints.at(-1)!;
+      const wx = b.x + Math.cos(b.theta) * pin.x - Math.sin(b.theta) * pin.y;
+      const wy = b.y + Math.sin(b.theta) * pin.x + Math.cos(b.theta) * pin.y;
+      expect(wx).toBeCloseTo(0.02 + s * Math.cos(ang), 10);
+      expect(wy).toBeCloseTo(0.03 + s * Math.sin(ang), 10);
+    });
+  });
 });

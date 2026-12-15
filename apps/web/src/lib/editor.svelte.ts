@@ -17,7 +17,8 @@ import {
   entityBox,
   entities,
   evaluateAll,
-  evaluateStudy,
+  evaluateStudyWithSolver,
+  isSuperseded,
   fitBox,
   History,
   InputRouter,
@@ -40,7 +41,6 @@ import {
   calibrationReference,
   hitTest,
   snapPoint,
-  studyPoseAt,
   unionBox,
   withPoses,
   worldEntity,
@@ -58,6 +58,7 @@ import {
   type Readout,
   type SaveStatus,
   type SnapSettings,
+  type SolverApi,
   type StudyResult,
   type SweepSpec,
   type Tool,
@@ -76,6 +77,7 @@ import type {
   UnitSettings,
 } from '@mechsketch/schema';
 import { requestPersistence, Store, type DocSummary } from './persist/db.ts';
+import { startSolver } from './solver/index.ts';
 
 export interface Prefs {
   snap: SnapSettings;
@@ -170,6 +172,11 @@ export class Editor {
   activeStudyId = $state<string | null>(null);
   studyResult = $state.raw<StudyResult | null>(null);
   studyIndex = $state(0);
+  /** A study evaluation is running in the solver worker. */
+  studyBusy = $state(false);
+  private solver: SolverApi | null = null;
+  /** Increments per evaluation; a result from an older one is dropped. */
+  private studyRun = 0;
   /** Loaded underlay images by blob id. */
   images = $state.raw<ReadonlyMap<string, HTMLImageElement>>(new Map());
 
@@ -177,11 +184,9 @@ export class Editor {
   displayDoc = $derived.by(() => {
     let d = this.doc;
     const poses = new Map<string, Pose2>();
-    const r = this.studyResult;
-    if (r?.bodyId) {
-      const p = studyPoseAt(r, this.studyIndex);
-      if (p) poses.set(r.bodyId, p);
-    }
+    // Every part the study moves, at the current sample (a gap shows the stored poses).
+    const frame = this.studyResult?.frames[this.studyIndex];
+    if (frame) for (const [id, p] of frame) poses.set(id, p);
     if (this.posePreview) poses.set(this.posePreview.bodyId, this.posePreview.pose);
     d = withPoses(d, poses);
     const u = this.underlayPreview;
@@ -458,7 +463,7 @@ export class Editor {
       if (alive.size !== this.selection.size) this.selection = alive;
     }
     if (c.viewHint) this.pivots = new Map();
-    if (this.activeStudyId) this.refreshStudy();
+    if (this.activeStudyId) void this.refreshStudy();
     this.loadImages();
     this.syncHistoryFlags();
     this.scheduleSave();
@@ -638,24 +643,60 @@ export class Editor {
   }
 
   openStudy(id: string): void {
+    if (this.activeStudyId !== id) this.studyResult = null;
     this.activeStudyId = id;
     this.studyIndex = 0;
-    this.refreshStudy();
-    if (this.studyResult?.message) this.notice = this.studyResult.message;
     this.panel = null;
+    void this.refreshStudy(true);
   }
 
-  private refreshStudy(): void {
+  /** The solver worker, started on first use (it loads the WASM solver). */
+  private solverApi(): SolverApi {
+    return (this.solver ??= startSolver());
+  }
+
+  /**
+   * Evaluate the open study with the solver (branch continuity, limits, stops: ADR-003). Runs
+   * after every document change while a study is open; only the newest evaluation is shown.
+   */
+  private async refreshStudy(announce = false): Promise<void> {
     const id = this.activeStudyId;
     if (!id || !this.doc.studies.some((s) => s.id === id)) {
       this.closeStudy();
       return;
     }
-    this.studyResult = evaluateStudy(this.doc, id);
-    this.studyIndex = Math.min(this.studyIndex, Math.max(0, this.studyResult.params.length - 1));
+    const run = ++this.studyRun;
+    this.studyBusy = true;
+    let r: StudyResult;
+    try {
+      r = await evaluateStudyWithSolver(this.solverApi(), this.doc, id);
+    } catch (e) {
+      if (isSuperseded(e) || run !== this.studyRun) return;
+      r = {
+        studyId: id,
+        bodyId: null,
+        coordinate: 'displacement',
+        params: [],
+        coords: [],
+        frames: [],
+        codes: [],
+        valid: [],
+        probes: new Map(),
+        minClearance: null,
+        failures: [],
+        message: `The solver could not run this study: ${describeError(e)}`,
+      };
+    }
+    if (run !== this.studyRun || this.activeStudyId !== id) return;
+    this.studyBusy = false;
+    this.studyResult = r;
+    this.studyIndex = Math.min(this.studyIndex, Math.max(0, r.params.length - 1));
+    if (announce && r.message) this.notice = r.message;
   }
 
   closeStudy(): void {
+    this.studyRun++;
+    this.studyBusy = false;
     this.activeStudyId = null;
     this.studyResult = null;
     this.studyIndex = 0;

@@ -28,6 +28,12 @@ export interface MechanismBuild {
   drivers: Driver[];
   /** Problems that made a joint or driver unusable (it was left out). */
   issues: string[];
+  /**
+   * Parts held where they are for this study (solver-only fixed joints to ground, never stored):
+   * a sweep moves its part relative to the part its path or anchor is on, so that part must not
+   * drift when nothing else ties it to the ground.
+   */
+  held: string[];
   /** Changes whenever the solver model's structure changes (not on pose changes). */
   key: string;
 }
@@ -185,6 +191,42 @@ export function buildSolverModel(doc: ProjectDocument, opts: { studyId?: string 
     sdrivers.push({ id: d.id, jointId: d.jointId, coordinate: d.coordinate });
   }
 
+  // A sweep's bodyA that the mechanism does not tie to ground stays put during its study.
+  const held: string[] = [];
+  const tied = new Set([ground]);
+  const mech = joints.filter((j) => j.purpose === 'mechanism');
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const j of mech)
+      for (const [x, y] of [
+        [j.bodyA, j.bodyB],
+        [j.bodyB, j.bodyA],
+      ] as const)
+        if (tied.has(x) && !tied.has(y)) {
+          tied.add(y);
+          grew = true;
+        }
+  }
+  const g0 = bodyById(doc, ground)!;
+  for (const j of joints) {
+    if (j.purpose !== 'sweep' || tied.has(j.bodyA) || held.includes(j.bodyA)) continue;
+    const a = bodyById(doc, j.bodyA)!;
+    held.push(a.id);
+    const c = Math.cos(g0.pose.theta);
+    const sn = Math.sin(g0.pose.theta);
+    const dx = a.pose.x - g0.pose.x;
+    const dy = a.pose.y - g0.pose.y;
+    sjoints.push({
+      kind: 'fixed',
+      id: `hold:${a.id}`,
+      bodyA: ground,
+      bodyB: a.id,
+      pointA: [c * dx + sn * dy, -sn * dx + c * dy],
+      pointB: [0, 0],
+      relativeAngle: a.pose.theta - g0.pose.theta,
+    });
+  }
+
   // Bodies in document order, so q's layout is stable.
   const bodies = doc.model.bodies.filter((b) => moving.has(b.id));
   const g = bodyById(doc, ground)!;
@@ -199,10 +241,12 @@ export function buildSolverModel(doc: ProjectDocument, opts: { studyId?: string 
   const key = JSON.stringify({
     g: g.id,
     b: bodies.map((b) => b.id),
-    j: sjoints.map((j) => (j.kind === 'prismatic' ? { ...j, relativeAngle: 0 } : j)),
+    j: sjoints.map((j) =>
+      j.kind === 'prismatic' ? { ...j, relativeAngle: 0 } : j.id.startsWith('hold:') ? { id: j.id } : j,
+    ),
     d: sdrivers,
   });
-  return { model, bodyIds: bodies.map((b) => b.id), joints, drivers, issues, key };
+  return { model, bodyIds: bodies.map((b) => b.id), joints, drivers, issues, held, key };
 }
 
 /** Value of a joint's coordinate at the document's current poses (null for fixed and gear). */

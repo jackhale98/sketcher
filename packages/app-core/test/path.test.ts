@@ -295,7 +295,7 @@ describe('picking a path', () => {
     );
   });
 
-  it('a closed loop is collected whole; owned geometry and points are refused with a reason', async () => {
+  it('a closed loop is collected whole; owned geometry stays within its part; points are refused', async () => {
     const { connectedChain, pathRefFor } = await import('../src/path.ts');
     const sq = [seg(0, 0, 0.01, 0), seg(0.01, 0, 0.01, 0.01), seg(0.01, 0.01, 0, 0.01), seg(0, 0.01, 0, 0)];
     let d = docWith([], sq);
@@ -306,6 +306,69 @@ describe('picking a path', () => {
     ).toBe(true);
     const P = makePartCommand(d, [sq[0]!.id])!;
     d = applyCommand(d, P.command).doc;
-    expect(pathRefFor(d, sq[0]!.id)).toMatch(/drawn on the ground/);
+    // Geometry on a part is a path in that part's frame (only the chain on that part).
+    expect(pathRefFor(d, sq[0]!.id)).toEqual({ primitiveIds: [sq[0]!.id] });
+    const point: Primitive = { kind: 'point', id: ulid(), at: { x: 0, y: 0 } };
+    expect(pathRefFor(applyCommand(d, { type: 'add', primitives: [point] }).doc, point.id)).toMatch(/point/);
+  });
+});
+
+describe('solver model for a sweep along a path on another part', () => {
+  it('holds that part in place unless a mechanism joint ties it to ground', () => {
+    const { d: d0, part } = scene();
+    const rail = seg(0.1, 0, 0.2, 0);
+    let d = applyCommand(d0, { type: 'add', primitives: [rail] }).doc;
+    const R = makePartCommand(d, [rail.id], 'Rail')!;
+    d = applyCommand(d, R.command).doc;
+    const S = createSweepCommand(d, {
+      bodyId: part,
+      kind: 'path',
+      path: { primitiveIds: [rail.id] },
+      from: 0,
+      to: 0.05,
+      steps: 4,
+    });
+    const swept = applyCommand(d, S.command).doc;
+    const b = buildSolverModel(swept, { studyId: S.studyId });
+    expect(b.held).toEqual([R.bodyId]);
+    expect(b.model.joints.find((j) => j.id === `hold:${R.bodyId}`)).toMatchObject({
+      kind: 'fixed',
+      bodyB: R.bodyId,
+    });
+    // Pin the rail to ground with a revolute: now the mechanism decides, nothing is held.
+    const g = swept.model.bodies.find((x) => x.id === swept.model.groundBodyId)!;
+    const r = swept.model.bodies.find((x) => x.id === R.bodyId)!;
+    const gp = { id: ulid(), x: r.pose.x, y: r.pose.y };
+    const rp = { id: ulid(), x: 0, y: 0 };
+    const pinned = applyCommand(swept, {
+      type: 'batch',
+      commands: [
+        {
+          type: 'replace',
+          items: {
+            bodies: [
+              { ...g, referencePoints: [...g.referencePoints, gp] },
+              { ...r, referencePoints: [...r.referencePoints, rp] },
+            ],
+          },
+        },
+        {
+          type: 'add',
+          joints: [
+            {
+              kind: 'revolute',
+              id: ulid(),
+              bodyA: g.id,
+              bodyB: r.id,
+              purpose: 'mechanism',
+              pointA: gp.id,
+              pointB: rp.id,
+            },
+          ],
+        },
+      ],
+    }).doc;
+    expectValid(pinned);
+    expect(buildSolverModel(pinned, { studyId: S.studyId }).held).toEqual([]);
   });
 });

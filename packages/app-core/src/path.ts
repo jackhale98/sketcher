@@ -526,17 +526,13 @@ export function connectedChain(doc: ProjectDocument, primitiveId: string): strin
 
 /** A path reference for tapped geometry, or the reason it cannot be one. */
 export function pathRefFor(doc: ProjectDocument, entityId: string): PathRef | string {
+  // Paths may be drawn on the ground or on another part (the sweep checks it is not the part
+  // being moved).
   const s = doc.sketch.strokes.find((x) => x.id === entityId);
-  if (s) {
-    if (s.ownerBodyId)
-      return 'For now a sweep follows a path drawn on the ground (ink not grouped into a part).';
-    return { strokeId: s.id };
-  }
+  if (s) return { strokeId: s.id };
   const p = doc.sketch.primitives.find((x) => x.id === entityId);
   if (!p) return 'Tap a line, arc, circle or stroke to follow.';
   if (p.kind === 'point') return 'A point cannot be a path; tap a line, arc, circle or stroke.';
-  if (p.ownerBodyId)
-    return 'For now a sweep follows a path drawn on the ground (geometry not grouped into a part).';
   const [head, ...rest] = connectedChain(doc, p.id);
   return { primitiveIds: [head ?? p.id, ...rest] };
 }
