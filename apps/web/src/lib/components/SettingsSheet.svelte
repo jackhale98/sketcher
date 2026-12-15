@@ -6,10 +6,17 @@
   import { pwa } from '../pwa.svelte.ts';
   import { build } from '../version.ts';
   import Icon from './Icon.svelte';
+  import { NATIVE_INK_LABELS, nativeBridge, type NativeInkMode } from '../native-ink.ts';
 
   let { editor, open, onclose }: { editor: Editor; open: boolean; onclose: () => void } = $props();
 
   let dialog: HTMLDialogElement;
+  /** Android wrapper only (ADR-010). */
+  const native = nativeBridge();
+  let inkStats = $state('');
+  $effect(() => {
+    if (open && native) inkStats = native.stats();
+  });
   let docs = $state<DocSummary[]>([]);
   let trash = $state<TrashSummary[]>([]);
   /** "Delete forever" asks for a second tap on the same row. */
@@ -367,6 +374,26 @@
         <option value="strokeEnd">When a stroke ends (E Ink)</option>
       </select>
     </div>
+    {#if native}
+      <div class="row">
+        <span>Pen ink</span>
+        <select
+          value={editor.prefs.nativeInk}
+          onchange={(e) => {
+            editor.prefs.nativeInk = (e.currentTarget as HTMLSelectElement).value as NativeInkMode;
+            editor.savePrefs();
+            setTimeout(() => (inkStats = native.stats()), 100);
+          }}
+          aria-label="Who draws pen ink while you draw"
+          data-testid="native-ink"
+        >
+          {#each Object.entries(NATIVE_INK_LABELS) as [value, label] (value)}
+            <option {value}>{label}</option>
+          {/each}
+        </select>
+      </div>
+      <p class="hint" data-testid="native-ink-stats">{inkStats}</p>
+    {/if}
   </section>
 
   <section>

@@ -8,6 +8,7 @@
     sizeCanvas,
     type Palette,
   } from '../render/sketch-renderer.ts';
+  import { inkSyncer, installNativeInk, nativeBridge } from '../native-ink.ts';
 
   let { editor }: { editor: Editor } = $props();
 
@@ -96,6 +97,18 @@
     void editor.layersTick;
     void editor.selectedSuggestion;
     request(true);
+  });
+  // Android wrapper (ADR-010): the wrapper shows pen ink quickly and hands strokes in.
+  const bridge = nativeBridge();
+  const inkMode = () => (editor.toolName === 'pen' ? editor.prefs.nativeInk : 'off');
+  $effect(() => {
+    if (!bridge) return;
+    return installNativeInk({ bridge, host, router: editor.router, active: () => inkMode() !== 'off' });
+  });
+  const syncInk = bridge ? inkSyncer(bridge) : null;
+  $effect(() => {
+    void editor.view; // the drawing's area changes with the layout
+    syncInk?.(inkMode(), editor.prefs.inkWidthPx, host.getBoundingClientRect());
   });
   // Redraw the overlay on every tool update.
   $effect(() => {

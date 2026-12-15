@@ -1,0 +1,36 @@
+# Builds the Supernote wrapper spike APK (ADR-010) and publishes it to the `supernote-spike`
+# pre-release. Owner-approved 2026-12-15. Uses only the runner's Android SDK and JDK.
+name: Supernote spike APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'spikes/supernote-wrapper/**'
+      - '.github/workflows/supernote-spike.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: supernote-spike
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        env:
+          SPIKE_KEYSTORE: ${{ secrets.SPIKE_KEYSTORE }}
+        run: bash spikes/supernote-wrapper/build.sh
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view supernote-spike >/dev/null 2>&1 || gh release create supernote-spike \
+            --prerelease --target "$GITHUB_SHA" --title "Supernote spike (not a release)" \
+            --notes "Throwaway test build of the Supernote wrapper (ADR-010). See spikes/supernote-wrapper/README.md."
+          gh release upload supernote-spike spikes/supernote-wrapper/build/sketcher-supernote-spike.apk --clobber

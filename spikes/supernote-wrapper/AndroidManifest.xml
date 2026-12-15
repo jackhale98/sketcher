@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spike (ADR-010 option 2): the web app in a WebView with a native pen surface. Throwaway. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.jackhale98.sketcher.spike">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application
+        android:label="Sketcher (Supernote spike)"
+        android:hardwareAccelerated="true"
+        android:allowBackup="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|density"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

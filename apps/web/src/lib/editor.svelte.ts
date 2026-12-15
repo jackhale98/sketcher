@@ -4,6 +4,7 @@
  * source of truth). UI components read reactive fields and call methods; they contain no geometry.
  */
 
+import type { NativeInkMode } from './native-ink.ts';
 import {
   AutosaveScheduler,
   bodyById,
@@ -135,6 +136,8 @@ export interface Prefs {
   inkWidthPx: number;
   /** What the sheet shows, by kind (M6). */
   show: Show;
+  /** Android wrapper only: who shows pen ink while drawing (ADR-010). */
+  nativeInk: NativeInkMode;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -143,6 +146,7 @@ export const DEFAULT_PREFS: Prefs = {
   fingerMode: 'auto',
   readoutTiming: 'live',
   inkWidthPx: 2,
+  nativeInk: 'firmware',
 };
 
 export const TOOL_HINTS: Record<ToolName, string> = {
