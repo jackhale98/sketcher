@@ -93,3 +93,54 @@ test('Drive the crank: a motion study runs the four-bar; range, steps, play and 
   await page.getByTestId('study-play').click();
   await expect(page.getByTestId('study-play')).toHaveAttribute('aria-pressed', 'false');
 });
+
+test('a four-bar sketched freehand with the pen: pinned at the stroke ends, 1 DOF, driven through a full turn', async ({
+  page,
+}, info) => {
+  // Wobbly pen strokes, as drawn by hand: A (100,300) → C1 (100,240) → C2 (230,200) → B (260,300).
+  const wobble = (a: [number, number], b: [number, number]): [number, number][] =>
+    Array.from({ length: 13 }, (_, k) => {
+      const t = k / 12;
+      const n = k === 0 || k === 12 ? 0 : 2.5 * Math.sin(k * 1.7);
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const l = Math.hypot(dx, dy);
+      return [a[0] + dx * t - (dy / l) * n, a[1] + dy * t + (dx / l) * n];
+    });
+  await tool(page, 'pen');
+  await gesture(page, wobble([100, 300], [100, 240]), { kind: 'pen', id: 3 });
+  await gesture(page, wobble([100, 240], [230, 200]), { kind: 'pen', id: 3 });
+  await gesture(page, wobble([230, 200], [260, 300]), { kind: 'pen', id: 3 });
+  await makePartAt(page, 100, 270);
+  await makePartAt(page, 165, 220);
+  await makePartAt(page, 245, 250);
+  await tool(page, 'joint');
+  await page.locator('[data-joint-mode="pin"]').click();
+  for (const [x, y] of [
+    [100, 300],
+    [100, 240],
+    [230, 200],
+    [260, 300],
+  ] as const)
+    await tap(page, x, y);
+  await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+  await tool(page, 'select');
+  await page.keyboard.press('Escape');
+  await tap(page, 100, 270);
+  await details(page);
+  await page
+    .getByTestId('part-joints')
+    .getByRole('listitem')
+    .filter({ hasText: 'Pin to ground' })
+    .getByTestId('drive-joint')
+    .click();
+  await page.getByTestId('motion-from').fill('0');
+  await page.getByTestId('motion-to').fill('360');
+  await page.getByTestId('motion-steps').fill('36');
+  await page.getByTestId('motion-apply').click();
+  await page.getByTestId('study-slider').fill('12');
+  await expect(page.getByTestId('study-position')).toHaveText('13/37 · 120.0°');
+  await expect(page.getByTestId('study-stop')).toHaveCount(0);
+  await expect(page.getByTestId('study-limits')).toHaveCount(0);
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-sketched-mechanism.png` });
+});
