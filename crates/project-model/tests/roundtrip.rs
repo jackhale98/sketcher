@@ -54,6 +54,7 @@ fn shape_invalid_examples_are_rejected() {
     let schema_only = [
         "bad-ulid.json",
         "negative-radius.json",
+        "belt-negative-radius.json",
         "schema-version-2.json",
         "calibrated-without-calibration.json",
     ];

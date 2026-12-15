@@ -626,7 +626,7 @@ Never delete or reinterpret ink silently. No automatic destructive snapping. Tes
 
 ### 11.1 Probes
 
-Any measurement can become a probe over a study (sweep or motion). Additional mechanism probes: point trajectory, joint angle/displacement, linear and angular velocity and acceleration.
+Any measurement can become a probe over a study (sweep or motion). Additional mechanism probes: point trajectory, joint angle/displacement, linear and angular velocity and acceleration. Rates come from the solver per unit of input and are shown at a constant input speed chosen in the study panel (M5).
 
 ### 11.2 Plots
 

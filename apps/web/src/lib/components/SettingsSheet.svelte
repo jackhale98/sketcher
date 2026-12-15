@@ -81,6 +81,30 @@
       </select>
       <button onclick={startNew} data-testid="new-sketch">New sketch</button>
     </div>
+    <div class="row exports">
+      <span>Export</span>
+      <button onclick={() => editor.exportProject()} data-testid="export-project">Project file</button>
+      <button onclick={() => editor.exportSvg()} data-testid="export-svg">Drawing (SVG)</button>
+      <button onclick={() => editor.exportPdf()} data-testid="export-pdf">Snapshot (PDF)</button>
+    </div>
+    <p class="small">
+      The drawing and snapshot show the part of the sketch on screen now, as it stands (a motion at its
+      current step); at true scale once the scale is set.
+    </p>
+    <label class="row">
+      <span>Open</span>
+      <input
+        type="file"
+        accept=".json,application/json"
+        onchange={async (e) => {
+          const el = e.currentTarget as HTMLInputElement;
+          const f = el.files?.[0];
+          el.value = '';
+          if (f && (await editor.importProject(f))) onclose();
+        }}
+        data-testid="import-project"
+      />
+    </label>
     {#if docs.length}
       <h4>Sketches</h4>
       <ul class="docs" data-testid="sketch-list">

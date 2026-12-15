@@ -85,6 +85,11 @@ import {
   type ViewTransform,
   type WorldSample,
   ulid,
+  projectFileText,
+  readProjectFile,
+  drawingSvg,
+  snapshotPdf,
+  drawingBox,
 } from '@mechsketch/app-core';
 import type {
   Body,
@@ -97,6 +102,8 @@ import type {
 } from '@mechsketch/schema';
 import { requestPersistence, Store, TRASH_DAYS, type DocSummary, type TrashSummary } from './persist/db.ts';
 import { startSolver } from './solver/index.ts';
+import { download, fileName } from './download.ts';
+import { build } from './version.ts';
 import { MechanismSession } from './mechanism-session.svelte.ts';
 
 export interface Prefs {
@@ -1161,6 +1168,108 @@ export class Editor {
     }
   }
 
+  // ---------- exports (ADR-011) and project files (ADR-007) ----------
+
+  private exportInfo() {
+    return { appVersion: build.version, commit: build.commit, exportedAt: new Date().toISOString() };
+  }
+
+  /**
+   * What an export shows: the drawing as far as it is on screen now, with a small margin (empty
+   * canvas around it is left out); the whole view when nothing is drawn there.
+   */
+  private viewBox() {
+    const a = screenToWorld(this.view, 0, 0);
+    const b = screenToWorld(this.view, this.view.width, this.view.height);
+    const v = {
+      minX: Math.min(a.x, b.x),
+      minY: Math.min(a.y, b.y),
+      maxX: Math.max(a.x, b.x),
+      maxY: Math.max(a.y, b.y),
+    };
+    const d = drawingBox(this.displayDoc);
+    const m = 0.05 * Math.max(d.maxX - d.minX, d.maxY - d.minY, 0.002);
+    const box = {
+      minX: Math.max(v.minX, d.minX - m),
+      minY: Math.max(v.minY, d.minY - m),
+      maxX: Math.min(v.maxX, d.maxX + m),
+      maxY: Math.min(v.maxY, d.maxY + m),
+    };
+    return box.minX < box.maxX && box.minY < box.maxY ? box : v;
+  }
+
+  /** What the snapshot shows besides the drawing: the open study and its step. */
+  private snapshotSubtitle(): string | undefined {
+    const r = this.studyResult;
+    const st = r && this.doc.studies.find((s) => s.id === r.studyId);
+    if (!r || !st || r.message) return undefined;
+    return `${st.name}, step ${this.studyIndex + 1} of ${r.params.length}`;
+  }
+
+  /** SVG of the current view, as displayed (study and drag poses included). */
+  exportSvg(): void {
+    const svg = drawingSvg(this.displayDoc, this.exportInfo(), { box: this.viewBox() });
+    download(fileName(this.doc.title, 'svg'), svg, 'image/svg+xml');
+  }
+
+  /** PDF snapshot of the current view with the measurement table. */
+  exportPdf(): void {
+    const pdf = snapshotPdf(this.displayDoc, this.exportInfo(), {
+      box: this.viewBox(),
+      subtitle: this.snapshotSubtitle(),
+    });
+    download(fileName(this.doc.title, 'pdf'), pdf as Uint8Array<ArrayBuffer>, 'application/pdf');
+  }
+
+  /** The sketch as one `*.mechsketch.json` file, images embedded. */
+  async exportProject(): Promise<void> {
+    await this.flush();
+    const images = new Map<string, string>();
+    for (const u of this.doc.underlays) {
+      if (u.source.kind !== 'blob') continue;
+      const blob = this.saveStatus === 'unavailable' ? null : await this.store.getBlob(u.source.blobId);
+      if (blob) images.set(u.source.blobId, await toBase64(blob));
+    }
+    const { text, missing } = projectFileText(this.doc, images, this.exportInfo());
+    download(fileName(this.doc.title, 'mechsketch.json'), text, 'application/json');
+    if (missing.length)
+      this.notice = `Saved without ${missing.length === 1 ? 'the image' : 'the images'} ${missing.join(', ')}: ${missing.length === 1 ? 'its' : 'their'} picture could not be read.`;
+  }
+
+  /** Open a project file as a sketch of its own (a copy when that sketch is already here). */
+  async importProject(file: File): Promise<boolean> {
+    const r = readProjectFile(await file.text());
+    if (!r.ok) {
+      this.notice = r.message;
+      return false;
+    }
+    await this.flush();
+    let doc = r.doc;
+    const exists = (await this.listDocuments()).some((d) => d.id === doc.id);
+    if (exists) doc = { ...doc, id: ulid(), title: `${doc.title} (copy)` };
+    const images = new Map(this.images);
+    const underlays = [];
+    for (const u of doc.underlays) {
+      if (u.source.kind !== 'embedded') {
+        underlays.push(u);
+        continue;
+      }
+      const blobId = ulid();
+      const blob = new Blob([fromBase64(u.source.data)], { type: u.source.mediaType });
+      if (this.saveStatus !== 'unavailable') await this.store.putBlob(blobId, blob);
+      try {
+        images.set(blobId, await loadImage(URL.createObjectURL(blob)));
+      } catch {
+        this.notice = `The image ${u.name ?? ''} in this file could not be read.`.replace('  ', ' ');
+      }
+      underlays.push({ ...u, source: { kind: 'blob' as const, blobId, mediaType: u.source.mediaType } });
+    }
+    this.images = images;
+    this.resetTo({ ...doc, underlays });
+    this.scheduleSave();
+    return true;
+  }
+
   // ---------- calibration ----------
 
   applyCalibration(realLength: number): boolean {
@@ -1358,4 +1467,20 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error('the image could not be decoded'));
     img.src = src;
   });
+}
+
+function toBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+function fromBase64(data: string): Uint8Array<ArrayBuffer> {
+  const bin = atob(data);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }

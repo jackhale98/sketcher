@@ -70,6 +70,30 @@
     },
     "view": {
       "$ref": "#/$defs/ViewState"
+    },
+    "exportedBy": {
+      "description": "Set only in exported project files (ADR-011): the app that wrote the file and when. Ignored on import.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["app", "version", "commit", "exportedAt"],
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exportedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
     }
   },
   "$defs": {

@@ -34,6 +34,18 @@ model_struct! {
         pub underlays: Vec<Underlay>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub view: Option<ViewState>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub exported_by: Option<ExportedBy>,
+    }
+}
+
+model_struct! {
+    /// Set only in exported project files (ADR-011).
+    pub struct ExportedBy {
+        pub app: String,
+        pub version: String,
+        pub commit: String,
+        pub exported_at: String,
     }
 }
 

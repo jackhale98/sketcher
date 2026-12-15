@@ -331,6 +331,15 @@ export interface ProjectDocument {
   studies: Study[];
   underlays: Underlay[];
   view?: ViewState;
+  /**
+   * Set only in exported project files (ADR-011): the app that wrote the file and when. Ignored on import.
+   */
+  exportedBy?: {
+    app: string;
+    version: string;
+    commit: string;
+    exportedAt: string;
+  };
 }
 /**
  * Display settings only. Stored values are always SI.

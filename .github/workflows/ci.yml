@@ -60,6 +60,10 @@ jobs:
       - run: pnpm build:spikes
       - name: Install Playwright Chromium
         run: pnpm --filter @mechsketch/web exec playwright install --with-deps chromium
+      # Outside readers the export tests open files with (M5 exit: "exports open correctly in
+      # external tools"). Test-only; nothing here ships in the app.
+      - name: Install export readers (qpdf, poppler, librsvg)
+        run: sudo apt-get install -y --no-install-recommends qpdf poppler-utils librsvg2-bin
       - run: pnpm test:e2e
       - name: Screenshots (phone, tablet, desktop)
         if: always()
