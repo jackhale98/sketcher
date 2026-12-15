@@ -33,7 +33,7 @@ import {
   type JointResult,
 } from './joints.ts';
 import { StrokeBuilder, strokeChord } from '@mechsketch/sketch';
-import type { Command } from './commands.ts';
+import { applyCommand, type Command } from './commands.ts';
 import { pxPerMetre, type Point, type ViewTransform } from './coords.ts';
 import { dist, inflate } from './geometry.ts';
 import { ulid } from './ids.ts';
@@ -1077,7 +1077,7 @@ export function meetingPoint(
   ctx: Pick<ToolContext, 'doc' | 'index' | 'snap' | 'view'>,
   p: Point,
   scale = 1,
-): { at: Point; pair: [string, string] } | null {
+): { at: Point; pair: [string, string]; others: string[] } | null {
   const radius = ctx.snap.radiusPx * mpp(ctx.view) * scale;
   const ground = ctx.doc.model.groundBodyId;
   const nearest = new Map<string, { point: Point; d: number }>();
@@ -1093,8 +1093,15 @@ export function meetingPoint(
   const [ib, b] = ranked[1]!;
   if (ia === ground && ib === ground) return null;
   const at = { x: (a.point.x + b.point.x) / 2, y: (a.point.y + b.point.y) / 2 };
+  // More ends at the same place (three links meeting at one pin): they join too. Within half
+  // the reach of the first two, so a neighbouring joint's ends are not swept in.
+  const near = radius / 2;
+  const others = ranked
+    .slice(2)
+    .filter(([, x]) => dist(x.point, at) <= near)
+    .map(([id]) => id);
   // Order: ground first when present (as a tap on one part alone).
-  return { at, pair: ib === ground ? [ib, ia] : [ia, ib] };
+  return { at, pair: ib === ground ? [ib, ia] : [ia, ib], others };
 }
 
 /**
@@ -1159,16 +1166,30 @@ export class JointTool extends BaseTool {
           const meet = meetingPoint(ctx, wp(p), p.kind === 'touch' ? 2 : 1);
           let at: Point;
           let pair: [string, string];
-          if (meet) ({ at, pair } = meet);
+          let others: string[] = [];
+          if (meet) ({ at, pair, others } = meet);
           else {
             at = snapPoint(wp(p), ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view)).point;
             const parts = bodiesAt(ctx, at, tol * (p.kind === 'touch' ? 2 : 1)).filter((b) => b !== ground);
             if (!parts.length) return fail('Tap on a part (group ink into a part first with Make part).');
             pair = parts.length >= 2 ? [parts[0]!, parts[1]!] : [ground, parts[0]!];
           }
+          const kind = this.mode === 'pin' ? 'revolute' : 'fixed';
           const [a, b] = pair;
-          result = pinJointCommand(ctx.doc, { kind: this.mode === 'pin' ? 'revolute' : 'fixed', a, b, at });
+          result = pinJointCommand(ctx.doc, { kind, a, b, at });
           label = this.mode === 'pin' ? 'Add pin' : 'Add weld';
+          if (others.length) {
+            // A compound pin: every further part at this point joins the first part (or the ground).
+            let doc = applyCommand(ctx.doc, result.command).doc;
+            const commands = [result.command];
+            for (const c of others) {
+              const r = pinJointCommand(doc, { kind, a, b: c, at });
+              commands.push(r.command);
+              doc = applyCommand(doc, r.command).doc;
+            }
+            result = { command: { type: 'batch', commands }, jointId: result.jointId };
+            label += ` (${others.length + 2} parts)`;
+          }
           break;
         }
         case 'ground': {

@@ -61,9 +61,9 @@ export default defineConfig({
       workbox: {
         cacheId: `mechsketch-${version}`,
         globPatterns: ['**/*.{js,css,html,wasm,svg,png,webmanifest}'],
-        globIgnores: ['spikes/**'],
+        globIgnores: ['spikes/**', 'about/**'],
         navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/\/ink-test\//, /\/spikes\//],
+        navigateFallbackDenylist: [/\/ink-test\//, /\/spikes\//, /\/about\//],
         cleanupOutdatedCaches: true,
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },

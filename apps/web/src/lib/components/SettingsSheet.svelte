@@ -297,6 +297,7 @@
   <section>
     <h3>About</h3>
     <p class="num small">
+      <a href="{base}about/">About this app</a> ·
       <span data-testid="app-version">{build.version}</span> ·
       <span data-testid="app-commit">{build.commit}</span>
       · schema v{build.schemaVersion} · {build.milestone}

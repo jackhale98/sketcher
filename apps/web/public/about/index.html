@@ -1,0 +1,1157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mechanical Sketchbook: draw a linkage, then make it move</title>
+    <meta
+      name="description"
+      content="Sketch a mechanism, pin it where the lines meet, and drive it. A kinematics solver runs on your phone, offline."
+    />
+    <meta name="theme-color" content="#f3f0e8" />
+    <link rel="icon" href="../icons/icon.svg" type="image/svg+xml" />
+    <link
+      rel="preload"
+      href="fonts/source-serif-4-latin-400-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <style>
+      @font-face {
+        font-family: 'Source Serif 4';
+        src: url('fonts/source-serif-4-latin-400-normal.woff2') format('woff2');
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'Source Serif 4';
+        src: url('fonts/source-serif-4-latin-400-italic.woff2') format('woff2');
+        font-weight: 400;
+        font-style: italic;
+        font-display: swap;
+      }
+      :root {
+        --paper: #f3f0e8;
+        --paper-raised: #f8f6f0;
+        --paper-sunk: #ebe7dc;
+        --rule: #d6d0c2;
+        --ink: #1f1d1a;
+        --ink-2: #4a463f;
+        --ink-3: #7a7468;
+        --accent: #c8452c;
+        --slate: #44576b;
+        --serif: 'Source Serif 4', 'Iowan Old Style', Georgia, serif;
+        --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Roboto Mono', Menlo, monospace;
+        --measure: 34rem;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        background: var(--paper);
+        color: var(--ink);
+        -webkit-text-size-adjust: 100%;
+      }
+      body {
+        margin: 0;
+        font: 400 1.125rem/1.6 var(--serif);
+        font-feature-settings: 'onum' 1;
+      }
+      a {
+        color: inherit;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 0.18em;
+      }
+      a:hover {
+        color: var(--accent);
+      }
+      img {
+        max-width: 100%;
+        height: auto;
+        display: block;
+      }
+      .page {
+        max-width: 72rem;
+        margin: 0 auto;
+        padding: 0 clamp(1.1rem, 4vw, 2.5rem);
+      }
+
+      /* Masthead: the name and the way in, nothing else. */
+      .mast {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        padding: 1.4rem 0 1rem;
+        border-bottom: 1px solid var(--rule);
+      }
+      .mast .name {
+        font-style: italic;
+        font-size: 1.2rem;
+        text-decoration: none;
+      }
+      .mast .go {
+        font: 500 0.95rem var(--sans);
+      }
+
+      /* Opening: words on the left, the moving sketch on the right. */
+      .opening {
+        display: grid;
+        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+        gap: clamp(1.5rem, 4vw, 4rem);
+        align-items: center;
+        padding: clamp(2.5rem, 7vw, 5.5rem) 0 clamp(2rem, 5vw, 4rem);
+      }
+      h1 {
+        font-weight: 400;
+        font-size: clamp(2.3rem, 4.6vw, 3.9rem);
+        line-height: 1.06;
+        letter-spacing: -0.012em;
+        margin: 0 0 1.4rem;
+      }
+      h1 em {
+        color: var(--accent);
+      }
+      .lede {
+        max-width: var(--measure);
+        color: var(--ink-2);
+        margin: 0 0 1.8rem;
+      }
+      .open {
+        display: inline-block;
+        font: 500 1rem var(--sans);
+        padding: 0.8rem 1.25rem;
+        background: var(--ink);
+        color: var(--paper);
+        border-radius: 6px;
+        text-decoration: none;
+      }
+      .open:hover {
+        background: var(--accent);
+        color: #fff;
+      }
+      .fine {
+        font: 0.85rem/1.5 var(--sans);
+        color: var(--ink-3);
+        margin: 0.9rem 0 0;
+        max-width: 26rem;
+      }
+
+      .sketch {
+        margin: 0;
+      }
+      .sketch svg {
+        width: 100%;
+        height: auto;
+        display: block;
+        background-color: var(--paper-raised);
+        background-image:
+          linear-gradient(var(--paper-sunk) 1px, transparent 1px),
+          linear-gradient(90deg, var(--paper-sunk) 1px, transparent 1px);
+        background-size: 24px 24px;
+        border: 1px solid var(--rule);
+        border-radius: 4px;
+      }
+      .steps {
+        display: flex;
+        gap: 1.4rem;
+        margin: 0.75rem 0 0;
+        padding: 0;
+        list-style: none;
+        font: 0.85rem var(--sans);
+        color: var(--ink-3);
+      }
+      .steps li {
+        padding-bottom: 2px;
+        border-bottom: 2px solid transparent;
+        transition:
+          color 0.3s,
+          border-color 0.3s;
+      }
+      .steps li.on {
+        color: var(--ink);
+        border-color: var(--accent);
+      }
+
+      section {
+        padding: clamp(2.5rem, 6vw, 4.5rem) 0;
+        border-top: 1px solid var(--rule);
+      }
+      h2 {
+        font-weight: 400;
+        font-size: clamp(1.7rem, 3vw, 2.4rem);
+        line-height: 1.15;
+        margin: 0 0 1.2rem;
+        max-width: 30rem;
+      }
+      .intro {
+        max-width: var(--measure);
+        color: var(--ink-2);
+        margin: 0 0 2.5rem;
+      }
+
+      /* The pipeline: numbered paragraphs beside the real app. */
+      .pipeline {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: clamp(1.5rem, 5vw, 4.5rem);
+        align-items: start;
+      }
+      .pipeline ol {
+        list-style: none;
+        counter-reset: step;
+        margin: 0;
+        padding: 0;
+        max-width: var(--measure);
+      }
+      .pipeline li {
+        counter-increment: step;
+        position: relative;
+        padding-left: 3rem;
+        margin-bottom: 1.6rem;
+      }
+      .pipeline li::before {
+        content: counter(step);
+        position: absolute;
+        left: 0;
+        top: -0.35rem;
+        font-size: 2rem;
+        font-style: italic;
+        color: var(--accent);
+      }
+      .pipeline b {
+        font-weight: 400;
+        font-style: italic;
+      }
+      .shots {
+        display: flex;
+        gap: 1rem;
+      }
+      .shot {
+        margin: 0;
+        width: clamp(10rem, 19vw, 15rem);
+      }
+      .shot img {
+        border: 1px solid var(--rule);
+        border-radius: 14px;
+      }
+      figcaption {
+        font: 0.82rem/1.45 var(--sans);
+        color: var(--ink-3);
+        margin-top: 0.6rem;
+      }
+      .wide {
+        margin: 3rem 0 0;
+      }
+      .wide img {
+        border: 1px solid var(--rule);
+        border-radius: 6px;
+      }
+
+      /* What the app says when a mechanism will not go. */
+      .messages {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 1.5rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .messages li {
+        border-left: 2px solid var(--accent);
+        padding-left: 1rem;
+      }
+      .messages .status {
+        font: 600 0.9rem var(--mono);
+        color: var(--accent);
+        display: block;
+        margin-bottom: 0.4rem;
+      }
+      .messages q {
+        quotes: none;
+        font-size: 1rem;
+        line-height: 1.55;
+        color: var(--ink-2);
+      }
+      .messages p {
+        font-size: 1rem;
+        margin: 0.7rem 0 0;
+        color: var(--ink-2);
+      }
+
+      /* A ledger of specifics, not a grid of icons. */
+      .ledger {
+        display: grid;
+        grid-template-columns: 13rem minmax(0, 1fr);
+        margin: 0;
+        max-width: 52rem;
+      }
+      .ledger dt,
+      .ledger dd {
+        padding: 1rem 0;
+        border-top: 1px solid var(--rule);
+        margin: 0;
+      }
+      .ledger dt {
+        font-style: italic;
+        padding-right: 1.5rem;
+      }
+      .ledger dd {
+        color: var(--ink-2);
+      }
+
+      /* The gallery of sketches. */
+      .demos {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 2.5rem 2rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .demo {
+        width: 100%;
+        height: auto;
+        display: block;
+        background-color: var(--paper-raised);
+        background-image:
+          linear-gradient(var(--paper-sunk) 1px, transparent 1px),
+          linear-gradient(90deg, var(--paper-sunk) 1px, transparent 1px);
+        background-size: 16px 16px;
+        border: 1px solid var(--rule);
+        border-radius: 4px;
+      }
+      .demos p {
+        font-size: 1rem;
+        color: var(--ink-2);
+        margin: 0.8rem 0 0;
+      }
+      .demos b {
+        font-weight: 400;
+        font-style: italic;
+        color: var(--ink);
+      }
+
+      .close {
+        text-align: left;
+        padding-bottom: 5rem;
+      }
+      .close h2 {
+        margin-bottom: 1.5rem;
+      }
+      footer {
+        border-top: 1px solid var(--rule);
+        padding: 1.5rem 0 3rem;
+        font: 0.8rem/1.6 var(--sans);
+        color: var(--ink-3);
+      }
+      footer p {
+        margin: 0 0 0.4rem;
+        max-width: 44rem;
+      }
+
+      @media (max-width: 760px) {
+        .opening,
+        .pipeline {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .opening {
+          padding-top: 2rem;
+        }
+        .shots {
+          justify-content: flex-start;
+        }
+        .shot {
+          width: calc(50% - 0.5rem);
+        }
+        .messages {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .ledger {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .ledger dt {
+          padding-bottom: 0;
+        }
+        .ledger dd {
+          border-top: 0;
+          padding-top: 0.25rem;
+        }
+        .demos {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .steps li {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="mast">
+        <a class="name" href="./">Mechanical Sketchbook</a>
+        <a class="go" href="../">Open the sketchbook</a>
+      </header>
+
+      <main>
+        <div class="opening">
+          <div>
+            <h1>Draw a linkage. Pin it. <em>Turn the crank.</em></h1>
+            <p class="lede">
+              Mechanical Sketchbook turns freehand ink into parts, joints and motion. Sketch a mechanism the
+              way you would on paper, tap where the pieces meet, and a kinematics solver running on your phone
+              shows you how it moves, how far it goes, and where it jams.
+            </p>
+            <a class="open" href="../">Open the sketchbook</a>
+            <p class="fine">
+              Free, in the browser, no account. After the first visit it works with the network off, and your
+              sketches stay on your device.
+            </p>
+          </div>
+          <figure
+            class="sketch"
+            aria-label="A six-bar linkage sketched by hand, made into parts, pinned and driven"
+          >
+            <svg id="hero" viewBox="0 0 560 300" role="img" aria-labelledby="hero-desc">
+              <desc id="hero-desc">
+                Five hand-drawn strokes become a crank, a coupler, a rocker and a rod driving a sliding block.
+                Pins appear where the strokes meet, the crank turns, and a point on the coupler traces its
+                curve.
+              </desc>
+            </svg>
+            <ol class="steps" aria-hidden="true">
+              <li data-step="0">Draw</li>
+              <li data-step="1">Make parts</li>
+              <li data-step="2">Pin</li>
+              <li data-step="3">Drive</li>
+            </ol>
+          </figure>
+        </div>
+
+        <section aria-labelledby="pipeline">
+          <h2 id="pipeline">From a sketch to a mechanism in four moves</h2>
+          <div class="pipeline">
+            <ol>
+              <li>
+                <b>Draw.</b> Sketch the links with a pen or by touch. Strokes stay exactly as you drew them;
+                nothing gets straightened or snapped behind your back. Use the Line and Circle tools where you
+                want something exact, like a guide for a slider.
+              </li>
+              <li>
+                <b>Make parts.</b> Tap a stroke and tap Make part. Several strokes can be one part, and
+                anything you leave loose stays put and counts as the frame.
+              </li>
+              <li>
+                <b>Join.</b> With the Joint tool, tap where two ends meet. The pin lands between them even
+                when your lines don't quite touch, and three links meeting at one point share one pin.
+                Sliders, pins in slots, curved slots and gears work the same way: a tap or two.
+              </li>
+              <li>
+                <b>Drive.</b> Pick a joint and press Drive. The mechanism runs through its range, any point
+                you mark leaves a trace, and playback goes to the end and back. Set the range by dragging its
+                two ends round a dial.
+              </li>
+            </ol>
+            <div class="shots">
+              <figure class="shot">
+                <img
+                  src="img/phone-six-bar.webp"
+                  width="720"
+                  height="1465"
+                  alt="The app on a phone: a hand-drawn six-bar linkage driven to 100 degrees, with the coupler's traced curve in red"
+                  loading="lazy"
+                />
+                <figcaption>The six-bar from the top of this page, drawn in the app and driven.</figcaption>
+              </figure>
+              <figure class="shot">
+                <img
+                  src="img/phone-range-dial.webp"
+                  width="720"
+                  height="1465"
+                  alt="The range dial: start and stop handles on a large picture of the crank's pin"
+                  loading="lazy"
+                />
+                <figcaption>Drag Start and Stop; the linkage above follows the handle.</figcaption>
+              </figure>
+            </div>
+          </div>
+          <figure class="wide">
+            <img
+              src="img/desktop-six-bar.webp"
+              width="1280"
+              height="800"
+              alt="The same sketch on a desktop browser, with the motion panel and the part's joints listed"
+              loading="lazy"
+            />
+            <figcaption>
+              The same sketch on a laptop. Phone, tablet or desktop, it is the same app.
+            </figcaption>
+          </figure>
+        </section>
+
+        <section aria-labelledby="why">
+          <h2 id="why">When it can't move, it tells you why</h2>
+          <p class="intro">
+            A hand sketch is usually a little wrong. The useful thing is to hear exactly how, in terms of the
+            drawing in front of you. These are messages the app actually shows.
+          </p>
+          <ul class="messages">
+            <li>
+              <span class="status">0 DOF · locked</span>
+              <q
+                >Nothing can move: the joints hold every part in place. Three links pinned in a triangle are
+                rigid; a linkage that moves needs four.</q
+              >
+            </li>
+            <li>
+              <span class="status">Solved 34 of 41 steps</span>
+              <q>The driven joint got as far as 23.3 mm: this linkage cannot follow further that way.</q>
+            </li>
+            <li>
+              <span class="status">4 DOF</span>
+              <q
+                >Nothing ties Part 1, Part 2, Part 3 and 1 more to the ground, so they float. Pick Joint →
+                Ground and tap the base part.</q
+              >
+            </li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="under">
+          <h2 id="under">What's under the drawing</h2>
+          <dl class="ledger">
+            <dt>A real solver</dt>
+            <dd>
+              Written in Rust and compiled to WebAssembly, so it runs inside the page. Every joint's equations
+              are checked against numerical derivatives in the test suite, and it is quick enough to drag a
+              linkage around and watch every part follow.
+            </dd>
+            <dt>True scale</dt>
+            <dd>
+              Tell it one real length and every reading becomes millimetres or inches. Or put a photo or a
+              scanned drawing underneath, calibrate it, and trace over it.
+            </dd>
+            <dt>Any stroke can be a slot</dt>
+            <dd>
+              Draw a groove freehand and a pin will follow it. A heart cam drawn with the pen moves its
+              follower at an even rate, to within a tenth of a millimetre.
+            </dd>
+            <dt>Offline, on your device</dt>
+            <dd>
+              No account and no server. It installs from the browser and then works with the network off.
+              Deleted sketches wait 30 days in Recently deleted before they go.
+            </dd>
+            <dt>Every change undoes</dt>
+            <dd>Each edit is one step back, including a whole mechanism moved by dragging one link.</dd>
+          </dl>
+        </section>
+
+        <section aria-labelledby="demos">
+          <h2 id="demos">A few things to sketch first</h2>
+          <p class="intro">
+            Each of these is a handful of strokes and a few taps in the app. They are classic movements, the
+            kind that fill the old engineering pattern books, and each one shows something worth seeing in
+            motion.
+          </p>
+          <ul class="demos">
+            <li>
+              <svg
+                class="demo"
+                data-demo="quick"
+                viewBox="0 0 240 190"
+                role="img"
+                aria-label="A crank driving a slotted lever, which swings back faster than it swings out"
+              ></svg>
+              <p>
+                <b>Quick-return crank.</b> The crank turns at a steady rate, but the lever comes back in half
+                the time it took to go out. Shaping machines cut on the slow stroke.
+              </p>
+            </li>
+            <li>
+              <svg
+                class="demo"
+                data-demo="trammel"
+                viewBox="0 0 240 190"
+                role="img"
+                aria-label="A bar sliding in two crossed grooves, its end drawing an ellipse"
+              ></svg>
+              <p>
+                <b>Trammel.</b> Two pins in crossed grooves and one bar. The pencil on the end draws a true
+                ellipse; slide it along the bar to change the shape.
+              </p>
+            </li>
+            <li>
+              <svg
+                class="demo"
+                data-demo="watt"
+                viewBox="0 0 240 190"
+                role="img"
+                aria-label="Watt's linkage: two rocking levers and a short link whose middle moves nearly straight"
+              ></svg>
+              <p>
+                <b>Watt's linkage.</b> Two levers rock, and the middle of the short link between them travels
+                almost straight. It guided the piston rods of beam engines.
+              </p>
+            </li>
+            <li>
+              <svg
+                class="demo"
+                data-demo="yoke"
+                viewBox="0 0 240 190"
+                role="img"
+                aria-label="A crank pin in a slotted yoke, moving the yoke back and forth"
+              ></svg>
+              <p>
+                <b>Scotch yoke.</b> A crank pin running in a slot pushes the yoke back and forth in exact
+                simple harmonic motion, with no swinging rod.
+              </p>
+            </li>
+            <li>
+              <svg
+                class="demo"
+                data-demo="tongs"
+                viewBox="0 0 240 190"
+                role="img"
+                aria-label="Lazy tongs: crossed bars that stretch a long way for a small movement of the handle"
+              ></svg>
+              <p>
+                <b>Lazy tongs.</b> Six crossed bars. Close the handles a little and the far end reaches out a
+                long way.
+              </p>
+            </li>
+            <li>
+              <svg
+                class="demo"
+                data-demo="panto"
+                viewBox="0 0 240 190"
+                role="img"
+                aria-label="A pantograph copying a small circle at twice the size"
+              ></svg>
+              <p>
+                <b>Pantograph.</b> A parallelogram of bars. Lead the tracer round a small circle and the
+                pencil draws one twice the size.
+              </p>
+            </li>
+          </ul>
+        </section>
+
+        <section class="close" aria-labelledby="try">
+          <h2 id="try">Sketch the thing you're stuck on.</h2>
+          <a class="open" href="../">Open the sketchbook</a>
+        </section>
+      </main>
+
+      <footer>
+        <p>
+          The movements in the gallery are classics, several of them as Henry T. Brown drew them in
+          <i>Five Hundred and Seven Mechanical Movements</i> (New York, 1868). Screenshots are of the app
+          itself, unretouched.
+        </p>
+        <p>Set in Source Serif 4 (SIL Open Font License).</p>
+      </footer>
+    </div>
+
+    <script>
+      // The opening sketch: a six-bar drawn by hand, made into parts, pinned and driven. Geometry and
+      // motion are the same as the screenshot below it (crank 40, coupler 150, rocker 120, rod 120).
+      (() => {
+        const NS = 'http://www.w3.org/2000/svg';
+        const svg = document.getElementById('hero');
+        const steps = [...document.querySelectorAll('.steps li')];
+        const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const k = 1.45;
+        const X = (x) => 40 + (x - 20) * k;
+        const Y = (y) => (y - 220) * k;
+        const A = [60, 380];
+        const B = [200, 380];
+        const [CR, CO, RO, ROD, GY] = [40, 150, 120, 120, 280];
+        const el = (tag, attrs, parent = svg) => {
+          const e = document.createElementNS(NS, tag);
+          for (const [a, v] of Object.entries(attrs)) e.setAttribute(a, v);
+          parent.appendChild(e);
+          return e;
+        };
+
+        // Deterministic wobble, so each stroke looks drawn and stays the same on every loop.
+        let seed = 7;
+        const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5;
+        const hand = (len, amp = 2.1) => {
+          const n = Math.max(4, Math.round(len / 18));
+          const pts = [];
+          for (let i = 0; i <= n; i++)
+            pts.push([(len * i) / n + rnd() * 1.5, i === 0 || i === n ? 0 : rnd() * 2 * amp]);
+          let d = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+          for (let i = 1; i < pts.length; i++) {
+            const [x0, y0] = pts[i - 1];
+            const [x1, y1] = pts[i];
+            d += ` Q${x0.toFixed(1)} ${y0.toFixed(1)} ${((x0 + x1) / 2).toFixed(1)} ${((y0 + y1) / 2).toFixed(1)}`;
+          }
+          return d + ` L${pts[n][0].toFixed(1)} ${pts[n][1].toFixed(1)}`;
+        };
+
+        // Static: the frame (loose ink, the ground), the slider's guide (a Line-tool line).
+        const frame = el('path', {
+          d: hand((230 - 30) * k, 1),
+          transform: `translate(${X(30)} ${Y(394)})`,
+          fill: 'none',
+          stroke: '#1f1d1a',
+          'stroke-width': 3,
+          'stroke-linecap': 'round',
+        });
+        const guide = el('line', {
+          x1: X(240),
+          y1: Y(GY + 14),
+          x2: X(345),
+          y2: Y(GY + 14),
+          stroke: '#1f1d1a',
+          'stroke-width': 1.3,
+          opacity: 0,
+        });
+        const trace = el('path', {
+          d: '',
+          fill: 'none',
+          stroke: '#c8452c',
+          'stroke-width': 1.6,
+          opacity: 0.75,
+        });
+
+        // Moving links: drawn along +x in their own frame, placed by a transform each frame.
+        const link = (len) => {
+          const g = el('g', {});
+          const halo = el(
+            'path',
+            {
+              d: hand(len),
+              fill: 'none',
+              stroke: '#b9b1a0',
+              'stroke-width': 9,
+              'stroke-linecap': 'round',
+              opacity: 0,
+            },
+            g,
+          );
+          const p = el(
+            'path',
+            {
+              d: halo.getAttribute('d'),
+              fill: 'none',
+              stroke: '#1f1d1a',
+              'stroke-width': 3,
+              'stroke-linecap': 'round',
+            },
+            g,
+          );
+          return { g, p, halo, len };
+        };
+        const crank = link(CR * k);
+        const coupler = link(CO * k);
+        const rocker = link(RO * k);
+        const rod = link(ROD * k);
+        const block = el('g', { opacity: 0 });
+        el('circle', { r: 10, fill: 'none', stroke: '#1f1d1a', 'stroke-width': 2.4 }, block);
+        el(
+          'rect',
+          { x: -9, y: 11, width: 18, height: 10, fill: '#f8f6f0', stroke: '#1f1d1a', 'stroke-width': 1.4 },
+          block,
+        );
+
+        const pins = [];
+        const pin = (ground) => {
+          const g = el('g', { opacity: 0 });
+          if (ground) {
+            el('path', { d: 'M0 0 L-8 11 L8 11 Z', fill: 'none', stroke: '#1f1d1a', 'stroke-width': 1.3 }, g);
+            for (let i = -9; i <= 7; i += 4)
+              el('line', { x1: i, y1: 16, x2: i + 4, y2: 11, stroke: '#1f1d1a', 'stroke-width': 1.1 }, g);
+          }
+          el('circle', { r: 5.2, fill: '#f8f6f0', stroke: '#1f1d1a', 'stroke-width': 1.8 }, g);
+          pins.push(g);
+          return g;
+        };
+        const pA = pin(true);
+        const pC1 = pin(false);
+        const pC2 = pin(false);
+        const pB = pin(true);
+        const pS = pin(false);
+        const marker = el('circle', { r: 3.2, fill: '#c8452c', opacity: 0 });
+
+        // Kinematics, in the sketch's own units (y down): circle intersections, the upper branch.
+        const solve = (t) => {
+          const C1 = [A[0] + CR * Math.cos(t), A[1] - CR * Math.sin(t)];
+          const dx = B[0] - C1[0];
+          const dy = B[1] - C1[1];
+          const d = Math.hypot(dx, dy);
+          const a = (CO * CO - RO * RO + d * d) / (2 * d);
+          const h = Math.sqrt(Math.max(0, CO * CO - a * a));
+          const ux = dx / d;
+          const uy = dy / d;
+          const C2 = [C1[0] + a * ux + h * uy, C1[1] + a * uy - h * ux];
+          const S = [C2[0] + Math.sqrt(ROD * ROD - (GY - C2[1]) ** 2), GY];
+          return { C1, C2, S, P: [(C1[0] + C2[0]) / 2, (C1[1] + C2[1]) / 2] };
+        };
+        const place = (l, p, q) => {
+          const ang = (Math.atan2(Y(q[1]) - Y(p[1]), X(q[0]) - X(p[0])) * 180) / Math.PI;
+          const s = Math.hypot(X(q[0]) - X(p[0]), Y(q[1]) - Y(p[1])) / l.len;
+          l.g.setAttribute(
+            'transform',
+            `translate(${X(p[0]).toFixed(2)} ${Y(p[1]).toFixed(2)}) rotate(${ang.toFixed(3)}) scale(${s.toFixed(4)} 1)`,
+          );
+        };
+        const at = (g, p) =>
+          g.setAttribute('transform', `translate(${X(p[0]).toFixed(2)} ${Y(p[1]).toFixed(2)})`);
+        const pose = (t) => {
+          const s = solve(t);
+          place(crank, A, s.C1);
+          place(coupler, s.C1, s.C2);
+          place(rocker, B, s.C2);
+          place(rod, s.C2, s.S);
+          at(block, s.S);
+          at(pA, A);
+          at(pB, B);
+          at(pC1, s.C1);
+          at(pC2, s.C2);
+          at(pS, s.S);
+          at(marker, s.P);
+          return s;
+        };
+        const curve = (t0, t1) => {
+          let d = '';
+          for (let i = 0; i <= 120; i++) {
+            const { P } = solve(t0 + ((t1 - t0) * i) / 120);
+            d += `${i ? 'L' : 'M'}${X(P[0]).toFixed(1)} ${Y(P[1]).toFixed(1)}`;
+          }
+          return d;
+        };
+        const T0 = Math.PI / 2;
+        pose(T0);
+
+        // Stroke reveal: dash the path to its length and shrink the gap.
+        const drawn = [frame, crank.p, coupler.p, rocker.p, rod.p];
+        const lengths = drawn.map((p) => p.getTotalLength());
+        drawn.forEach((p, i) => p.setAttribute('stroke-dasharray', `${lengths[i]} ${lengths[i]}`));
+        const reveal = (i, f) =>
+          drawn[i].setAttribute('stroke-dashoffset', String(lengths[i] * (1 - Math.min(1, Math.max(0, f)))));
+        const clamp = (v) => Math.min(1, Math.max(0, v));
+        const setStep = (n) => steps.forEach((s, i) => s.classList.toggle('on', i === n));
+
+        if (reduce) {
+          drawn.forEach((_, i) => reveal(i, 1));
+          [...pins, block, marker].forEach((g) => g.setAttribute('opacity', 1));
+          guide.setAttribute('opacity', 1);
+          trace.setAttribute('d', curve(0, 2 * Math.PI));
+          pose(T0 + 1.2);
+          setStep(3);
+          return;
+        }
+
+        // Timeline (seconds): draw 0-4.5, parts 4.5-6.3, pins 6.3-7.8, drive 7.8-16, rest, loop.
+        const LOOP = 17.5;
+        let start = performance.now();
+        const frameAt = (now) => {
+          const t = ((now - start) / 1000) % LOOP;
+          drawn.forEach((_, i) => reveal(i, (t - i * 0.85) / 0.8));
+          guide.setAttribute('opacity', clamp((t - 3.6) / 0.5));
+          block.setAttribute('opacity', clamp((t - 4.0) / 0.4));
+          [crank, coupler, rocker, rod].forEach((l, i) => {
+            const u = t - 4.6 - i * 0.35;
+            l.halo.setAttribute('opacity', u > 0 && u < 0.9 ? 0.55 : 0);
+          });
+          pins.forEach((g, i) => g.setAttribute('opacity', clamp((t - 6.3 - i * 0.25) / 0.2)));
+          const drive = clamp((t - 7.8) / 8.2);
+          const ang = T0 + drive * drive * (3 - 2 * drive) * 3 * Math.PI;
+          marker.setAttribute('opacity', t > 7.8 ? 1 : 0);
+          trace.setAttribute('d', t > 7.8 ? curve(T0, ang) : '');
+          trace.setAttribute('opacity', t > LOOP - 0.8 ? clamp((LOOP - t) / 0.8) * 0.75 : 0.75);
+          pose(ang);
+          setStep(t < 4.5 ? 0 : t < 6.3 ? 1 : t < 7.8 ? 2 : 3);
+          requestAnimationFrame(frameAt);
+        };
+        requestAnimationFrame(frameAt);
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) start = performance.now();
+        });
+      })();
+
+      // The gallery: classic movements drawn in the same hand, moved by their textbook kinematics.
+      (() => {
+        const NS = 'http://www.w3.org/2000/svg';
+        const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const INK = '#1f1d1a';
+        const RED = '#c8452c';
+        const add = (parent, tag, attrs) => {
+          const e = document.createElementNS(NS, tag);
+          for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+          parent.appendChild(e);
+          return e;
+        };
+        let seed = 11;
+        const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5;
+        const hand = (len) => {
+          const n = Math.max(3, Math.round(len / 16));
+          const pts = [];
+          for (let i = 0; i <= n; i++) pts.push([(len * i) / n + rnd(), i === 0 || i === n ? 0 : rnd() * 3]);
+          let d = `M${pts[0][0].toFixed(1)} 0`;
+          for (let i = 1; i <= n; i++) {
+            const [x0, y0] = pts[i - 1];
+            const [x1, y1] = pts[i];
+            d += ` Q${x0.toFixed(1)} ${y0.toFixed(1)} ${((x0 + x1) / 2).toFixed(1)} ${((y0 + y1) / 2).toFixed(1)}`;
+          }
+          return d + ` L${pts[n][0].toFixed(1)} 0`;
+        };
+        const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const lerp = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+        const turn = (c, p, t) => {
+          const [dx, dy] = [p[0] - c[0], p[1] - c[1]];
+          return [c[0] + dx * Math.cos(t) - dy * Math.sin(t), c[1] + dx * Math.sin(t) + dy * Math.cos(t)];
+        };
+        const circleCut = (c1, r1, c2, r2, side) => {
+          const d = dist(c1, c2);
+          const a = (r1 * r1 - r2 * r2 + d * d) / (2 * d);
+          const h = Math.sqrt(Math.max(0, r1 * r1 - a * a));
+          const [ux, uy] = [(c2[0] - c1[0]) / d, (c2[1] - c1[1]) / d];
+          return [c1[0] + a * ux - side * h * uy, c1[1] + a * uy + side * h * ux];
+        };
+
+        // Each movement: rigid links as [from, to] per moment t, fixed ink, pins, ground pins, a traced point.
+        const DEMOS = {
+          quick: {
+            fixed: [],
+            pose(t) {
+              const O = [120, 172];
+              const C = [120, 105];
+              const P = [C[0] + 34 * Math.cos(t), C[1] - 34 * Math.sin(t)];
+              const u = [(P[0] - O[0]) / dist(O, P), (P[1] - O[1]) / dist(O, P)];
+              const L = [O[0] + 150 * u[0], O[1] + 150 * u[1]];
+              return { links: { crank: [C, P], lever: [O, L] }, pins: [P], ground: [O, C], trace: L };
+            },
+            speed: 1.1,
+          },
+          trammel: {
+            fixed: [
+              [
+                [30, 120],
+                [210, 120],
+              ],
+              [
+                [120, 20],
+                [120, 180],
+              ],
+            ],
+            pose(t) {
+              const L = 40;
+              const A = [120 + L * Math.cos(t), 120];
+              const B = [120, 120 - L * Math.sin(t)];
+              const P = lerp(A, B, 1.5);
+              return { links: { bar: [A, P] }, pins: [A, B], ground: [], trace: P };
+            },
+            speed: 0.8,
+          },
+          watt: {
+            fixed: [],
+            pose(t) {
+              const A = [30, 65];
+              const D = [210, 125];
+              const swing = 0.32 * Math.sin(t);
+              const B = turn(A, [120, 65], swing);
+              const C = circleCut(B, 60, D, 90, 1);
+              return {
+                links: { left: [A, B], link: [B, C], right: [D, C] },
+                pins: [B, C],
+                ground: [A, D],
+                trace: lerp(B, C, 0.5),
+              };
+            },
+            speed: 1.3,
+          },
+          yoke: {
+            fixed: [
+              [
+                [20, 168],
+                [228, 168],
+              ],
+            ],
+            pose(t) {
+              const C = [70, 105];
+              const P = [C[0] + 34 * Math.cos(t), C[1] - 34 * Math.sin(t)];
+              const x = P[0];
+              return {
+                links: {
+                  crank: [C, P],
+                  slot: [
+                    [x, 58],
+                    [x, 152],
+                  ],
+                  rod: [
+                    [x, 152],
+                    [x + 110, 152],
+                  ],
+                },
+                pins: [P],
+                ground: [C],
+                trace: null,
+              };
+            },
+            speed: 1.2,
+          },
+          tongs: {
+            fixed: [
+              [
+                [24, 30],
+                [24, 170],
+              ],
+            ],
+            pose(t) {
+              const half = 30;
+              const g = 10 + 15 * (0.5 - 0.5 * Math.cos(t)); // half the gap at the handle
+              const w = Math.sqrt(half * half - g * g);
+              const x0 = 24;
+              const cy = 100;
+              const links = {};
+              for (let k = 0; k < 3; k++) {
+                const xa = x0 + 2 * w * k;
+                links['u' + k] = [
+                  [xa, cy + g],
+                  [xa + 2 * w, cy - g],
+                ];
+                links['d' + k] = [
+                  [xa, cy - g],
+                  [xa + 2 * w, cy + g],
+                ];
+              }
+              const pins = [];
+              for (let k = 0; k < 3; k++) pins.push([x0 + 2 * w * k + w, cy]);
+              for (let k = 1; k < 3; k++) pins.push([x0 + 2 * w * k, cy - g], [x0 + 2 * w * k, cy + g]);
+              pins.push([x0, cy - g]);
+              return { links, pins, ground: [[x0, cy + g]], trace: [x0 + 6 * w, cy - g] };
+            },
+            speed: 1,
+          },
+          panto: {
+            fixed: [],
+            pose(t) {
+              const O = [36, 160];
+              const T = [92 + 16 * Math.cos(t), 120 + 16 * Math.sin(t)]; // the tracer goes round a circle
+              const P = [O[0] + 2 * (T[0] - O[0]), O[1] + 2 * (T[1] - O[1])];
+              const B = circleCut(O, 90, P, 90, -1);
+              const D = lerp(O, B, 0.5);
+              const E = lerp(B, P, 0.5);
+              return {
+                links: { ob: [O, B], bp: [B, P], dt: [D, T], te: [T, E] },
+                pins: [B, D, E, T],
+                ground: [O],
+                trace: P,
+                trace2: T,
+              };
+            },
+            speed: 0.9,
+          },
+        };
+
+        const groundMark = (g) => {
+          add(g, 'path', { d: 'M0 0 L-6 8 L6 8 Z', fill: 'none', stroke: INK, 'stroke-width': 1.1 });
+          for (let i = -7; i <= 5; i += 3)
+            add(g, 'line', { x1: i, y1: 12, x2: i + 3, y2: 8, stroke: INK, 'stroke-width': 0.9 });
+        };
+
+        for (const svg of document.querySelectorAll('svg.demo')) {
+          const def = DEMOS[svg.dataset.demo];
+          if (!def) continue;
+          for (const [a, b] of def.fixed)
+            add(svg, 'line', {
+              x1: a[0],
+              y1: a[1],
+              x2: b[0],
+              y2: b[1],
+              stroke: INK,
+              'stroke-width': 1.1,
+              opacity: 0.8,
+            });
+          const trace = add(svg, 'path', {
+            d: '',
+            fill: 'none',
+            stroke: RED,
+            'stroke-width': 1.3,
+            opacity: 0.8,
+          });
+          const trace2 = add(svg, 'path', {
+            d: '',
+            fill: 'none',
+            stroke: RED,
+            'stroke-width': 1,
+            opacity: 0.45,
+          });
+          const first = def.pose(0);
+          const links = {};
+          for (const [name, [a, b]] of Object.entries(first.links)) {
+            const len = dist(a, b);
+            const g = add(svg, 'g', {});
+            add(g, 'path', {
+              d: hand(len),
+              fill: 'none',
+              stroke: INK,
+              'stroke-width': 2.6,
+              'stroke-linecap': 'round',
+            });
+            links[name] = { g, len };
+          }
+          const grounds = first.ground.map((p) => {
+            const g = add(svg, 'g', { transform: `translate(${p[0]} ${p[1]})` });
+            groundMark(g);
+            add(g, 'circle', { r: 4, fill: '#f8f6f0', stroke: INK, 'stroke-width': 1.5 });
+            return g;
+          });
+          const pins = first.pins.map(() =>
+            add(svg, 'circle', { r: 3.6, fill: '#f8f6f0', stroke: INK, 'stroke-width': 1.5 }),
+          );
+          const dot = add(svg, 'circle', { r: 2.6, fill: RED });
+          const path = [];
+          const path2 = [];
+          const draw = (t) => {
+            const s = def.pose(t);
+            for (const [name, [a, b]] of Object.entries(s.links)) {
+              const l = links[name];
+              const ang = (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;
+              l.g.setAttribute(
+                'transform',
+                `translate(${a[0].toFixed(2)} ${a[1].toFixed(2)}) rotate(${ang.toFixed(2)}) scale(${(dist(a, b) / l.len).toFixed(4)} 1)`,
+              );
+            }
+            s.ground.forEach((p, i) => grounds[i].setAttribute('transform', `translate(${p[0]} ${p[1]})`));
+            s.pins.forEach((p, i) => {
+              pins[i].setAttribute('cx', p[0].toFixed(2));
+              pins[i].setAttribute('cy', p[1].toFixed(2));
+            });
+            if (s.trace) {
+              dot.setAttribute('cx', s.trace[0].toFixed(2));
+              dot.setAttribute('cy', s.trace[1].toFixed(2));
+            } else dot.setAttribute('opacity', 0);
+            return s;
+          };
+          // The full traced curve, drawn once, then followed by the moving point.
+          for (let i = 0; i <= 240; i++) {
+            const s = def.pose((2 * Math.PI * i) / 240);
+            if (s.trace) path.push(s.trace);
+            if (s.trace2) path2.push(s.trace2);
+          }
+          const d = (pts) =>
+            pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('');
+          trace.setAttribute('d', d(path));
+          trace2.setAttribute('d', d(path2));
+          draw(0.9);
+          if (reduce) continue;
+          let visible = false;
+          new IntersectionObserver(([e]) => (visible = e.isIntersecting)).observe(svg);
+          const start = performance.now();
+          const tick = (now) => {
+            if (visible) draw(((now - start) / 1000) * def.speed + 0.9);
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }
+      })();
+    </script>
+  </body>
+</html>

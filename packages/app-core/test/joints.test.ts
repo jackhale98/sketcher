@@ -609,3 +609,23 @@ describe('select tool double tap', () => {
     expect([...ctx.selection]).toEqual(ids);
   });
 });
+
+describe('three links meeting at one point (owner feedback: hand-drawn six-bar)', () => {
+  it('one pin tap joins all three; a neighbouring joint is not swept in', () => {
+    const coupler = seg(0, 0, 0.04, 0.02);
+    const rocker = seg(0.0401, 0.0202, 0.04, -0.02);
+    const rod = seg(0.0399, 0.0198, 0.08, 0.02);
+    const other = seg(0.06, 0.02, 0.08, 0.05); // its end is 20 mm away
+    const { d, ids } = parts([coupler, rocker, rod, other]);
+    const ctx = fakeCtx(d);
+    new JointTool('pin').up(ctx, at(0.04, 0.02), 'up');
+    expect(ctx.commits.map((c) => c.label)).toEqual(['Add pin (3 parts)']);
+    const js = ctx.doc.model.joints;
+    expect(js).toHaveLength(2);
+    const joined = new Set(js.flatMap((j) => [j.bodyA, j.bodyB]));
+    expect(joined).toEqual(new Set(ids.slice(0, 3)));
+    expectValid(ctx.doc);
+    // The real solver sees one compound pin: three links, two pin joints.
+    expect(buildSolverModel(ctx.doc).model.joints).toHaveLength(2);
+  });
+});
