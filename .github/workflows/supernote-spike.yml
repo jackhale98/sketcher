@@ -47,4 +47,12 @@ jobs:
           gh release view supernote-spike >/dev/null 2>&1 || gh release create supernote-spike \
             --prerelease --target "$GITHUB_SHA" --title "Supernote spike (not a release)" \
             --notes "Throwaway test build of the Supernote wrapper (ADR-010). See spikes/supernote-wrapper/README.md."
-          gh release upload supernote-spike spikes/supernote-wrapper/build/sketcher-supernote-spike.apk --clobber
+          # Each build also under its own name, so a browser never offers the copy it already has.
+          numbered="sketcher-supernote-spike-$GITHUB_RUN_NUMBER.apk"
+          cp spikes/supernote-wrapper/build/sketcher-supernote-spike.apk "$numbered"
+          for old in $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/supernote-spike" \
+              --jq '.assets[] | select(.name | test("^sketcher-supernote-spike-[0-9]+\\.apk$")) | .id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$old"
+          done
+          gh release upload supernote-spike spikes/supernote-wrapper/build/sketcher-supernote-spike.apk "$numbered" --clobber
+          gh release edit supernote-spike --notes "Latest build: $numbered (build $GITHUB_RUN_NUMBER, $(date -u +%F\ %H:%M) UTC). Throwaway test build of the Supernote wrapper (ADR-010); see spikes/supernote-wrapper/README.md."
