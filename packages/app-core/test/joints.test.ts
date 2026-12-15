@@ -1,0 +1,223 @@
+import { describe, expect, it } from 'vitest';
+import type { Joint, Primitive, ProjectDocument } from '@mechsketch/schema';
+import { bodyById, makePartCommand } from '../src/bodies.ts';
+import { applyCommand } from '../src/commands.ts';
+import { bodyPointToWorld, type Point } from '../src/coords.ts';
+import { ulid } from '../src/ids.ts';
+import {
+  gearJointCommand,
+  groundPartCommand,
+  JointError,
+  pinJointCommand,
+  sliderJointCommand,
+  slotJointCommand,
+} from '../src/joints.ts';
+import { buildSolverModel } from '../src/mechanism.ts';
+import { JointTool } from '../src/tools.ts';
+import { at, docWith, expectValid, fakeCtx, nextPointer, seg } from './helpers.ts';
+
+const circle = (x: number, y: number, r: number): Primitive => ({
+  kind: 'circle',
+  id: ulid(),
+  center: { x, y },
+  radius: r,
+});
+
+/** Group each primitive into its own part; returns the doc and part ids in order. */
+function parts(prims: Primitive[], loose: Primitive[] = []): { d: ProjectDocument; ids: string[] } {
+  let d = docWith([], [...prims, ...loose]);
+  const ids: string[] = [];
+  for (const p of prims) {
+    const P = makePartCommand(d, [p.id])!;
+    d = applyCommand(d, P.command).doc;
+    ids.push(P.bodyId);
+  }
+  return { d, ids };
+}
+
+const pt = (d: ProjectDocument, bodyId: string, pointId: string): Point => {
+  const b = bodyById(d, bodyId)!;
+  const r = b.referencePoints.find((x) => x.id === pointId)!;
+  return bodyPointToWorld(b.pose, r.x, r.y);
+};
+const near = (a: Point, b: Point, tol = 1e-12) => expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeLessThan(tol);
+const added = (before: ProjectDocument, after: ProjectDocument): Joint[] =>
+  after.model.joints.filter((j) => !before.model.joints.some((x) => x.id === j.id));
+
+describe('pin and weld', () => {
+  it('pins two links at their shared end; both points are the same world point (assembled)', () => {
+    const { d, ids } = parts([seg(0, 0, 0.03, 0.01), seg(0.03, 0.01, 0.09, 0.03)]);
+    const r = pinJointCommand(d, { kind: 'revolute', a: ids[0]!, b: ids[1]!, at: { x: 0.03, y: 0.01 } });
+    const d2 = applyCommand(d, r.command).doc;
+    expectValid(d2);
+    const j = added(d, d2)[0]!;
+    expect(j).toMatchObject({ kind: 'revolute', purpose: 'mechanism', id: r.jointId });
+    if (j.kind !== 'revolute') throw new Error();
+    near(pt(d2, j.bodyA, j.pointA), { x: 0.03, y: 0.01 });
+    near(pt(d2, j.bodyB, j.pointB), { x: 0.03, y: 0.01 });
+  });
+
+  it('a weld keeps the current relative angle; fix to ground welds at the pivot and only once', () => {
+    const { d: d0, ids } = parts([seg(0, 0, 0.03, 0), seg(0.03, 0, 0.05, 0.02)]);
+    const b = bodyById(d0, ids[1]!)!;
+    const d = applyCommand(d0, {
+      type: 'replace',
+      items: { bodies: [{ ...b, pose: { ...b.pose, theta: 0.4 } }] },
+    }).doc;
+    const w = applyCommand(
+      d,
+      pinJointCommand(d, { kind: 'fixed', a: ids[0]!, b: ids[1]!, at: { x: 0.03, y: 0 } }).command,
+    ).doc;
+    expect(added(d, w)[0]).toMatchObject({ kind: 'fixed', relativeAngle: 0.4 });
+    const g = applyCommand(d, groundPartCommand(d, ids[0]!).command).doc;
+    expectValid(g);
+    expect(added(d, g)[0]).toMatchObject({ kind: 'fixed', bodyA: d.model.groundBodyId, bodyB: ids[0] });
+    expect(() => groundPartCommand(g, ids[0]!)).toThrow(/already fixed/);
+    expect(() =>
+      pinJointCommand(d, { kind: 'revolute', a: ids[0]!, b: ids[0]!, at: { x: 0, y: 0 } }),
+    ).toThrow(JointError);
+  });
+});
+
+describe('slider and pin in slot', () => {
+  it('slider: the joint point is the pivot projected onto the guide; axis along the guide', () => {
+    const guide = seg(0, 0, 0.1, 0.05); // loose: ground
+    const { d, ids } = parts([circle(0.04, 0.03, 0.005)], [guide]);
+    const r = sliderJointCommand(d, { slider: ids[0]!, guideId: guide.id });
+    const d2 = applyCommand(d, r.command).doc;
+    expectValid(d2);
+    const j = added(d, d2)[0]!;
+    if (j.kind !== 'prismatic') throw new Error();
+    expect(j.bodyA).toBe(d.model.groundBodyId);
+    expect(j.axisAngle).toBeCloseTo(Math.atan2(0.05, 0.1), 15);
+    const pa = pt(d2, j.bodyA, j.pointA);
+    near(pa, pt(d2, j.bodyB, j.pointB));
+    // On the guide line, at the foot of the perpendicular from the circle centre.
+    expect(Math.abs(pa.y - pa.x * 0.5)).toBeLessThan(1e-15);
+    expect((0.04 - pa.x) * 0.1 + (0.03 - pa.y) * 0.05).toBeCloseTo(0, 15);
+  });
+
+  it('pin in slot: the pin sits on the slot line; slot ends are reference points; off the ends is refused', () => {
+    const slotLine = seg(0, 0.02, 0.06, 0.02);
+    const { d, ids } = parts([seg(0.03, 0.021, 0.03, 0.05), slotLine]);
+    const r = slotJointCommand(d, { pinBody: ids[0]!, at: { x: 0.03, y: 0.021 }, slotId: slotLine.id });
+    const d2 = applyCommand(d, r.command).doc;
+    expectValid(d2);
+    const j = added(d, d2)[0]!;
+    if (j.kind !== 'pinInSlot') throw new Error();
+    expect(j.bodyA).toBe(ids[1]);
+    near(pt(d2, j.bodyB, j.pin), { x: 0.03, y: 0.02 });
+    near(pt(d2, j.bodyA, j.slotStart), { x: 0, y: 0.02 });
+    near(pt(d2, j.bodyA, j.slotEnd), { x: 0.06, y: 0.02 });
+    expect(() =>
+      slotJointCommand(d, { pinBody: ids[0]!, at: { x: 0.08, y: 0.02 }, slotId: slotLine.id }),
+    ).toThrow(/between its ends/);
+    expect(() =>
+      slotJointCommand(d, { pinBody: ids[1]!, at: { x: 0.03, y: 0.02 }, slotId: slotLine.id }),
+    ).toThrow(JointError);
+  });
+});
+
+describe('gears', () => {
+  it('touching pitch circles mesh externally; unpinned gears are pinned to ground at their centres', () => {
+    const { d, ids } = parts([circle(0, 0, 0.02), circle(0.05, 0, 0.03)]);
+    const d2 = applyCommand(
+      d,
+      gearJointCommand(d, { circleA: d.sketch.primitives[0]!.id, circleB: d.sketch.primitives[1]!.id })
+        .command,
+    ).doc;
+    expectValid(d2);
+    const js = added(d, d2);
+    expect(js.map((j) => j.kind)).toEqual(['revolute', 'revolute', 'gear']);
+    expect(js[2]).toMatchObject({
+      mesh: 'external',
+      radiusA: 0.02,
+      radiusB: 0.03,
+      bodyA: ids[0],
+      bodyB: ids[1],
+    });
+    const rev = js[1]!;
+    if (rev.kind !== 'revolute') throw new Error();
+    near(pt(d2, rev.bodyB, rev.pointB), { x: 0.05, y: 0 });
+    // The solver model accepts it (gear bodies pinned to ground).
+    expect(buildSolverModel(d2).issues).toEqual([]);
+  });
+
+  it('one circle inside the other meshes internally; circles that do not touch are refused with distances', () => {
+    const { d } = parts([circle(0, 0, 0.05), circle(0.03, 0, 0.02)]);
+    const [a, b] = d.sketch.primitives;
+    expect(
+      applyCommand(d, gearJointCommand(d, { circleA: a!.id, circleB: b!.id }).command).doc.model.joints.at(
+        -1,
+      ),
+    ).toMatchObject({ mesh: 'internal' });
+    const { d: far } = parts([circle(0, 0, 0.02), circle(0.08, 0, 0.03)]);
+    expect(() =>
+      gearJointCommand(far, { circleA: far.sketch.primitives[0]!.id, circleB: far.sketch.primitives[1]!.id }),
+    ).toThrow(/do not touch \(centres 80\.0 mm apart; they need 50\.0 mm/);
+    const loose = docWith([], [circle(0, 0, 0.02), circle(0.05, 0, 0.03)]);
+    expect(() =>
+      gearJointCommand(loose, {
+        circleA: loose.sketch.primitives[0]!.id,
+        circleB: loose.sketch.primitives[1]!.id,
+      }),
+    ).toThrow(/own part/);
+  });
+});
+
+describe('Joint tool', () => {
+  it('pin mode: one tap where two links meet pins them; a tap on one part pins it to ground', () => {
+    const { d, ids } = parts([seg(0, 0, 0.03, 0.01), seg(0.03, 0.01, 0.09, 0.03)]);
+    const ctx = fakeCtx(d);
+    const t = new JointTool('pin');
+    t.up(ctx, at(0.0301, 0.0101), 'up'); // snaps to the shared end
+    nextPointer();
+    t.up(ctx, at(0, 0), 'up');
+    expect(ctx.commits.map((c) => c.label)).toEqual(['Add pin', 'Add pin']);
+    const js = ctx.doc.model.joints;
+    expect(new Set([js[0]!.bodyA, js[0]!.bodyB])).toEqual(new Set(ids));
+    expect(js[1]).toMatchObject({ bodyA: d.model.groundBodyId, bodyB: ids[0] });
+    expectValid(ctx.doc);
+  });
+
+  it('slider mode: part then line; a wrong second tap explains and starts again', () => {
+    const guide = seg(0, 0, 0.1, 0);
+    const { d, ids } = parts([circle(0.04, 0.01, 0.005)], [guide]);
+    const ctx = fakeCtx(d);
+    const t = new JointTool('slider');
+    t.up(ctx, at(0.045, 0.01), 'up');
+    expect(t.prompt).toMatch(/straight line it slides along/);
+    nextPointer();
+    t.up(ctx, at(0.04, 0.0151), 'up'); // the circle itself, not a line
+    expect(t.prompt).toMatch(/straight line/);
+    expect(ctx.commits).toHaveLength(0);
+    nextPointer();
+    t.up(ctx, at(0.045, 0.01), 'up');
+    nextPointer();
+    t.up(ctx, at(0.07, 0), 'up');
+    expect(ctx.commits.map((c) => c.label)).toEqual(['Add slider']);
+    expect(ctx.doc.model.joints[0]).toMatchObject({ kind: 'prismatic', bodyB: ids[0] });
+  });
+
+  it('a tap on loose ink only asks for a part', () => {
+    const d = docWith([], [seg(0, 0, 0.1, 0)]);
+    const ctx = fakeCtx(d);
+    const t = new JointTool('pin');
+    t.up(ctx, at(0.05, 0), 'up');
+    expect(ctx.commits).toHaveLength(0);
+    expect(t.prompt).toMatch(/Tap on a part/);
+  });
+});
+
+describe('what a joint tap touches', () => {
+  it('a circle counts at its centre, so a rod end pinned at a wheel centre joins rod and wheel', () => {
+    const rod = seg(0, 0, 0.05, 0);
+    const wheel = circle(0.05, 0, 0.01);
+    const { d, ids } = parts([rod, wheel]);
+    const ctx = fakeCtx(d);
+    const t = new JointTool('pin');
+    t.up(ctx, at(0.05, 0), 'up');
+    const j = ctx.doc.model.joints[0]!;
+    expect(new Set([j.bodyA, j.bodyB])).toEqual(new Set(ids));
+  });
+});

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { MEASURE_MODES } from '@mechsketch/app-core';
+  import { JOINT_MODES, MEASURE_MODES } from '@mechsketch/app-core';
   import type { Editor } from '../editor.svelte.ts';
 
   let { editor }: { editor: Editor } = $props();
@@ -14,6 +14,20 @@
         class:on={editor.measureMode === m.mode}
         onclick={() => editor.setMeasureMode(m.mode)}
         data-measure-mode={m.mode}
+      >
+        {m.label}
+      </button>
+    {/each}
+  </div>
+{:else if editor.toolName === 'joint'}
+  <div class="opts" role="radiogroup" aria-label="Kind of joint">
+    {#each JOINT_MODES as m (m.mode)}
+      <button
+        role="radio"
+        aria-checked={editor.jointMode === m.mode}
+        class:on={editor.jointMode === m.mode}
+        onclick={() => editor.setJointMode(m.mode)}
+        data-joint-mode={m.mode}
       >
         {m.label}
       </button>

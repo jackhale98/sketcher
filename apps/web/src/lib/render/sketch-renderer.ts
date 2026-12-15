@@ -161,6 +161,144 @@ function drawGrid(ctx: CanvasRenderingContext2D, v: ViewTransform, dpr: number, 
 }
 
 /**
+ * Mechanism joint symbols at the displayed poses (study and drag poses included): pin ring, weld
+ * square, slider block on its axis, slot or path pin, gear mesh mark; a ground symbol where a
+ * joint ties a part to the ground. Sweep joints are temporary and not drawn.
+ */
+function drawJoints(
+  ctx: CanvasRenderingContext2D,
+  doc: ProjectDocument,
+  scr: (p: Point) => Point,
+  pal: Palette,
+): void {
+  const ground = doc.model.groundBodyId;
+  const bodies = new Map(doc.model.bodies.map((b) => [b.id, b]));
+  const world = (bodyId: string, pointId: string): Point | null => {
+    const b = bodies.get(bodyId);
+    const r = b?.referencePoints.find((x) => x.id === pointId);
+    return b && r ? bodyPointToWorld(b.pose, r.x, r.y) : null;
+  };
+  const groundMark = (q: Point) => {
+    ctx.beginPath();
+    ctx.moveTo(q.x, q.y + 6);
+    ctx.lineTo(q.x - 7, q.y + 14);
+    ctx.lineTo(q.x + 7, q.y + 14);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(q.x - 10, q.y + 14);
+    ctx.lineTo(q.x + 10, q.y + 14);
+    for (let k = -8; k <= 8; k += 4) {
+      ctx.moveTo(q.x + k, q.y + 14);
+      ctx.lineTo(q.x + k - 4, q.y + 19);
+    }
+    ctx.stroke();
+  };
+  const ring = (q: Point, r: number) => {
+    ctx.beginPath();
+    ctx.arc(q.x, q.y, r, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
+  };
+  ctx.save();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = pal.ink;
+  ctx.fillStyle = pal.paper;
+  const axles = new Map<string, Point>();
+  for (const j of doc.model.joints) {
+    if (j.purpose !== 'mechanism') continue;
+    const grounded = j.bodyA === ground || j.bodyB === ground;
+    switch (j.kind) {
+      case 'revolute':
+      case 'fixed': {
+        const w = world(j.bodyB, j.pointB);
+        if (!w) break;
+        const q = scr(w);
+        if (grounded) {
+          groundMark(q);
+          if (j.kind === 'revolute') axles.set(j.bodyA === ground ? j.bodyB : j.bodyA, w);
+        }
+        if (j.kind === 'revolute') ring(q, 5);
+        else {
+          ctx.fillStyle = pal.ink;
+          ctx.fillRect(q.x - 4, q.y - 4, 8, 8);
+          ctx.fillStyle = pal.paper;
+        }
+        break;
+      }
+      case 'prismatic': {
+        const w = world(j.bodyB, j.pointB);
+        const a = bodies.get(j.bodyA);
+        if (!w || !a) break;
+        const q = scr(w);
+        const ang = -(a.pose.theta + j.axisAngle); // screen y points down
+        ctx.save();
+        ctx.translate(q.x, q.y);
+        ctx.rotate(ang);
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = pal.dim;
+        ctx.beginPath();
+        ctx.moveTo(-40, 0);
+        ctx.lineTo(40, 0);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = pal.ink;
+        ctx.fillRect(-9, -5, 18, 10);
+        ctx.strokeRect(-9, -5, 18, 10);
+        ctx.restore();
+        if (grounded) groundMark({ x: q.x, y: q.y + 2 });
+        break;
+      }
+      case 'pinInSlot':
+      case 'pinOnPath': {
+        const w = world(j.bodyB, j.pin);
+        if (!w) break;
+        const q = scr(w);
+        ring(q, 4);
+        ctx.fillStyle = pal.ink;
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, 1.5, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.fillStyle = pal.paper;
+        break;
+      }
+      case 'gear':
+        break;
+    }
+  }
+  // Gear mesh marks: where the pitch circles touch, between the two axles.
+  for (const j of doc.model.joints) {
+    if (j.kind !== 'gear' || j.purpose !== 'mechanism') continue;
+    const ca = axles.get(j.bodyA);
+    const cb = axles.get(j.bodyB);
+    if (!ca || !cb) continue;
+    const d = Math.hypot(cb.x - ca.x, cb.y - ca.y);
+    if (!(d > 0)) continue;
+    const [big, small, rBig] = j.radiusA >= j.radiusB ? [ca, cb, j.radiusA] : [cb, ca, j.radiusB];
+    const u = { x: (small.x - big.x) / d, y: (small.y - big.y) / d };
+    const contact =
+      j.mesh === 'external'
+        ? {
+            x: ca.x + ((cb.x - ca.x) * j.radiusA) / (j.radiusA + j.radiusB),
+            y: ca.y + ((cb.y - ca.y) * j.radiusA) / (j.radiusA + j.radiusB),
+          }
+        : { x: big.x + u.x * rBig, y: big.y + u.y * rBig };
+    const q = scr(contact);
+    const qa = scr(ca);
+    const qb = scr(cb);
+    const n = Math.hypot(qb.x - qa.x, qb.y - qa.y) || 1;
+    const t = { x: -(qb.y - qa.y) / n, y: (qb.x - qa.x) / n };
+    ctx.beginPath();
+    for (const k of [-6, 0, 6]) {
+      ctx.moveTo(q.x + t.x * k - ((qb.x - qa.x) / n) * 4, q.y + t.y * k - ((qb.y - qa.y) / n) * 4);
+      ctx.lineTo(q.x + t.x * k + ((qb.x - qa.x) / n) * 4, q.y + t.y * k + ((qb.y - qa.y) / n) * 4);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
  * A path sweep's path (ADR-013): highlighted, with its start, its direction and where the pin is
  * at the current sample. Nothing is drawn for other studies or when the path cannot be built.
  */
@@ -448,6 +586,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
     ctx.setLineDash([]);
   }
 
+  drawJoints(ctx, display, scr, pal);
   if (st) drawStudyPath(ctx, s.doc, display, st, scr, pal);
 
   // Selected parts: dashed bounds.

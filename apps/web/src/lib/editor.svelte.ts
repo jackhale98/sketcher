@@ -24,6 +24,8 @@ import {
   InputRouter,
   makePartCommand,
   MeasureTool,
+  JointTool,
+  groundPartCommand,
   newUnderlay,
   panBy,
   partPivot,
@@ -52,6 +54,7 @@ import {
   type Evaluated,
   type FingerMode,
   type MeasureMode,
+  type JointMode,
   type NewDocumentOptions,
   type Point,
   type PointerSample,
@@ -102,6 +105,7 @@ export const TOOL_HINTS: Record<ToolName, string> = {
   arc: 'Drag from the centre to the start point',
   erase: 'Drag over ink or geometry to erase',
   measure: 'Tap points to pin a measurement',
+  joint: 'Tap where parts join',
   calibrate: 'Tap a line or stroke of known length, or draw one',
   pick: 'Tap a point',
 };
@@ -141,6 +145,7 @@ export class Editor {
   });
   toolName = $state<ToolName>('pen');
   measureMode = $state<MeasureMode>('distance');
+  jointMode = $state<JointMode>('pin');
   selection = $state.raw<ReadonlySet<string>>(EMPTY);
   /** Bumped whenever the tool preview changes, to redraw the overlay. */
   overlayTick = $state(0);
@@ -333,7 +338,15 @@ export class Editor {
 
   setTool(name: ToolName): void {
     if (name === 'pick') return;
-    this.useTool(name === 'measure' ? new MeasureTool(this.measureMode) : createTool(name));
+    // The Joint tool works on taps, not the selection; an open inspector would hide the parts.
+    if (name === 'joint') this.selection = EMPTY;
+    this.useTool(
+      name === 'measure'
+        ? new MeasureTool(this.measureMode)
+        : name === 'joint'
+          ? new JointTool(this.jointMode)
+          : createTool(name),
+    );
   }
 
   private useTool(t: Tool): void {
@@ -346,6 +359,30 @@ export class Editor {
     this.posePreview = null;
     this.underlayPreview = null;
     this.syncTool();
+  }
+
+  setJointMode(mode: JointMode): void {
+    this.jointMode = mode;
+    if (this.tool instanceof JointTool) {
+      this.tool.setMode(mode);
+      this.syncTool();
+    } else this.setTool('joint');
+  }
+
+  /** Fix a part to the ground where it is (a weld at its pivot). */
+  groundPart(bodyId: string): void {
+    try {
+      const { command } = groundPartCommand(this.doc, bodyId);
+      this.execute(command, 'Fix to ground');
+    } catch (e) {
+      this.notice = describeError(e);
+    }
+  }
+
+  /** Delete a mechanism joint (and any driver on it, with its studies). */
+  deleteJoint(jointId: string): void {
+    const ids = deletionClosure(this.doc, [jointId]);
+    this.execute({ type: 'remove', ids: [...ids] }, 'Delete joint');
   }
 
   setMeasureMode(mode: MeasureMode): void {

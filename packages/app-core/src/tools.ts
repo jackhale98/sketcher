@@ -18,18 +18,36 @@ import type {
 import { bodyById, deletionClosure, rotatePoseAbout, partBox, worldToLocal } from './bodies.ts';
 import { DEFAULT_STROKE_TOLERANCE, defaultMeasurementName, evaluateMeasurement } from './measure.ts';
 import { underlayAt } from './underlay.ts';
+import {
+  gearJointCommand,
+  JOINT_MODES,
+  JointError,
+  bodyOfGeometry,
+  pinJointCommand,
+  sliderJointCommand,
+  slotJointCommand,
+  type JointMode,
+  type JointResult,
+} from './joints.ts';
 import { StrokeBuilder, strokeChord } from '@mechsketch/sketch';
 import type { Command } from './commands.ts';
 import { pxPerMetre, type Point, type ViewTransform } from './coords.ts';
-import { dist } from './geometry.ts';
+import { dist, inflate } from './geometry.ts';
 import { ulid } from './ids.ts';
 import type { PointerKind, PointerSample, UpReason } from './input.ts';
 import { freehandReadout, lineReadout, type Readout } from './readout.ts';
 import { snapAngle, snapLineEnd, snapPoint, snapRadius, type SnapSettings } from './snapping.ts';
-import { entitiesInside, hitAll, hitTest, type SceneIndex, type SnapTarget } from './spatial.ts';
+import {
+  distanceToEntity,
+  entitiesInside,
+  hitAll,
+  hitTest,
+  type SceneIndex,
+  type SnapTarget,
+} from './spatial.ts';
 
 export type ToolName =
-  'select' | 'pen' | 'line' | 'circle' | 'arc' | 'erase' | 'measure' | 'calibrate' | 'pick';
+  'select' | 'pen' | 'line' | 'circle' | 'arc' | 'erase' | 'measure' | 'joint' | 'calibrate' | 'pick';
 
 /** A pointer sample with its world position. */
 export interface WorldSample extends PointerSample {
@@ -952,6 +970,149 @@ export class MeasureTool extends BaseTool {
   }
 }
 
+/**
+ * Parts whose geometry passes within `tol` of `p`, nearest first; loose geometry counts as the
+ * ground. Used to decide what a joint tap connects.
+ */
+export function bodiesAt(ctx: Pick<ToolContext, 'doc' | 'index'>, p: Point, tol: number): string[] {
+  // Near the outline, or at the centre of a circle or arc (a wheel is pinned at its centre).
+  const hits: { id: string; d: number }[] = [];
+  for (const id of ctx.index.query(inflate({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol))) {
+    const e = ctx.index.entity(id)!;
+    let d = distanceToEntity(e, p);
+    if (e.kind === 'primitive' && (e.value.kind === 'circle' || e.value.kind === 'arc'))
+      d = Math.min(d, Math.hypot(e.value.center.x - p.x, e.value.center.y - p.y));
+    if (d <= tol) hits.push({ id, d });
+  }
+  hits.sort((a, b) => a.d - b.d);
+  const out: string[] = [];
+  for (const h of hits) {
+    const owner = ctx.index.owner(h.id) ?? ctx.doc.model.groundBodyId;
+    if (!out.includes(owner)) out.push(owner);
+  }
+  return out;
+}
+
+/**
+ * Joints between parts (plan §5.4). Pin and weld: one tap where the parts meet (one part alone
+ * is joined to the ground). Slider: the part, then the line it slides along. Pin in slot: the
+ * pin point, then the slot line. Gears: the two pitch circles. Joints are created assembled.
+ */
+export class JointTool extends BaseTool {
+  readonly name = 'joint';
+  override readonly wantsTap = true;
+  private picks: { at: Point; body?: string; prim?: string }[] = [];
+
+  constructor(public mode: JointMode = 'pin') {
+    super();
+    this.prompt = this.steps()[0]!;
+  }
+
+  private steps(): string[] {
+    return JOINT_MODES.find((m) => m.mode === this.mode)!.steps;
+  }
+
+  setMode(mode: JointMode): void {
+    this.mode = mode;
+    this.reset();
+  }
+
+  down(): void {}
+  move(): void {}
+
+  override hover(ctx: ToolContext, p: WorldSample): void {
+    this.snap =
+      this.mode === 'pin' || this.mode === 'weld' || (this.mode === 'slot' && this.picks.length === 0)
+        ? (snapPoint(wp(p), ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view)).target ?? null)
+        : null;
+  }
+
+  up(ctx: ToolContext, p: WorldSample | null, reason: UpReason): void {
+    if (!p || reason !== 'up') return;
+    const tol = 12 * mpp(ctx.view);
+    const ground = ctx.doc.model.groundBodyId;
+    const fail = (msg: string) => {
+      this.picks = [];
+      this.preview = null;
+      this.prompt = msg;
+    };
+    try {
+      let result: JointResult | null = null;
+      let label = '';
+      switch (this.mode) {
+        case 'pin':
+        case 'weld': {
+          const at = snapPoint(wp(p), ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view)).point;
+          const bodies = bodiesAt(ctx, at, tol);
+          const parts = bodies.filter((b) => b !== ground);
+          if (!parts.length) return fail('Tap on a part (group ink into a part first with Make part).');
+          const [a, b] = parts.length >= 2 ? [parts[0]!, parts[1]!] : [ground, parts[0]!];
+          result = pinJointCommand(ctx.doc, { kind: this.mode === 'pin' ? 'revolute' : 'fixed', a, b, at });
+          label = this.mode === 'pin' ? 'Add pin' : 'Add weld';
+          break;
+        }
+        case 'slider':
+        case 'slot': {
+          if (this.picks.length === 0) {
+            const at =
+              this.mode === 'slot'
+                ? snapPoint(wp(p), ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view)).point
+                : wp(p);
+            const part = bodiesAt(ctx, at, tol).find((b) => b !== ground);
+            if (!part) return fail('Tap on a part (group ink into a part first with Make part).');
+            this.picks = [{ at, body: part }];
+            this.preview = { kind: 'picks', points: [at], lines: [] };
+            this.prompt = this.steps()[1]!;
+            return;
+          }
+          const first = this.picks[0]!;
+          const hit = hitTest(ctx.index, wp(p), tol);
+          const prim = hit ? ctx.doc.sketch.primitives.find((x) => x.id === hit) : undefined;
+          if (prim?.kind !== 'segment')
+            return fail('Tap a straight line made with the Line tool. Start again.');
+          if (bodyOfGeometry(ctx.doc, prim) === first.body)
+            return fail(
+              'The line must be on the ground or on another part, not on the moving part. Start again.',
+            );
+          result =
+            this.mode === 'slider'
+              ? sliderJointCommand(ctx.doc, { slider: first.body!, guideId: prim.id })
+              : slotJointCommand(ctx.doc, { pinBody: first.body!, at: first.at, slotId: prim.id });
+          label = this.mode === 'slider' ? 'Add slider' : 'Add pin in slot';
+          break;
+        }
+        case 'gear': {
+          const hit = hitTest(ctx.index, wp(p), tol);
+          const prim = hit ? ctx.doc.sketch.primitives.find((x) => x.id === hit) : undefined;
+          if (prim?.kind !== 'circle') return fail("Tap a gear's pitch circle (drawn with the Circle tool).");
+          if (this.picks.length === 0) {
+            this.picks = [{ at: wp(p), prim: prim.id }];
+            this.preview = { kind: 'picks', points: [wp(p)], lines: [] };
+            this.prompt = this.steps()[1]!;
+            return;
+          }
+          result = gearJointCommand(ctx.doc, { circleA: this.picks[0]!.prim!, circleB: prim.id });
+          label = 'Add gears';
+          break;
+        }
+      }
+      this.picks = [];
+      this.preview = null;
+      this.prompt = this.steps()[0]!;
+      if (result) ctx.commit(result.command, label);
+    } catch (e) {
+      if (e instanceof JointError) return fail(e.message);
+      throw e;
+    }
+  }
+
+  protected override reset(): void {
+    super.reset();
+    this.picks = [];
+    this.prompt = this.steps()[0]!;
+  }
+}
+
 /** Pick one or more points (snapped), then hand them to a callback (underlay calibration, sweep centre). */
 export class PickTool extends BaseTool {
   readonly name = 'pick';
@@ -1009,6 +1170,8 @@ export function createTool(name: ToolName): Tool {
       return new CalibrateTool();
     case 'measure':
       return new MeasureTool();
+    case 'joint':
+      return new JointTool();
     case 'pick':
       throw new Error('pick tools are created with new PickTool(steps, done)');
   }

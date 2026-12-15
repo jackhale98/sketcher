@@ -30,6 +30,7 @@
     { name: 'circle', label: 'Circle', key: 'C' },
     { name: 'arc', label: 'Arc', key: 'A' },
     { name: 'erase', label: 'Erase', key: 'E' },
+    { name: 'joint', label: 'Joint', key: 'J' },
   ];
 
   const m = $derived(editor.menu);
@@ -54,6 +55,7 @@
           items: [
             { label: 'Sweep…', run: () => onsweep(t.id) },
             { label: 'Set pivot', run: () => editor.pickPivot(t.id) },
+            { label: 'Fix to ground', run: () => editor.groundPart(t.id) },
             { label: 'Ungroup', run: () => editor.dissolvePart(t.id) },
             { label: 'Delete part', danger: true, run: () => editor.deleteSelection() },
           ],

@@ -36,6 +36,7 @@
     a: 'arc',
     e: 'erase',
     m: 'measure',
+    j: 'joint',
     k: 'calibrate',
   };
 

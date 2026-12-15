@@ -6,6 +6,8 @@
     isApproximate,
     metresToUnit,
     unitToMetres,
+    jointLabel,
+    mechanismJointsOf,
   } from '@mechsketch/app-core';
   import type { Measurement } from '@mechsketch/schema';
   import { sampleCount, strokeChord } from '@mechsketch/sketch';
@@ -267,7 +269,30 @@
         Rotates about {editor.pivots.has(b.id) ? 'the pivot you set' : 'the part’s centre'}. Drag the round
         handle to rotate by hand.
       </p>
+      {@const joints = mechanismJointsOf(editor.doc, b.id)}
+      <div class="joints" data-testid="part-joints">
+        <span class="label">Joints</span>
+        {#if joints.length}
+          <ul>
+            {#each joints as j (j.id)}
+              <li>
+                <span>{jointLabel(editor.doc, j, b.id)}</span>
+                <button
+                  class="icon"
+                  onclick={() => editor.deleteJoint(j.id)}
+                  aria-label="Delete joint: {jointLabel(editor.doc, j, b.id)}"
+                >
+                  <Icon name="trash" size={16} />
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <span class="hint">None. Use the Joint tool (J), or fix the part to the ground.</span>
+        {/if}
+      </div>
       <div class="actions">
+        <button onclick={() => editor.groundPart(b.id)} data-testid="fix-to-ground">Fix to ground</button>
         <button onclick={() => editor.pickPivot(b.id)}>Set pivot</button>
         <button class="primary" onclick={() => onsweep(b.id)} data-testid="sweep">Sweep…</button>
         <button onclick={() => editor.dissolvePart(b.id)}>Ungroup</button>
@@ -542,6 +567,24 @@
   dd {
     margin: 0;
     text-align: right;
+  }
+  .joints {
+    margin: 6px 0;
+    font-size: var(--text-sm);
+  }
+  .joints .label {
+    color: var(--ink-3);
+  }
+  .joints ul {
+    list-style: none;
+    margin: 2px 0 0;
+    padding: 0;
+  }
+  .joints li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 32px;
   }
   .actions {
     display: flex;

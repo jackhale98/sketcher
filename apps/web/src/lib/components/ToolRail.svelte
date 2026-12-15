@@ -13,6 +13,7 @@
     { name: 'arc', label: 'Arc', key: 'A' },
     { name: 'erase', label: 'Erase', key: 'E' },
     { name: 'measure', label: 'Measure', key: 'M' },
+    { name: 'joint', label: 'Joint', key: 'J' },
     { name: 'calibrate', label: 'Set scale', key: 'K' },
   ];
 </script>
