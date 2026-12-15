@@ -227,7 +227,15 @@
         </p>
       {/if}
       {#if r.stop}
-        <p class="summary bad" data-testid="study-stop">{r.stop.text}</p>
+        <div class="summary bad" data-testid="study-stop">
+          {r.stop.text}
+          {#if r.stop.detail}
+            <details class="why">
+              <summary>Why</summary>
+              {r.stop.detail}
+            </details>
+          {/if}
+        </div>
       {/if}
       {#if limitSteps.length}
         <p class="summary bad" data-testid="study-limits">
@@ -413,5 +421,13 @@
   }
   .range button {
     min-height: 36px;
+  }
+  .why {
+    color: var(--ink-2);
+    margin-top: 2px;
+  }
+  .why summary {
+    cursor: pointer;
+    color: var(--ink-3);
   }
 </style>

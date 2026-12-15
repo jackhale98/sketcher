@@ -204,7 +204,8 @@ test('erasing a part’s last ink takes the part and its joints: the four-bar th
   // This four-bar's crank cannot turn half a turn: the stop says how far it got.
   await page.getByTestId('motion-to').fill('180');
   await page.getByTestId('motion-apply').click();
-  await expect(page.getByTestId('study-stop')).toContainText(/got as far as \d+\.\d°/);
+  await expect(page.getByTestId('study-stop')).toContainText(/Can't reach past step \d+ of \d+ \(\d+\.\d°\)/);
+  await expect(page.getByTestId('study-stop')).toContainText(/got as far as \d+\.\d°/); // under Why
 });
 
 test('an empty part left by an older version is named, and removed on request', async ({ page }) => {

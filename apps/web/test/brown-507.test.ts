@@ -146,7 +146,7 @@ class Bench {
     const local = worldToLocal(bodyById(this.doc, body)!.pose, P(...at));
     return (i) => {
       const pose = r.frames[i]?.get(body);
-      if (!pose) throw new Error(`sample ${i} not solved: ${r.stop?.text ?? r.message ?? ''}`);
+      if (!pose) throw new Error(`sample ${i} not solved: ${r.stop?.detail ?? r.message ?? ''}`);
       const w = bodyPointToWorld(pose, local.x, local.y);
       return { x: w.x * 1000, y: w.y * 1000 };
     };

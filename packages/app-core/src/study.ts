@@ -231,7 +231,8 @@ export interface StudyResult {
   /** Measurements that fail their target, with the sample indices where they fail. */
   failures: { measurementId: string; indices: number[] }[];
   /** Where and why sampling stopped early (solver), if it did. */
-  stop?: { index: number; text: string };
+  /** Where a motion stopped: a short reason, and the solver's full account. */
+  stop?: { index: number; text: string; detail?: string };
   /** The solver's summary (limits exceeded, singular passages, …). */
   solverMessage?: string;
   /** Set when the study cannot be evaluated at all (and why). */
@@ -426,8 +427,7 @@ export async function evaluateStudyWithSolver(
     };
     delete result.message;
     if (r.stoppedAt !== null) {
-      let text = r.status.message;
-      // Say why in terms of the drawing, not the solver: a locked linkage, or a start out of reach.
+      // A short reason in terms of the drawing; the solver's full account stays one tap away.
       const hint = await stopHint(
         solver,
         info.handle,
@@ -438,8 +438,11 @@ export async function evaluateStudyWithSolver(
         r.stoppedAt === 0 ? ins.coords[0] : undefined,
         r.stoppedAt > 0 ? ins.coords[r.stoppedAt - 1] : undefined,
       );
-      if (hint) text += ` ${hint}`;
-      result.stop = { index: r.stoppedAt, text };
+      result.stop = {
+        index: r.stoppedAt,
+        text: stopHeadline(r.status.message, hint, r.stoppedAt, codes.length, joint, doc, ins.coords),
+        detail: hint.text ? `${r.status.message} ${hint.text}` : r.status.message,
+      };
     }
     return probe(doc, study, result);
   } finally {
@@ -461,24 +464,58 @@ async function stopHint(
   joint: Joint,
   start: number | undefined,
   reached: number | undefined,
-): Promise<string> {
+): Promise<{ locked: boolean; text: string }> {
   try {
     const dof = await solver.dof(handle, q);
     if (dof.numericalMobility < build.drivers.length)
-      return dof.numericalMobility === 0
-        ? `Nothing here can move: the joints hold the parts in place (0 degrees of freedom), so the driven joint cannot turn. ${LOCKED_HINT}`
-        : `The joints leave ${dof.numericalMobility} free motion${dof.numericalMobility > 1 ? 's' : ''} but ${build.drivers.length} joints are driven: remove a drive.`;
+      return {
+        locked: true,
+        text:
+          dof.numericalMobility === 0
+            ? `Nothing here can move: the joints hold the parts in place (0 degrees of freedom), so the driven joint cannot turn. ${LOCKED_HINT}`
+            : `The joints leave ${dof.numericalMobility} free motion${dof.numericalMobility > 1 ? 's' : ''} but ${build.drivers.length} joints are driven: remove a drive.`,
+      };
   } catch {
     /* fall back to the start-position hint */
   }
-  const angle = joint.kind === 'revolute';
-  const show = (v: number) => (angle ? `${((v * 180) / Math.PI).toFixed(1)}°` : formatLength(v, doc.units));
+  const show = coordinateText(joint, doc);
   // Part way: the linkage reached its limit position (it cannot follow further), say where.
   if (reached !== undefined)
-    return `The driven joint got as far as ${show(reached)}: this linkage cannot follow further that way, so set the motion's range within what it reaches.`;
+    return {
+      locked: false,
+      text: `The driven joint got as far as ${show(reached)}: this linkage cannot follow further that way, so set the motion's range within what it reaches.`,
+    };
   const now = jointCoordinate(doc, joint);
-  if (now === null || start === undefined) return '';
-  return `The motion starts at ${show(start)} but the joint is at ${show(now)} now, and the mechanism may not reach the start: try starting the motion at ${show(now)}.`;
+  if (now === null || start === undefined) return { locked: false, text: '' };
+  return {
+    locked: false,
+    text: `The motion starts at ${show(start)} but the joint is at ${show(now)} now, and the mechanism may not reach the start: try starting the motion at ${show(now)}.`,
+  };
+}
+
+const coordinateText = (joint: Joint, doc: ProjectDocument) => (v: number) =>
+  joint.kind === 'revolute' ? `${((v * 180) / Math.PI).toFixed(1)}°` : formatLength(v, doc.units);
+
+/**
+ * One short line for a motion that stopped (owner feedback, G3): it locks, can't reach, or leaves
+ * a joint's range, and where. The full account is in `detail`.
+ */
+function stopHeadline(
+  solverText: string,
+  hint: { locked: boolean },
+  stoppedAt: number,
+  steps: number,
+  joint: Joint,
+  doc: ProjectDocument,
+  coords: readonly number[],
+): string {
+  const show = coordinateText(joint, doc);
+  if (hint.locked) return 'Locked: nothing in this mechanism can move.';
+  if (stoppedAt === 0) return `Can't reach the start of the range (${show(coords[0]!)}).`;
+  const at = `step ${stoppedAt} of ${steps} (${show(coords[stoppedAt - 1]!)})`;
+  if (/singular position/.test(solverText)) return `Locks at ${at}: the links line up there.`;
+  if (/range limit/.test(solverText)) return `Stops at ${at}: a joint leaves its range.`;
+  return `Can't reach past ${at}.`;
 }
 
 /** Pose of the study's primary part at sample i (for step mode). */

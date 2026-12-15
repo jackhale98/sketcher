@@ -1,6 +1,6 @@
 # M4 report — Mechanisms and motion
 
-**Status:** tasks 1–7 done (docs/project/m4-tasks.md). **Gate G3 (owner): pending** — drag feel and failure messaging.
+**Status:** tasks 1–7 done (docs/project/m4-tasks.md). **Gate G3 (owner): accepted 2026-12-15** — the six checks below passed on the owner's phone; follow-up taken: motion stop messages shortened to one line (locks / can't reach / leaves its range) with the full account under Why.
 
 ## Exit criteria and evidence
 

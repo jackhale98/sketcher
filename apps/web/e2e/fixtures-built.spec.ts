@@ -175,7 +175,10 @@ test('parallelogram four-bar: the change point stops the motion, visibly, not wi
   await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
   await driveFullTurn(page, [100, 280]);
   // Stopped at the change point, or on passing it (where it could go two ways): either way, said.
-  await expect(page.getByTestId('study-stop')).toContainText('singular position');
+  await expect(page.getByTestId('study-stop')).toContainText(
+    /Locks at step \d+ of \d+ .*: the links line up there/,
+  );
+  await expect(page.getByTestId('study-stop')).toContainText('singular position'); // under Why
   await page.getByTestId('study-slider').fill('36');
   await expect(page.getByTestId('canvas-step-warning')).toContainText('Motion stopped before this step');
   await page.screenshot({ path: `test-results/screenshots/${info.project.name}-built-change-point.png` });

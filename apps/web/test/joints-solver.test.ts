@@ -221,5 +221,6 @@ it('a triangle of links is locked: driving it explains why instead of only faili
   doc = applyCommand(doc, drive.command).doc;
   const r = await evaluateStudyWithSolver(solver, doc, drive.studyId);
   expect(r.stop?.index).toBeLessThanOrEqual(1);
-  expect(r.stop?.text).toMatch(/Nothing here can move.*0 degrees of freedom.*needs four/);
+  expect(r.stop?.text).toBe('Locked: nothing in this mechanism can move.');
+  expect(r.stop?.detail).toMatch(/Nothing here can move.*0 degrees of freedom.*needs four/);
 });
