@@ -4,6 +4,7 @@ import android.graphics.Rect;
 import android.view.MotionEvent;
 import android.view.View;
 
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.Collections;
@@ -102,13 +103,15 @@ final class FirmwarePen {
         controller = c;
         Class<?> listener = Class.forName("android.view.EinkPWInterface$PWDrawEventWithPoint");
         drawListener = Proxy.newProxyInstance(host.getClass().getClassLoader(), new Class<?>[]{listener},
-                (proxy, m, args) -> {
-                    if (m.getDeclaringClass() == Object.class) {
-                        if (m.getName().equals("hashCode")) return System.identityHashCode(proxy);
-                        if (m.getName().equals("equals")) return proxy == args[0];
-                        return "SketcherPW";
+                new InvocationHandler() {
+                    public Object invoke(Object proxy, Method m, Object[] args) {
+                        if (m.getDeclaringClass() == Object.class) {
+                            if (m.getName().equals("hashCode")) return System.identityHashCode(proxy);
+                            if (m.getName().equals("equals")) return proxy == args[0];
+                            return "SketcherPW";
+                        }
+                        return null; // strokes reach us as MotionEvents; the bitmap is not needed
                     }
-                    return null; // strokes reach us as MotionEvents; the bitmap is not needed
                 });
         call("setDrawEventListener", new Class<?>[]{listener}, drawListener);
         call("enableTouchDispatch", new Class<?>[]{int.class}, 1); // keep MotionEvents coming to us
