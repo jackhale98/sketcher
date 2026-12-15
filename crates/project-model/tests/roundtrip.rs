@@ -55,6 +55,7 @@ fn shape_invalid_examples_are_rejected() {
         "bad-ulid.json",
         "negative-radius.json",
         "belt-negative-radius.json",
+        "note-empty-text.json",
         "schema-version-2.json",
         "calibrated-without-calibration.json",
     ];

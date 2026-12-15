@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { DECLARED_SCALES, metresToUnit, unitToMetres } from '@mechsketch/app-core';
+  import { DECLARED_SCALES, LAYER_LABELS, metresToUnit, unitToMetres } from '@mechsketch/app-core';
   import type { UnitSettings } from '@mechsketch/schema';
   import type { Editor } from '../editor.svelte.ts';
   import { TRASH_DAYS, type DocSummary, type TrashSummary } from '../persist/db.ts';
@@ -245,6 +245,22 @@
       </select>
     </div>
     <p class="hint">Display only: stored values are always SI.</p>
+  </section>
+
+  <section>
+    <h3>Show</h3>
+    {#each LAYER_LABELS as l (l.key)}
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={editor.prefs.layers[l.key]}
+          onchange={(e) => editor.setLayer(l.key, (e.currentTarget as HTMLInputElement).checked)}
+          data-layer={l.key}
+        />
+        {l.label}
+      </label>
+    {/each}
+    <p class="small">Hidden ink and shapes cannot be tapped or snapped to. Exports always show everything.</p>
   </section>
 
   <section>

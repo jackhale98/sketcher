@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gesture, savedDoc, tap, tool } from './helpers';
+import { details, gesture, savedDoc, tap, tool } from './helpers';
 
 /**
  * M6 suggestions (ADR-015): a four-bar sketched with the pen on a ground line is offered as
@@ -101,4 +101,104 @@ test('Suggest: parts and pins from a pen sketch; pick, accept, weld, dismiss, ac
   d = await doc(page);
   const now = d.sketch.strokes.map((s) => s.samples);
   expect(now.map((s) => s.length)).toEqual(ink.map((s) => s.length));
+});
+
+test('Lasso: a loop drawn round two strokes selects them (and not a third it clips)', async ({
+  page,
+}, info) => {
+  await tool(page, 'pen');
+  await gesture(page, wobble([120, 200], [180, 200]), { kind: 'pen', id: 3 });
+  await gesture(page, wobble([120, 240], [180, 250]), { kind: 'pen', id: 3 });
+  await gesture(page, wobble([170, 290], [300, 290]), { kind: 'pen', id: 3 });
+  await tool(page, 'select');
+  await page.locator('[data-select-area="lasso"]').click();
+  const loop: [number, number][] = Array.from({ length: 25 }, (_, k) => {
+    const t = (2 * Math.PI * k) / 24;
+    return [150 + 60 * Math.cos(t), 228 + 48 * Math.sin(t)];
+  });
+  await gesture(page, loop, { kind: 'mouse', id: 1 });
+  await details(page);
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-lasso.png` });
+  await page.getByTestId('make-part').click();
+  const d = (await savedDoc(page)) as unknown as Doc;
+  expect(d.sketch.strokes.map((s) => !!s.ownerBodyId)).toEqual([true, true, false]);
+});
+
+test('Layers: hidden ink is not drawn and cannot be picked; shown again, it can', async ({ page }, info) => {
+  await tool(page, 'pen');
+  await gesture(page, wobble([120, 220], [260, 220]), { kind: 'pen', id: 3 });
+  await tool(page, 'line');
+  await gesture(
+    page,
+    [
+      [120, 260],
+      [190, 260],
+      [260, 260],
+    ],
+    { kind: 'mouse', id: 1 },
+  );
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  const layer = async (key: string, on: boolean) => {
+    await page.getByTestId('open-settings').click();
+    await page.locator(`[data-layer="${key}"]`).setChecked(on);
+    await page.getByRole('button', { name: 'Close' }).click();
+  };
+  await layer('ink', false);
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-layers.png` });
+  await tool(page, 'select');
+  await tap(page, 190, 220);
+  await page.keyboard.press('Delete');
+  expect((await doc(page)).sketch.strokes).toHaveLength(1);
+  // The line on the geometry layer is still there to pick.
+  await tap(page, 190, 260);
+  await page.keyboard.press('Delete');
+  await expect
+    .poll(async () => ((await savedDoc(page)) as { sketch: { primitives: unknown[] } }).sketch.primitives)
+    .toHaveLength(0);
+  await layer('ink', true);
+  await tap(page, 190, 220);
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await doc(page)).sketch.strokes.length).toBe(0);
+});
+
+test('Notes: added with Measure → Note, on a part they move with it; edited and deleted from the inspector', async ({
+  page,
+}, info) => {
+  await tool(page, 'line');
+  await gesture(
+    page,
+    [
+      [120, 260],
+      [190, 260],
+      [260, 260],
+    ],
+    { kind: 'mouse', id: 1 },
+  );
+  await tool(page, 'select');
+  await tap(page, 190, 260);
+  await details(page);
+  await page.getByTestId('make-part').click();
+  await page.keyboard.press('Escape');
+  await tool(page, 'measure');
+  await page.locator('[data-measure-mode="note"]').click();
+  await tap(page, 150, 260);
+  await page.getByTestId('note-input').fill('Bearing seat, check the fit');
+  await page.getByTestId('note-add').click();
+  type NoteDoc = { annotations?: { text: string; ownerBodyId?: string }[] };
+  const notes = async () => ((await savedDoc(page)) as NoteDoc).annotations ?? [];
+  await expect.poll(async () => (await notes()).length).toBe(1);
+  expect((await notes())[0]!.ownerBodyId).toBeTruthy();
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-note.png` });
+  // Tap the label: the inspector edits it.
+  await tool(page, 'select');
+  await tap(page, 190, 244);
+  await details(page);
+  await expect(page.getByTestId('inspector')).toContainText('Note');
+  await page.getByTestId('note-text').fill('Bearing seat');
+  await page.getByTestId('note-text').blur();
+  await expect.poll(async () => (await notes())[0]?.text).toBe('Bearing seat');
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await notes()).length).toBe(0);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await notes()).length).toBe(1);
 });

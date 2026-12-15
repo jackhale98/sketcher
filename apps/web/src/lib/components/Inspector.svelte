@@ -25,7 +25,8 @@
     | { kind: 'stroke'; s: (typeof d.sketch.strokes)[number] }
     | { kind: 'part'; b: (typeof d.model.bodies)[number] }
     | { kind: 'measurement'; m: Measurement }
-    | { kind: 'underlay'; u: (typeof d.underlays)[number] };
+    | { kind: 'underlay'; u: (typeof d.underlays)[number] }
+    | { kind: 'note'; a: NonNullable<typeof d.annotations>[number] };
   const one = $derived.by((): Sel | null => {
     if (ids.length !== 1) return null;
     const id = ids[0]!;
@@ -38,7 +39,9 @@
     const m = d.measurements.find((x) => x.id === id);
     if (m) return { kind: 'measurement', m };
     const u = d.underlays.find((x) => x.id === id);
-    return u ? { kind: 'underlay', u } : null;
+    if (u) return { kind: 'underlay', u };
+    const a = d.annotations?.find((x) => x.id === id);
+    return a ? { kind: 'note', a } : null;
   });
   const looseCount = $derived(
     ids.filter(
@@ -105,6 +108,8 @@
         return one.m.name;
       case 'underlay':
         return one.u.name ?? 'Image';
+      case 'note':
+        return 'Note';
     }
   });
 
@@ -449,6 +454,23 @@
           <button class="primary" onclick={() => onsweep(b.id)} data-testid="sweep">Sweep…</button>
           <button onclick={() => editor.dissolvePart(b.id)}>Ungroup</button>
         </div>
+      {:else if one?.kind === 'note'}
+        {@const a = one.a}
+        <label class="row note">
+          <span>Text</span>
+          {#key a.text}<textarea
+              rows="3"
+              maxlength="500"
+              value={a.text}
+              onchange={(e) => editor.setNoteText(a.id, (e.currentTarget as HTMLTextAreaElement).value)}
+              onkeydown={(e) => e.stopPropagation()}
+              data-testid="note-text"></textarea>{/key}
+        </label>
+        <p class="hint">
+          {a.ownerBodyId
+            ? `On ${editor.doc.model.bodies.find((b) => b.id === a.ownerBodyId)?.name ?? 'a part'}: it moves with the part.`
+            : 'On the sheet.'}
+        </p>
       {:else if one?.kind === 'measurement'}
         {@const m = one.m}
         {@const ev = editor.evaluated.get(m.id)}

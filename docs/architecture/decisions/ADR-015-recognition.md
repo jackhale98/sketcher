@@ -26,6 +26,13 @@ Plan §10: recognition is assistance, never a requirement. Manual authoring (Mak
 - **Never:** delete, move or smooth ink; apply anything without a tap; snap silently.
 - **Measured:** sketch fixtures in `fixtures/sketches/` (noisy, incomplete and ambiguous by design) carry the expected parts and joints. A test scores precision and recall against a baseline recorded in `docs/testing/recognition.md`. The baseline can only rise without owner approval.
 
+## Also in M6
+
+- **Suggest tool** (rail, key G): suggestions are drawn in the accent colour and dashed: a halo along a part's ink, a ring at a pin, with ticks under it for the ground. Tap one to see its reason and act on it. **Accept all** is one undo step.
+- **Lasso** (Select → Lasso): a freehand loop selects what it encloses. An item counts as enclosed when 80% of its points are inside, because a hand-drawn loop often clips an end.
+- **Layers** (settings → Show): ink, lines and shapes, joints, measurements and notes, images. This is a setting of the device, not of the document. Hidden ink and shapes leave the scene index, so they are neither drawn, tapped nor snapped to. Exports always show everything.
+- **Notes** (Measure → Note): `annotations` in the document (schema v1, optional; added without a version bump, owner 2026-12-15). A note tapped onto a part stores its point in the part's frame, so it moves with the part and is deleted with it. Calibration scales notes with the drawing. Notes can be edited and deleted from the inspector, appear in SVG and PDF, and are shown with the measurements layer.
+
 ## Out of scope for M6
 
 Sliders, slots, gears and belts are not suggested yet (the Joint tool does them in a few taps). There is no learning from the user's accepts and dismisses.

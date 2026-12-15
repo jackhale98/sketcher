@@ -58,6 +58,7 @@
           evaluated: editor.evaluated,
           handles: handles(),
           study: editor.studyResult ? { result: editor.studyResult, index: editor.studyIndex } : null,
+          layers: editor.prefs.layers,
           suggestions:
             editor.toolName === 'suggest'
               ? { list: editor.suggestions, selected: editor.selectedSuggestion }
@@ -92,6 +93,7 @@
     void editor.studyResult;
     void editor.studyIndex;
     void editor.suggestions;
+    void editor.layersTick;
     void editor.selectedSuggestion;
     request(true);
   });

@@ -26,6 +26,12 @@ import {
   type SnapTarget,
   type StudyResult,
   type Suggestion,
+  type Layers,
+  DEFAULT_LAYERS,
+  NOTE_FONT_PX,
+  NOTE_LABEL_OFFSET,
+  noteLabel,
+  noteWorld,
   type ToolPreview,
   type ViewTransform,
 } from '@mechsketch/app-core';
@@ -533,6 +539,8 @@ export interface SceneState {
   /** Rotate handle and pivot of the single selected part (select tool only). */
   handles: { pivot: Point; rotate: Point; bodyId: string } | null;
   study: { result: StudyResult; index: number } | null;
+  /** What the sheet shows (default: everything). */
+  layers?: Layers;
   /** Recognition suggestions (Suggest tool), and the one picked. */
   suggestions?: { list: readonly Suggestion[]; selected: string | null };
 }
@@ -629,15 +637,18 @@ function drawPartAt(
   k: number,
   pal: Palette,
   sel: boolean,
+  layers: Layers = DEFAULT_LAYERS,
 ): void {
   ctx.save();
   const c = Math.cos(pose.theta);
   const s = Math.sin(pose.theta);
   ctx.transform(c, s, -s, c, pose.x, pose.y);
-  for (const value of d.sketch.strokes)
-    if (value.ownerBodyId === bodyId) drawEntity(ctx, { kind: 'stroke', value }, k, pal, sel);
-  for (const value of d.sketch.primitives)
-    if (value.ownerBodyId === bodyId) drawEntity(ctx, { kind: 'primitive', value }, k, pal, sel);
+  if (layers.ink)
+    for (const value of d.sketch.strokes)
+      if (value.ownerBodyId === bodyId) drawEntity(ctx, { kind: 'stroke', value }, k, pal, sel);
+  if (layers.geometry)
+    for (const value of d.sketch.primitives)
+      if (value.ownerBodyId === bodyId) drawEntity(ctx, { kind: 'primitive', value }, k, pal, sel);
   ctx.restore();
 }
 
@@ -649,8 +660,9 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
   ctx.fillStyle = pal.paper;
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
 
+  const layers = s.layers ?? DEFAULT_LAYERS;
   // Images under everything.
-  for (const u of display.underlays) {
+  for (const u of layers.images ? display.underlays : []) {
     if (u.hidden || u.source.kind !== 'blob') continue;
     const img = s.images.get(u.source.blobId);
     if (!img) continue;
@@ -697,7 +709,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
     ctx.globalAlpha = 0.18;
     for (const j of [st.index - 1, st.index + 1]) {
       const frame = st.result.frames[j];
-      if (frame) for (const [bodyId, p] of frame) drawPartAt(ctx, display, bodyId, p, k, pal, false);
+      if (frame) for (const [bodyId, p] of frame) drawPartAt(ctx, display, bodyId, p, k, pal, false, layers);
     }
     ctx.globalAlpha = 1;
   }
@@ -713,7 +725,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
     drawn++;
   }
   for (const [bodyId, pose] of moved)
-    drawPartAt(ctx, display, bodyId, pose, k, pal, selectedParts.has(bodyId));
+    drawPartAt(ctx, display, bodyId, pose, k, pal, selectedParts.has(bodyId), layers);
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const scr = (p: Point) => worldToScreen(v, p.x, p.y);
@@ -740,8 +752,8 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
     ctx.setLineDash([]);
   }
 
-  drawJoints(ctx, display, scr, pal);
-  if (st) drawStudyPath(ctx, s.doc, display, st, scr, pal);
+  if (layers.mechanism) drawJoints(ctx, display, scr, pal);
+  if (st && layers.mechanism) drawStudyPath(ctx, s.doc, display, st, scr, pal);
   if (st) drawPointTraces(ctx, st, scr, pal);
 
   // Selected parts: dashed bounds.
@@ -784,7 +796,8 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
     ctx.stroke();
   }
 
-  drawMeasurements(ctx, s);
+  if (layers.measurements) drawMeasurements(ctx, s);
+  if (layers.measurements) drawNotes(ctx, s);
   if (s.suggestions) drawSuggestions(ctx, s, s.suggestions);
 
   // Minimum clearance over the study.
@@ -1131,6 +1144,44 @@ function drawSuggestions(
   ctx.restore();
 }
 
+/** Notes (M6): a dot at the note's point and its text beside it on a paper label. */
+function drawNotes(ctx: CanvasRenderingContext2D, s: SceneState): void {
+  const notes = s.display.annotations;
+  if (!notes?.length) return;
+  const { view: v, dpr, palette: pal } = s;
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = `${NOTE_FONT_PX}px system-ui, -apple-system, 'Segoe UI', sans-serif`;
+  ctx.textBaseline = 'middle';
+  for (const a of notes) {
+    const w = noteWorld(s.display, a);
+    const c = worldToScreen(v, w.x, w.y);
+    const on = s.selection.has(a.id);
+    const text = noteLabel(a);
+    const tw = ctx.measureText(text).width;
+    ctx.fillStyle = on ? pal.accent : pal.muted;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, 3, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.fillStyle = pal.paper;
+    ctx.strokeStyle = on ? pal.accent : pal.muted;
+    ctx.lineWidth = 1;
+    const lx = c.x + NOTE_LABEL_OFFSET.x;
+    const ly = c.y + NOTE_LABEL_OFFSET.y;
+    ctx.beginPath();
+    ctx.moveTo(c.x, c.y);
+    ctx.lineTo(lx, ly + 6);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.roundRect(lx, ly - 10, tw + 10, 20, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pal.ink;
+    ctx.fillText(text, lx + 5, ly + 0.5);
+  }
+  ctx.restore();
+}
+
 const rank = (x: Suggestion) => (x.kind === 'part' ? 0 : x.kind === 'shape' ? 1 : 2);
 
 export interface OverlayState {
@@ -1211,6 +1262,24 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: OverlayState): voi
         ctx.beginPath();
         ctx.arc(c.x, c.y, p.radius * k, 0, 2 * Math.PI);
         ctx.stroke();
+      } else if (p.kind === 'lasso') {
+        // The loop as drawn, closed back to its start, lightly filled.
+        ctx.save();
+        ctx.strokeStyle = pal.geom;
+        ctx.fillStyle = pal.geom;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        p.points.forEach((q, i) => {
+          const s0 = scr(q.x, q.y);
+          if (i) ctx.lineTo(s0.x, s0.y);
+          else ctx.moveTo(s0.x, s0.y);
+        });
+        ctx.closePath();
+        ctx.stroke();
+        ctx.globalAlpha = 0.06;
+        ctx.fill();
+        ctx.restore();
       } else if (p.kind === 'marquee') {
         // CAD convention: a solid window (left to right) selects what it encloses; a dashed
         // green crossing box (right to left) selects what it touches.

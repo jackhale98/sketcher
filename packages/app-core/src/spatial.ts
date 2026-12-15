@@ -138,8 +138,16 @@ export class SceneIndex {
     this.doc = doc;
   }
 
+  /** Kinds on a hidden layer (M6): left out of queries, so they are neither drawn nor hit. */
+  hide = { stroke: false, primitive: false };
+
   query(b: Box): string[] {
-    return this.grid.query(b);
+    const ids = this.grid.query(b);
+    if (!this.hide.stroke && !this.hide.primitive) return ids;
+    return ids.filter((id) => {
+      const k = this.known.get(id)?.world.kind;
+      return !(k && this.hide[k]);
+    });
   }
 
   /** The entity in world coordinates. */

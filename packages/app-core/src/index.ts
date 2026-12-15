@@ -34,3 +34,5 @@ export * from './project-file.ts';
 export * from './solver/tolerances.ts';
 export * from './underlay.ts';
 export * from './recognize.ts';
+export * from './layers.ts';
+export * from './notes.ts';

@@ -33,9 +33,22 @@ model_struct! {
         pub studies: Vec<Study>,
         pub underlays: Vec<Underlay>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub annotations: Option<Vec<Annotation>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         pub view: Option<ViewState>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub exported_by: Option<ExportedBy>,
+    }
+}
+
+model_struct! {
+    /// A text note (M6); `at` is in the owning part's frame when it has one.
+    pub struct Annotation {
+        pub id: Id,
+        pub text: String,
+        pub at: Vec2,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub owner_body_id: Option<Id>,
     }
 }
 

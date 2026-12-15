@@ -1,0 +1,33 @@
+# M6 report — Recognition assistance
+
+**Status:** tasks 1–8 done (docs/project/m6-tasks.md). Waiting on the owner's review (no gate is named for M6 in plan §15).
+
+## Exit criteria and evidence
+
+| Criterion (plan §15 M6)                               | Evidence                                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Suggestions meet a recorded precision/recall baseline | 9 sketch fixtures (`fixtures/sketches/`), deliberately noisy, incomplete and ambiguous. Parts 0.92 / 0.96, joints 0.97 / 0.97, shapes 1.00 / 1.00 (precision / recall), enforced by `packages/app-core/test/recognize.test.ts`. Details and known misses in `docs/testing/recognition.md`. |
+| Every suggestion is reversible                        | Each accept is one command; the test applies every suggestion of every fixture and checks that its inverse restores the document exactly. E2E: accepting a pin with its parts, then one undo; Accept all, then one undo.                                                                   |
+| Ink untouched                                         | Recognition never edits the document (deep-equal check). After accepting everything, every stroke's samples (in world terms), times, pressures, width and colour are as drawn. A shape adds new geometry, which names its stroke in `sourceStrokeIds`; the ink stays.                      |
+
+Deliverables: the §10 pipeline (`recognize.ts`), suggestion overlay, and accept / edit (weld instead, join into one part) / dismiss / accept all. Provenance: parts own their strokes, and shapes name their strokes. Also lasso, layer visibility and notes (also in the SVG and PDF exports).
+
+## Owner decisions taken during M6
+
+- Supernote: hybrid native wrapper (ADR-010).
+- Notes added to schema v1 as an optional `annotations` list, without a version bump (pre-release).
+
+## For the owner to try
+
+1. Draw a linkage with the pen: a ground line, and links whose ends meet and end on the line (or small triangles under the ground pivots). Pick **Suggest**. Tap a pin to see why it is suggested, then **Accept all**. One undo takes it all back.
+2. Draw an L bracket as two strokes: it is offered as two parts. Tap the corner pin and choose **Join into one part**.
+3. **Select → Lasso**: draw a loop around a few strokes, then Make part.
+4. **Menu → Show**: hide the ink, or the joints.
+5. **Measure → Note**: tap on a part and type a note, then move the part; the note goes with it.
+
+## Known limits
+
+- Sliders, slots, gears and belts are not suggested (ADR-015); the Joint tool does them.
+- Dismissed suggestions come back in a new session (they are not saved).
+- On a phone the tool rail now scrolls a little to reach Set scale.
+- Notes can't be dragged yet: delete and add again to move one.

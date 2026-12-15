@@ -56,6 +56,11 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
   doc.measurements.forEach((m, i) => claim(m.id, `/measurements/${i}`));
   doc.studies.forEach((s, i) => claim(s.id, `/studies/${i}`));
   doc.underlays.forEach((u, i) => claim(u.id, `/underlays/${i}`));
+  (doc.annotations ?? []).forEach((a, i) => {
+    claim(a.id, `/annotations/${i}`);
+    if (a.ownerBodyId !== undefined && !bodies.has(a.ownerBodyId))
+      err(`/annotations/${i}/ownerBodyId`, `unknown body ${a.ownerBodyId}`);
+  });
 
   if (!bodies.has(doc.model.groundBodyId)) {
     err('/model/groundBodyId', `ground body ${doc.model.groundBodyId} is not in model.bodies`);

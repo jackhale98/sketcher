@@ -330,6 +330,10 @@ export interface ProjectDocument {
   measurements: Measurement[];
   studies: Study[];
   underlays: Underlay[];
+  /**
+   * Text notes on the sheet (M6). Optional; absent means none.
+   */
+  annotations?: Annotation[];
   view?: ViewState;
   /**
    * Set only in exported project files (ADR-011): the app that wrote the file and when. Ignored on import.
@@ -601,6 +605,18 @@ export interface Underlay {
   locked: boolean;
   hidden: boolean;
   calibrated?: boolean;
+}
+/**
+ * A text note. `at` is in the owning part's frame when ownerBodyId is set (the note moves with the part), else in the world.
+ *
+ * This interface was referenced by `ProjectDocument`'s JSON-Schema
+ * via the `definition` "Annotation".
+ */
+export interface Annotation {
+  id: Id;
+  text: string;
+  at: Vec2;
+  ownerBodyId?: Id;
 }
 /**
  * This interface was referenced by `ProjectDocument`'s JSON-Schema

@@ -64,6 +64,8 @@ function shapeSvg(s: Shape, line: number): string {
     }
     case 'dot':
       return `<circle cx="${n(s.at.x * 1000)}" cy="${n(s.at.y * 1000)}" r="${n(line * 1.5)}" fill="${geom}"/>`;
+    case 'note':
+      return ''; // drawn unflipped after the drawing (see drawingSvg)
     case 'trace':
       return `<polyline class="trace" points="${s.points.map((p) => P(p.x, p.y)).join(' ')}" fill="none" stroke="${EXPORT_COLORS.trace}" stroke-width="${n(line)}" stroke-linejoin="round"/>`;
     case 'pin':
@@ -91,7 +93,18 @@ export function drawingSvg(doc: ProjectDocument, info: ExportInfo, opts: SvgOpti
       : doc.scale.status === 'declared'
         ? 'declared: true scale (1 user unit = 1 mm)'
         : 'uncalibrated: lengths are approximate; user units are nominal mm';
-  const shapes = (opts.shapes ?? drawingShapes(doc)).map((s) => shapeSvg(s, line));
+  const all = opts.shapes ?? drawingShapes(doc);
+  const shapes = all.map((s) => shapeSvg(s, line)).filter(Boolean);
+  // Notes: text stays upright, so it sits outside the flipped group (y negated by hand).
+  const fontMm = trueScale ? 3 : 12 * mpp * 1000;
+  const notes = all.flatMap((s) =>
+    s.kind === 'note'
+      ? [
+          `<g class="note"><circle cx="${n(s.at.x * 1000)}" cy="${n(-s.at.y * 1000)}" r="${n(fontMm / 4)}" fill="${EXPORT_COLORS.ink}"/>` +
+            `<text x="${n(s.at.x * 1000 + fontMm * 0.7)}" y="${n(-s.at.y * 1000 + fontMm * 0.35)}" font-family="Helvetica, Arial, sans-serif" font-size="${n(fontMm)}" fill="${EXPORT_COLORS.ink}">${esc(s.text)}</text></g>`,
+        ]
+      : [],
+  );
   const meta = [
     ['title', doc.title],
     ['scale', scale],
@@ -112,6 +125,7 @@ export function drawingSvg(doc: ProjectDocument, info: ExportInfo, opts: SvgOpti
     `<g transform="scale(1,-1)">`,
     ...shapes,
     `</g>`,
+    ...notes,
     `</svg>`,
     '',
   ].join('\n');

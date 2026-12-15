@@ -7,6 +7,7 @@
  */
 
 import type {
+  Annotation,
   Body,
   Driver,
   Joint,
@@ -29,6 +30,7 @@ export interface Collections {
   measurements: Measurement;
   studies: Study;
   underlays: Underlay;
+  annotations: Annotation;
 }
 export type CollectionName = keyof Collections;
 export const COLLECTIONS: readonly CollectionName[] = [
@@ -40,6 +42,7 @@ export const COLLECTIONS: readonly CollectionName[] = [
   'measurements',
   'studies',
   'underlays',
+  'annotations',
 ];
 
 export type Items = { [K in CollectionName]?: Collections[K][] };
@@ -49,7 +52,15 @@ export type IndexedItems = { [K in CollectionName]?: { index: number; value: Col
 export type DocumentParts = Partial<
   Pick<
     ProjectDocument,
-    'title' | 'units' | 'scale' | 'sketch' | 'model' | 'measurements' | 'studies' | 'underlays'
+    | 'title'
+    | 'units'
+    | 'scale'
+    | 'sketch'
+    | 'model'
+    | 'measurements'
+    | 'studies'
+    | 'underlays'
+    | 'annotations'
   >
 >;
 
@@ -106,6 +117,8 @@ export function getList<K extends CollectionName>(doc: ProjectDocument, k: K): r
       return doc.model.joints as Collections[K][];
     case 'drivers':
       return doc.model.drivers as Collections[K][];
+    case 'annotations':
+      return (doc.annotations ?? []) as Collections[K][];
     default:
       return doc[k as 'measurements' | 'studies' | 'underlays'] as Collections[K][];
   }
@@ -127,6 +140,12 @@ function setList<K extends CollectionName>(
       return { ...doc, model: { ...doc.model, joints: list as Joint[] } };
     case 'drivers':
       return { ...doc, model: { ...doc.model, drivers: list as Driver[] } };
+    case 'annotations': {
+      // No notes: no field, so a document without notes stays as it was.
+      if (list.length) return { ...doc, annotations: list as Annotation[] };
+      const { annotations: _a, ...rest } = doc;
+      return rest as ProjectDocument;
+    }
     default:
       return { ...doc, [k]: list };
   }

@@ -215,6 +215,14 @@ export function calibrationParts(
         ),
       },
       measurements: doc.measurements.map((m) => scaleMeasurement(m, o, k)),
+      ...(doc.annotations
+        ? {
+            annotations: doc.annotations.map((a) => ({
+              ...a,
+              at: scaleAbout(a.at, a.ownerBodyId ? local : o, k),
+            })),
+          }
+        : {}),
       underlays: doc.underlays.map((u) => {
         if (u.calibrated) return u;
         const p = scaleAbout(u.transform, o, k);

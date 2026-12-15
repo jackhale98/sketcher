@@ -157,6 +157,20 @@ export function snapshotPdf(
   for (const s of opts.shapes ?? drawingShapes(doc)) {
     const geom = rgb(s.ghost ? EXPORT_COLORS.ghost : EXPORT_COLORS.geom);
     switch (s.kind) {
+      case 'note': {
+        const x = ox + s.at.x * k;
+        const y = oy + s.at.y * k;
+        const bz = arcBeziers({ x: 0, y: 0 }, 1.5, 0, 2 * Math.PI);
+        const P = (p: { x: number; y: number }) => `${n(x + p.x)} ${n(y + p.y)}`;
+        c.push(
+          `${rgb(EXPORT_COLORS.ink)} rg`,
+          `${P(bz[0]![0]!)} m`,
+          ...bz.map((q) => `${P(q[1]!)} ${P(q[2]!)} ${P(q[3]!)} c`),
+          'f',
+        );
+        c.push(`BT /F1 8 Tf ${n(x + 4)} ${n(y - 2.8)} Td (${pdfText(s.text)}) Tj ET`);
+        break;
+      }
       case 'trace':
         c.push(`${rgb(EXPORT_COLORS.trace)} RG ${lw} w`);
         c.push(...s.points.map((p, i) => `${X(p.x)} ${Y(p.y)} ${i ? 'l' : 'm'}`), 'S');

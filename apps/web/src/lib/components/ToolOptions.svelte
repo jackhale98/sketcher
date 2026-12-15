@@ -5,6 +5,7 @@
   let { editor }: { editor: Editor } = $props();
 
   const sel = $derived(editor.suggestion);
+  let noteText = $state('');
   const looseMembers = $derived(
     sel?.kind === 'pin' ? sel.members.filter((m) => m.kind === 'item').length : 0,
   );
@@ -25,7 +26,47 @@
   });
 </script>
 
-{#if editor.toolName === 'measure'}
+{#if editor.toolName === 'select'}
+  <div class="opts" role="radiogroup" aria-label="Drag to select with">
+    {#each [{ a: 'box', label: 'Box' }, { a: 'lasso', label: 'Lasso' }] as const as o (o.a)}
+      <button
+        role="radio"
+        aria-checked={editor.selectArea === o.a}
+        class:on={editor.selectArea === o.a}
+        onclick={() => editor.setSelectArea(o.a)}
+        data-select-area={o.a}
+      >
+        {o.label}
+      </button>
+    {/each}
+  </div>
+{:else if editor.toolName === 'measure' && editor.pendingNote}
+  <form
+    class="card note"
+    aria-label="New note"
+    onsubmit={(e) => {
+      e.preventDefault();
+      editor.addNote(noteText);
+      noteText = '';
+    }}
+  >
+    <!-- svelte-ignore a11y_autofocus (the form appears because the user just tapped to add a note) -->
+    <input
+      bind:value={noteText}
+      maxlength="500"
+      placeholder="Note text"
+      aria-label="Note text"
+      autofocus
+      onkeydown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') editor.pendingNote = null;
+      }}
+      data-testid="note-input"
+    />
+    <button class="primary" type="submit" disabled={!noteText.trim()} data-testid="note-add">Add note</button>
+    <button type="button" onclick={() => (editor.pendingNote = null)}>Cancel</button>
+  </form>
+{:else if editor.toolName === 'measure'}
   <div class="opts" role="radiogroup" aria-label="Measurement kind">
     {#each MEASURE_MODES as m (m.mode)}
       <button
@@ -163,6 +204,22 @@
   .card p {
     margin: 0 0 6px;
     font-size: var(--text-sm);
+  }
+  .card.note {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .card.note input {
+    flex: 1 1 180px;
+    min-height: 36px;
+    padding: 0 8px;
+    font-size: 16px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
   }
   .why {
     color: var(--ink-2);

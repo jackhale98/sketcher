@@ -68,6 +68,13 @@
         "$ref": "#/$defs/Underlay"
       }
     },
+    "annotations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Annotation"
+      },
+      "description": "Text notes on the sheet (M6). Optional; absent means none."
+    },
     "view": {
       "$ref": "#/$defs/ViewState"
     },
@@ -1317,6 +1324,28 @@
           "description": "Multiplier on the nominal scale (1 = 100%).",
           "type": "number",
           "exclusiveMinimum": 0
+        }
+      }
+    },
+    "Annotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text", "at"],
+      "description": "A text note. `at` is in the owning part's frame when ownerBodyId is set (the note moves with the part), else in the world.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "at": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "ownerBodyId": {
+          "$ref": "#/$defs/Id"
         }
       }
     }

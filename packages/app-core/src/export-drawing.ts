@@ -11,6 +11,7 @@ import type { Point } from './coords.ts';
 import { entityBox } from './document.ts';
 import { EMPTY_BOX, unionBox, type Box } from './geometry.ts';
 import { jointWorldPoint } from './mechanism.ts';
+import { noteLabel, noteWorld } from './notes.ts';
 import type { StudyResult } from './study.ts';
 
 /** `ghost`: a moving part at another step of the motion, drawn faint under the drawing. */
@@ -28,6 +29,8 @@ export type Shape = Tone &
     | { kind: 'pin'; at: Point; ground: boolean }
     /** Part of a pinned point's path over the study (unsolved steps break it into runs). */
     | { kind: 'trace'; points: Point[] }
+    /** A note: a dot at its point, the text to the right (M6). */
+    | { kind: 'note'; at: Point; text: string }
   );
 
 /**
@@ -74,6 +77,9 @@ export function drawingShapes(doc: ProjectDocument, opts: { bodies?: ReadonlySet
     const g = doc.model.groundBodyId;
     if (at) out.push({ kind: 'pin', at, ground: j.bodyA === g || j.bodyB === g });
   }
+  if (!opts.bodies)
+    for (const a of doc.annotations ?? [])
+      out.push({ kind: 'note', at: noteWorld(doc, a), text: noteLabel(a) });
   return out;
 }
 
@@ -183,6 +189,7 @@ export function shapesBox(shapes: readonly Shape[]): Box {
         break;
       case 'dot':
       case 'pin':
+      case 'note':
         add(s.at.x, s.at.y);
         break;
     }

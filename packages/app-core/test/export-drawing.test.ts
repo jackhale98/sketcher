@@ -186,3 +186,18 @@ describe('exports with the study: traces and positions', () => {
     expect(pdf).toContain('0.76 0.8 0.83 RG');
   });
 });
+
+describe('notes in exports', () => {
+  it('SVG text stays upright and escaped; the PDF writes it as text', () => {
+    let d = drawing();
+    d = { ...d, annotations: [{ id: ulid(), text: 'Fit <here> & (check)', at: { x: 0.02, y: 0.01 } }] };
+    const svg = drawingSvg(d, INFO, { box: drawingBox(d), margin: 0.005 });
+    expect(svg).toContain('>Fit &lt;here&gt; &amp; (check)</text>');
+    expect(svg).toMatch(/<text x="[\d.]+" y="-[\d.]+"/);
+    execFileSync('python3', ['-c', 'import sys,xml.etree.ElementTree as E; E.fromstring(sys.stdin.read())'], {
+      input: svg,
+    });
+    const pdf = String.fromCharCode(...snapshotPdf(d, INFO, { box: drawingBox(d) }));
+    expect(pdf).toContain('(Fit <here> & \\(check\\)) Tj');
+  });
+});

@@ -59,3 +59,36 @@ describe('selection box direction (CAD convention)', () => {
     expect(new Set(ctx.selected)).toEqual(new Set([inside.id, crossing.id, ink.id]));
   });
 });
+
+describe('lasso (M6)', () => {
+  it('a freehand loop selects what it mostly encloses, and only that', () => {
+    const a = seg(0.002, 0.002, 0.008, 0.002);
+    const b = stroke([
+      [0.003, 0.006],
+      [0.006, 0.007],
+      [0.009, 0.006],
+    ]);
+    // Clipped at one end by the loop: 3 of 9 points outside, so not selected.
+    const c = seg(0.004, 0.009, 0.016, 0.009);
+    const d = docWith([b], [a, c]);
+    nextPointer();
+    const ctx = fakeCtx(d);
+    const t = new SelectTool();
+    t.area = 'lasso';
+    const loop: [number, number][] = [
+      [0, 0],
+      [0.012, -0.001],
+      [0.012, 0.0085],
+      [0.006, 0.0095],
+      [0, 0.0085],
+    ];
+    t.down(ctx, at(...loop[0]!));
+    t.move(
+      ctx,
+      loop.slice(1).map((q) => at(...q)),
+    );
+    expect(t.preview).toMatchObject({ kind: 'lasso' });
+    t.up(ctx, at(0.0001, 0.0001), 'up');
+    expect(new Set(ctx.selected)).toEqual(new Set([a.id, b.id]));
+  });
+});

@@ -15,9 +15,11 @@ import type {
   Stroke,
   Underlay,
 } from '@mechsketch/schema';
-import { bodyById, deletionClosure, rotatePoseAbout, partBox, worldToLocal } from './bodies.ts';
+import { bodyById, deletionClosure, rotatePoseAbout, partBox, worldEntity, worldToLocal } from './bodies.ts';
 import { DEFAULT_STROKE_TOLERANCE, defaultMeasurementName, evaluateMeasurement } from './measure.ts';
 import { underlayAt } from './underlay.ts';
+import { findEntity } from './document.ts';
+import { noteAt } from './notes.ts';
 import { pathOwner, pathRefFor } from './path.ts';
 import {
   curvedSlotJointCommand,
@@ -34,7 +36,7 @@ import {
   type JointMode,
   type JointResult,
 } from './joints.ts';
-import { StrokeBuilder, strokeChord } from '@mechsketch/sketch';
+import { SAMPLE_STRIDE, StrokeBuilder, strokeChord } from '@mechsketch/sketch';
 import { applyCommand, type Command } from './commands.ts';
 import { pxPerMetre, type Point, type ViewTransform } from './coords.ts';
 import { dist, inflate } from './geometry.ts';
@@ -93,6 +95,12 @@ export interface ToolContext {
   mechanism?: MechanismDragHost;
   /** Double tap on an item: open its details (the phone sheet expands). */
   showDetails?(): void;
+  /** The images layer is hidden: images cannot be picked or dragged. */
+  imagesHidden?: boolean;
+  /** Notes are hidden (with the measurements layer): they cannot be picked. */
+  notesHidden?: boolean;
+  /** Note mode: the UI asks for the text, then adds the note at `at` (on `bodyId` if given). */
+  requestNote?(at: Point, bodyId: string | null): void;
 }
 
 /**
@@ -126,6 +134,8 @@ export type ToolPreview =
   | { kind: 'erase'; ids: string[]; at: Point; radius: number }
   /** crossing: drawn right to left, selects what it touches; else a window (encloses). */
   | { kind: 'marquee'; a: Point; b: Point; crossing: boolean }
+  /** A freehand loop: selects what it (mostly) encloses. */
+  | { kind: 'lasso'; points: Point[] }
   | { kind: 'picks'; points: Point[]; lines: { a: Point; b: Point }[]; rubber?: { a: Point; b: Point } };
 
 export interface Tool {
@@ -524,6 +534,68 @@ export class EraseTool extends BaseTool {
   }
 }
 
+/** Share of an item's points a lasso must enclose: a hand-drawn loop can clip an end. */
+export const LASSO_SHARE = 0.8;
+
+function insidePolygon(q: Point, poly: readonly Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]!;
+    const b = poly[j]!;
+    if (a.y > q.y !== b.y > q.y && q.x < ((b.x - a.x) * (q.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/** Points along an entity (world), for the lasso. */
+function entityPoints(doc: ProjectDocument, id: string): Point[] {
+  const e = findEntity(doc, id);
+  if (!e) return [];
+  const w = worldEntity(doc, e);
+  if (w.kind === 'stroke') {
+    const out: Point[] = [];
+    for (let i = 0; i + 1 < w.value.samples.length; i += SAMPLE_STRIDE)
+      out.push({ x: w.value.samples[i]!, y: w.value.samples[i + 1]! });
+    return out;
+  }
+  const p = w.value;
+  switch (p.kind) {
+    case 'point':
+      return [p.at];
+    case 'segment':
+      return Array.from({ length: 9 }, (_, k) => ({
+        x: p.start.x + ((p.end.x - p.start.x) * k) / 8,
+        y: p.start.y + ((p.end.y - p.start.y) * k) / 8,
+      }));
+    case 'polyline':
+      return p.points;
+    case 'circle':
+    case 'arc': {
+      const a0 = p.kind === 'arc' ? p.startAngle : 0;
+      const sw = p.kind === 'arc' ? p.sweepAngle : 2 * Math.PI;
+      return Array.from({ length: 25 }, (_, k) => ({
+        x: p.center.x + p.radius * Math.cos(a0 + (sw * k) / 24),
+        y: p.center.y + p.radius * Math.sin(a0 + (sw * k) / 24),
+      }));
+    }
+  }
+}
+
+/** Entities a freehand loop encloses (at least LASSO_SHARE of their points inside it). */
+export function lassoHits(doc: ProjectDocument, index: SceneIndex, loop: readonly Point[]): string[] {
+  if (loop.length < 3) return [];
+  const box = {
+    minX: Math.min(...loop.map((q) => q.x)),
+    minY: Math.min(...loop.map((q) => q.y)),
+    maxX: Math.max(...loop.map((q) => q.x)),
+    maxY: Math.max(...loop.map((q) => q.y)),
+  };
+  return entitiesTouching(index, box).filter((id) => {
+    const pts = entityPoints(doc, id);
+    return pts.length > 0 && pts.filter((q) => insidePolygon(q, loop)).length >= LASSO_SHARE * pts.length;
+  });
+}
+
 /** Rotate handle and pivot of a selected part, in world coordinates. */
 export function partHandles(
   ctx: Pick<ToolContext, 'doc' | 'view' | 'pivotFor'>,
@@ -544,7 +616,8 @@ type SelectMode =
   | { kind: 'mech'; bodyId: string }
   | { kind: 'rotate'; bodyId: string; from: Pose2; pivot: Point; a0: number }
   | { kind: 'underlay'; start: WorldSample; from: Underlay }
-  | { kind: 'marquee'; start: WorldSample };
+  | { kind: 'marquee'; start: WorldSample }
+  | { kind: 'lasso'; start: WorldSample; points: Point[] };
 
 /**
  * Select: tap an item (Shift toggles); drag a box around items. Geometry that belongs to a part
@@ -560,6 +633,8 @@ export class SelectTool extends BaseTool {
   readonly name = 'select';
   override readonly wantsTap = true;
   private mode: SelectMode = { kind: 'idle' };
+  /** Dragging on empty sheet draws a box, or a freehand lasso. */
+  area: 'box' | 'lasso' = 'box';
   /** A drag is under way (moving a part, the mechanism or an image, or drawing a box). */
   get dragging(): boolean {
     return this.mode.kind !== 'idle' && this.mode.kind !== 'press';
@@ -591,9 +666,17 @@ export class SelectTool extends BaseTool {
         return;
       }
     }
-    const hit = hitTest(ctx.index, at, 10 * px);
-    const part = hit ? (ctx.index.owner(hit) ?? null) : null;
-    this.mode = { kind: 'press', start: p, hit, part, underlay: hit ? null : underlayAt(ctx.doc, at) };
+    // A note's dot or label first: it sits on top of the drawing.
+    const note = ctx.notesHidden ? null : noteAt(ctx.doc, at, px);
+    const hit = note ?? hitTest(ctx.index, at, 10 * px);
+    const part = hit && !note ? (ctx.index.owner(hit) ?? null) : null;
+    this.mode = {
+      kind: 'press',
+      start: p,
+      hit,
+      part,
+      underlay: hit || ctx.imagesHidden ? null : underlayAt(ctx.doc, at),
+    };
   }
 
   move(ctx: ToolContext, ps: WorldSample[]): void {
@@ -611,6 +694,8 @@ export class SelectTool extends BaseTool {
       } else if (m.underlay && !m.underlay.locked && !m.hit) {
         ctx.select([m.underlay.id], 'replace');
         this.mode = { kind: 'underlay', start: m.start, from: m.underlay };
+      } else if (this.area === 'lasso') {
+        this.mode = { kind: 'lasso', start: m.start, points: [wp(m.start)] };
       } else {
         this.mode = { kind: 'marquee', start: m.start };
       }
@@ -649,6 +734,10 @@ export class SelectTool extends BaseTool {
       case 'marquee':
         this.preview = { kind: 'marquee', a: wp(n.start), b: wp(p), crossing: p.x < n.start.x };
         break;
+      case 'lasso':
+        for (const q of ps) n.points.push(wp(q));
+        this.preview = { kind: 'lasso', points: [...n.points] };
+        break;
     }
   }
 
@@ -686,6 +775,10 @@ export class SelectTool extends BaseTool {
       // CAD convention: left to right selects what the box encloses (window); right to left,
       // anything it touches (crossing). Direction is judged on screen.
       const hits = p.x < m.start.x ? entitiesTouching(ctx.index, box) : entitiesInside(ctx.index, box);
+      const ids = new Set(hits.map((id) => ctx.index.owner(id) ?? id));
+      ctx.select([...ids], m.start.shift ? 'add' : 'replace');
+    } else if (m.kind === 'lasso' && p && reason === 'up') {
+      const hits = lassoHits(ctx.doc, ctx.index, [...m.points, wp(p)]);
       const ids = new Set(hits.map((id) => ctx.index.owner(id) ?? id));
       ctx.select([...ids], m.start.shift ? 'add' : 'replace');
     } else if (m.kind === 'press' && reason === 'up') {
@@ -795,7 +888,7 @@ function calibrationCandidate(doc: ProjectDocument, id: string): CalibrationRequ
   return null;
 }
 
-export type MeasureMode = 'distance' | 'delta' | 'angle' | 'angle3' | 'position' | 'clearance';
+export type MeasureMode = 'distance' | 'delta' | 'angle' | 'angle3' | 'position' | 'clearance' | 'note';
 
 export const MEASURE_MODES: readonly { mode: MeasureMode; label: string; steps: string[] }[] = [
   { mode: 'distance', label: 'Distance', steps: ['Tap the first point', 'Tap the second point, or a line'] },
@@ -808,6 +901,7 @@ export const MEASURE_MODES: readonly { mode: MeasureMode; label: string; steps: 
   },
   { mode: 'position', label: 'Point', steps: ['Tap a point'] },
   { mode: 'clearance', label: 'Clearance', steps: ['Tap the first part', 'Tap the second part'] },
+  { mode: 'note', label: 'Note', steps: ['Tap where the note goes (on a part, it moves with it)'] },
 ];
 
 type Picked =
@@ -855,6 +949,11 @@ export class MeasureTool extends BaseTool {
 
   up(ctx: ToolContext, p: WorldSample | null, reason: UpReason): void {
     if (!p || reason !== 'up') return;
+    if (this.mode === 'note') {
+      const hit = hitTest(ctx.index, wp(p), (p.kind === 'touch' ? 20 : 12) * mpp(ctx.view));
+      ctx.requestNote?.(wp(p), (hit && ctx.index.owner(hit)) || null);
+      return;
+    }
     const pick = this.pick(ctx, p);
     if (!pick) {
       this.prompt =
@@ -967,6 +1066,8 @@ export class MeasureTool extends BaseTool {
   }
 
   private commitMeasurement(ctx: ToolContext): void {
+    if (this.mode === 'note') return; // notes are added by the UI (requestNote)
+    const mode = this.mode;
     const k = this.picks;
     const pt = (i: number) => (k[i] as Extract<Picked, { kind: 'point' }>).ref;
     const old = this.reattachId ? ctx.doc.measurements.find((m) => m.id === this.reattachId) : undefined;
@@ -977,9 +1078,9 @@ export class MeasureTool extends BaseTool {
           ...(old.target ? { target: old.target } : {}),
           ...(old.hidden ? { hidden: old.hidden } : {}),
         }
-      : { id: ulid(), name: defaultMeasurementName(ctx.doc, this.mode === 'angle3' ? 'angle' : this.mode) };
+      : { id: ulid(), name: defaultMeasurementName(ctx.doc, mode === 'angle3' ? 'angle' : mode) };
     let m: Measurement;
-    switch (this.mode) {
+    switch (mode) {
       case 'distance': {
         const to = k[1]!;
         m = {

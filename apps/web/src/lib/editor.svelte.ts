@@ -85,6 +85,9 @@ import {
   type ViewTransform,
   type WorldSample,
   ulid,
+  addNoteCommand,
+  DEFAULT_LAYERS,
+  type Layers,
   recognize,
   acceptCommand,
   SuggestTool,
@@ -120,9 +123,12 @@ export interface Prefs {
   /** 'strokeEnd' suits E Ink: readouts update when a gesture ends (plan §13.1). */
   readoutTiming: 'live' | 'strokeEnd';
   inkWidthPx: number;
+  /** What the sheet shows (M6). */
+  layers: Layers;
 }
 
 export const DEFAULT_PREFS: Prefs = {
+  layers: DEFAULT_LAYERS,
   snap: DEFAULT_SNAP,
   fingerMode: 'auto',
   readoutTiming: 'live',
@@ -310,8 +316,10 @@ export class Editor {
           ...structuredClone(DEFAULT_PREFS),
           ...prefs,
           snap: { ...DEFAULT_SNAP, ...prefs.snap },
+          layers: { ...DEFAULT_LAYERS, ...prefs.layers },
         };
       this.router.fingerMode = this.prefs.fingerMode;
+      this.applyLayers();
       const loaded = await this.store.loadCurrent();
       if (loaded) {
         this.resetTo(loaded.doc);
@@ -388,6 +396,7 @@ export class Editor {
     // The Joint and Suggest tools work on taps, not the selection; an open inspector would hide the parts.
     if (name === 'joint' || name === 'suggest') this.selection = EMPTY;
     this.selectedSuggestion = null;
+    this.pendingNote = null;
     this.useTool(
       name === 'measure'
         ? new MeasureTool(this.measureMode)
@@ -400,6 +409,51 @@ export class Editor {
               )
             : createTool(name),
     );
+    if (this.tool instanceof SelectTool) this.tool.area = this.selectArea;
+  }
+
+  // ---------- notes (M6) ----------
+
+  /** Note mode: where the next note goes, while its text is typed. */
+  pendingNote = $state<{ at: Point; bodyId: string | null } | null>(null);
+
+  addNote(text: string): boolean {
+    const p = this.pendingNote;
+    if (!p) return false;
+    const r = addNoteCommand(this.doc, p.at, text, p.bodyId);
+    if (!r) return false;
+    this.pendingNote = null;
+    return this.execute(r.command, 'Add note');
+  }
+
+  setNoteText(id: string, text: string): void {
+    const a = this.doc.annotations?.find((x) => x.id === id);
+    const t = text.trim().slice(0, 500);
+    if (!a || !t || t === a.text) return;
+    this.execute({ type: 'replace', items: { annotations: [{ ...a, text: t }] } }, 'Edit note');
+  }
+
+  /** Show or hide a layer (saved with the device's settings). */
+  setLayer(key: keyof Layers, on: boolean): void {
+    this.prefs.layers = { ...this.prefs.layers, [key]: on };
+    this.savePrefs();
+    this.applyLayers();
+  }
+
+  /** Hidden ink and geometry leave the index too: not drawn, not tapped, not snapped to. */
+  private applyLayers(): void {
+    this.index.hide = { stroke: !this.prefs.layers.ink, primitive: !this.prefs.layers.geometry };
+    this.layersTick++;
+  }
+  /** Bumped when layers change (the canvas redraws). */
+  layersTick = $state(0);
+
+  /** Dragging on empty sheet with Select: a box, or a freehand lasso. */
+  selectArea = $state<'box' | 'lasso'>('box');
+  setSelectArea(a: 'box' | 'lasso'): void {
+    this.selectArea = a;
+    if (this.tool instanceof SelectTool) this.tool.area = a;
+    this.syncTool();
   }
 
   // ---------- suggestions (M6, ADR-015) ----------
@@ -672,7 +726,9 @@ export class Editor {
     else if (this.toolName === 'line')
       this.hint = p && !this.router.toolActive ? 'Tap the end point · Esc cancels' : TOOL_HINTS.line;
     else if (this.toolName === 'select' && this.multiSelect)
-      this.hint = 'Selecting more: tap items to add or remove them · drag a box to add';
+      this.hint = `Selecting more: tap items to add or remove them · ${this.selectArea === 'lasso' ? 'draw a loop' : 'drag a box'} to add`;
+    else if (this.toolName === 'select' && this.selectArea === 'lasso')
+      this.hint = 'Tap to select · drag a part to move it · draw a loop around items';
     else this.hint = TOOL_HINTS[this.toolName];
     this.overlayTick++;
   }
@@ -693,6 +749,9 @@ export class Editor {
       inkColor: '#34312c',
       commit: (cmd, label) => this.execute(cmd, label),
       select: (ids, mode) => this.select(ids, mode),
+      imagesHidden: !this.prefs.layers.images,
+      notesHidden: !this.prefs.layers.measurements,
+      requestNote: (at, bodyId) => (this.pendingNote = { at, bodyId }),
       requestCalibration: (req) => (this.pendingCalibration = req),
       pivotFor: (id) => this.pivotFor(id),
       setPivot: (id, p) => this.setPivot(id, p),
@@ -771,7 +830,8 @@ export class Editor {
       !!this.index.entity(id) ||
       d.model.bodies.some((b) => b.id === id) ||
       d.measurements.some((m) => m.id === id) ||
-      d.underlays.some((u) => u.id === id)
+      d.underlays.some((u) => u.id === id) ||
+      !!d.annotations?.some((a) => a.id === id)
     );
   }
 

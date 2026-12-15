@@ -217,6 +217,8 @@ export function deletionClosure(doc: ProjectDocument, ids: Iterable<string>): Se
   for (const s of doc.sketch.strokes) if (s.ownerBodyId && bodies.has(s.ownerBodyId)) out.add(s.id);
   for (const p of doc.sketch.primitives) if (p.ownerBodyId && bodies.has(p.ownerBodyId)) out.add(p.id);
   for (const j of doc.model.joints) if (bodies.has(j.bodyA) || bodies.has(j.bodyB)) out.add(j.id);
+  // A note on a part goes with the part.
+  for (const a of doc.annotations ?? []) if (a.ownerBodyId && bodies.has(a.ownerBodyId)) out.add(a.id);
   // A path joint goes with any geometry its path uses (ADR-013).
   for (const id of jointsUsingGeometry(doc, out)) out.add(id);
   for (const d of doc.model.drivers) if (out.has(d.jointId)) out.add(d.id);

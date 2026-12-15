@@ -5,5 +5,5 @@ export const build = {
   commit: __APP_COMMIT__,
   builtAt: __APP_BUILD_TIME__,
   schemaVersion: SCHEMA_VERSION,
-  milestone: 'M5',
+  milestone: 'M6',
 } as const;
