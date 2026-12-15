@@ -87,9 +87,8 @@
       <button onclick={() => pwa.checkNow()} disabled={!pwa.supported}>Check for update</button>
       {#if pwa.needRefresh}
         <button class="primary" onclick={() => pwa.applyUpdate()}>Reload to update</button>
-      {:else if pwa.lastCheck}
-        <span class="hint">Up to date ({pwa.lastCheck})</span>
       {/if}
+      {#if pwa.status}<span class="hint" role="status">{pwa.status}</span>{/if}
     </p>
   </section>
 

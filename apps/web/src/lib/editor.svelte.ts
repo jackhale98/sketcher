@@ -24,6 +24,14 @@ import {
   History,
   InputRouter,
   makePartCommand,
+  LOCKED_HINT,
+  bodyPointToWorld,
+  partBox,
+  formatLength,
+  rangeDialFor,
+  dialTarget,
+  refPoint,
+  type RangeDial,
   addToPartCommand,
   MeasureTool,
   createDriveCommand,
@@ -33,6 +41,7 @@ import {
   groundPartCommand,
   newUnderlay,
   panBy,
+  worldToScreen,
   partPivot,
   pathRefFor,
   PickTool,
@@ -402,6 +411,15 @@ export class Editor {
 
   /** Drive a joint: a driver from its current coordinate and a motion study, opened. */
   driveJoint(jointId: string): void {
+    // A locked linkage (a triangle) cannot be driven: say so instead of making a motion that fails.
+    const st = this.mechanism.status;
+    if (st && st.assembled && !st.problem && st.dof <= st.drivers) {
+      this.notice =
+        st.dof === 0
+          ? `This joint cannot turn: the joints hold the parts in place (0 degrees of freedom). ${LOCKED_HINT}`
+          : 'Every free motion of the mechanism is already driven.';
+      return;
+    }
     const r = createDriveCommand(this.doc, { jointId });
     if (typeof r === 'string') {
       this.notice = r;
@@ -433,6 +451,73 @@ export class Editor {
     }
   }
 
+  /**
+   * Set a joint's range from the dial: its limits, and for a driven joint the motion too, from
+   * `from` to `to` (which keeps the direction the handles were set in). One undo step.
+   */
+  setJointRange(jointId: string, from: number, to: number): boolean {
+    if (!(Number.isFinite(from) && Number.isFinite(to)) || from === to) {
+      this.notice = 'The range needs two different ends.';
+      return false;
+    }
+    try {
+      const commands: Command[] = [
+        jointLimitsCommand(this.doc, jointId, { min: Math.min(from, to), max: Math.max(from, to) }),
+      ];
+      const after = applyCommand(this.doc, commands[0]!).doc;
+      for (const d of after.model.drivers.filter((x) => x.jointId === jointId && x.purpose === 'mechanism')) {
+        const st = after.studies.find((x) => x.kind === 'motion' && x.driverIds[0] === d.id);
+        if (!st) continue;
+        const m = motionRangeCommand(after, st.id, { from, to, steps: st.steps });
+        if (typeof m !== 'string') commands.push(m);
+      }
+      return this.execute({ type: 'batch', commands }, 'Set joint range');
+    } catch (e) {
+      this.notice = describeError(e);
+      return false;
+    }
+  }
+
+  /** The range dial: open for one joint, with the mechanism previewed as its handles move. */
+  rangeDial = $state.raw<RangeDial | null>(null);
+
+  openRangeDial(jointId: string): void {
+    const d = rangeDialFor(this.doc, jointId);
+    if (typeof d === 'string') {
+      this.notice = d;
+      return;
+    }
+    this.closeRangeDial();
+    this.rangeDial = d;
+    if (this.mechanism.isJointed(this.doc, d.bodyId)) this.mechanism.begin(this.doc, d.bodyId, d.grab);
+  }
+
+  /**
+   * Keep the dial's joint and the part's sweep in sight above a panel whose top edge is at
+   * `bottomPx` (canvas CSS px): pans the view up when the panel would hide them.
+   */
+  revealRangeDial(bottomPx: number): void {
+    const d = this.rangeDial;
+    if (!d) return;
+    const reach = Math.hypot(d.grab.x - d.centre.x, d.grab.y - d.centre.y) || 0.01;
+    const low = worldToScreen(this.view, d.centre.x, d.centre.y - reach).y;
+    const high = worldToScreen(this.view, d.centre.x, d.centre.y + reach).y;
+    const over = low + 16 - bottomPx;
+    if (over > 0) this.setView(panBy(this.view, 0, -Math.min(over, Math.max(0, high - 60))));
+  }
+
+  /** Show the mechanism with the dial's joint at coordinate `c` (a preview; nothing is saved). */
+  previewRange(c: number): void {
+    const d = this.rangeDial;
+    if (d && this.mechanism.dragging) this.mechanism.move(dialTarget(d, c));
+  }
+
+  closeRangeDial(): void {
+    if (!this.rangeDial) return;
+    this.rangeDial = null;
+    this.mechanism.end(() => this.doc, false);
+  }
+
   /** Delete a mechanism joint (and any driver on it, with its studies). */
   deleteJoint(jointId: string): void {
     const ids = deletionClosure(this.doc, [jointId]);
@@ -448,6 +533,10 @@ export class Editor {
   }
 
   escape(): void {
+    if (this.rangeDial) {
+      this.closeRangeDial();
+      return;
+    }
     if (this.tool.preview || this.tool.name === 'pick') {
       this.tool.escape(this.ctx());
       if (this.tool.name === 'pick') this.setTool('select');
@@ -715,9 +804,49 @@ export class Editor {
       this.execute({ type: 'replace', items: { bodies: [{ ...b, name: n }] } }, 'Rename part');
   }
 
+  /**
+   * A jointed part is moved through the mechanism: its point is dragged there in small steps and
+   * every part follows, as one undo step. Says so when the joints stop it short.
+   */
+  private async moveThroughMechanism(
+    bodyId: string,
+    grab: Point,
+    targets: Point[],
+    label: string,
+    what: string,
+  ) {
+    const miss = await this.mechanism.follow(() => this.doc, bodyId, grab, targets, label);
+    if (miss === null)
+      this.notice = `Could not move the mechanism: ${this.mechanism.summary()?.detail ?? 'it is not ready'}`;
+    else if (miss > 2e-4)
+      this.notice = `The joints only allow part of that ${what}: it stopped ${formatLength(miss, this.doc.units)} short.`;
+  }
+
+  /** Where a jointed part turns: its pin to the ground, else its first pin; null when it has none. */
+  mechanismPivot(bodyId: string): Point | null {
+    const pins = this.doc.model.joints.filter(
+      (j) => j.kind === 'revolute' && j.purpose === 'mechanism' && (j.bodyA === bodyId || j.bodyB === bodyId),
+    );
+    const g = this.doc.model.groundBodyId;
+    const j = pins.find((x) => x.bodyA === g || x.bodyB === g) ?? pins[0];
+    if (!j || j.kind !== 'revolute') return null;
+    const b = bodyById(this.doc, bodyId)!;
+    const r = refPoint(b, j.bodyB === bodyId ? j.pointB : j.pointA);
+    return r ? bodyPointToWorld(b.pose, r[0], r[1]) : null;
+  }
+
   movePart(bodyId: string, dx: number, dy: number): void {
     const b = bodyById(this.doc, bodyId);
     if (!b || (!dx && !dy)) return;
+    if (this.mechanism.isJointed(this.doc, bodyId)) {
+      const n = 12;
+      const targets = Array.from({ length: n }, (_, i) => ({
+        x: b.pose.x + (dx * (i + 1)) / n,
+        y: b.pose.y + (dy * (i + 1)) / n,
+      }));
+      void this.moveThroughMechanism(bodyId, { x: b.pose.x, y: b.pose.y }, targets, 'Move mechanism', 'move');
+      return;
+    }
     this.execute(
       {
         type: 'replace',
@@ -730,6 +859,26 @@ export class Editor {
   rotatePart(bodyId: string, dTheta: number): void {
     const b = bodyById(this.doc, bodyId);
     if (!b || !dTheta) return;
+    if (this.mechanism.isJointed(this.doc, bodyId)) {
+      // Turn about its pin (else its pivot), dragging the part's farthest corner round in ≤3° steps.
+      const c = this.mechanismPivot(bodyId) ?? this.pivotFor(bodyId);
+      const box = partBox(this.doc, bodyId);
+      const grab = [
+        { x: box.minX, y: box.minY },
+        { x: box.maxX, y: box.minY },
+        { x: box.minX, y: box.maxY },
+        { x: box.maxX, y: box.maxY },
+      ].reduce((a, p) => (Math.hypot(p.x - c.x, p.y - c.y) > Math.hypot(a.x - c.x, a.y - c.y) ? p : a));
+      const n = Math.max(2, Math.ceil(Math.abs(dTheta) / ((3 * Math.PI) / 180)));
+      const targets = Array.from({ length: n }, (_, i) => {
+        const t = (dTheta * (i + 1)) / n;
+        const ex = grab.x - c.x;
+        const ey = grab.y - c.y;
+        return { x: c.x + Math.cos(t) * ex - Math.sin(t) * ey, y: c.y + Math.sin(t) * ex + Math.cos(t) * ey };
+      });
+      void this.moveThroughMechanism(bodyId, grab, targets, 'Rotate mechanism', 'turn');
+      return;
+    }
     const pose = rotatePoseAbout(b.pose, this.pivotFor(bodyId), dTheta);
     this.execute({ type: 'replace', items: { bodies: [{ ...b, pose }] } }, 'Rotate part');
   }

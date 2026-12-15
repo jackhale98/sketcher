@@ -5,7 +5,9 @@
 {#if pwa.needRefresh}
   <div class="toast" role="status">
     <span>A new build is available.</span>
-    <button class="primary" onclick={() => pwa.applyUpdate()}>Reload</button>
+    <button class="primary" onclick={() => pwa.applyUpdate()} disabled={pwa.busy}>
+      {pwa.busy ? 'Updating…' : 'Reload'}
+    </button>
     <button onclick={() => pwa.dismiss()}>Later</button>
   </div>
 {/if}

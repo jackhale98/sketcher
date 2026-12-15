@@ -40,7 +40,7 @@ export interface MechanismBuild {
 
 type Vec2 = [number, number];
 
-function refPoint(b: Body | undefined, id: string): Vec2 | null {
+export function refPoint(b: Body | undefined, id: string): Vec2 | null {
   const p = b?.referencePoints.find((r) => r.id === id);
   return p ? [p.x, p.y] : null;
 }
@@ -398,15 +398,26 @@ export function createDriveCommand(
   if (j.kind === 'fixed' || j.kind === 'gear')
     return 'Fixed joints and gear meshes cannot be driven; drive one of the gear axles.';
   if (doc.model.drivers.some((d) => d.jointId === j.id)) return 'This joint is already driven.';
-  const start = jointCoordinate(doc, j);
-  if (start === null) return 'This joint’s points are missing.';
+  const now = jointCoordinate(doc, j);
+  if (now === null) return 'This joint’s points are missing.';
   const angle = j.kind === 'revolute';
   const travel = spec.travel ?? (angle ? 2 * Math.PI : 0.05);
+  // The joint's range, where set, is the motion: from its lower end to its upper one (or from
+  // where the joint is now to the one end that is set).
+  const { min, max } = spec.travel === undefined ? (j.limits ?? {}) : {};
+  const [start, end] =
+    min !== undefined && max !== undefined
+      ? [min, max]
+      : max !== undefined && max !== now
+        ? [now, max]
+        : min !== undefined && min !== now
+          ? [now, min]
+          : [now, now + travel];
   const driver: Driver = {
     id: ulid(),
     jointId: j.id,
     coordinate: angle ? 'angle' : 'displacement',
-    law: { kind: 'linear', start, end: start + travel },
+    law: { kind: 'linear', start, end },
     purpose: 'mechanism',
   };
   const n = doc.studies.filter((s) => s.kind === 'motion').length + 1;

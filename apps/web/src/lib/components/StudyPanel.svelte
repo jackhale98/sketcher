@@ -197,6 +197,13 @@
             Steps <input class="num" inputmode="numeric" bind:value={steps} data-testid="motion-steps" />
           </label>
           <button type="submit" data-testid="motion-apply">Apply</button>
+          <button
+            type="button"
+            onclick={() => editor.openRangeDial(driver.jointId)}
+            data-testid="motion-dial"
+          >
+            Drag ends…
+          </button>
         </form>
       {/if}
       {#if here === 2}

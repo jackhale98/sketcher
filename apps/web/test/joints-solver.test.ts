@@ -10,6 +10,9 @@ import {
   applyCommand,
   buildSolverModel,
   createDocument,
+  createDriveCommand,
+  evaluateStudyWithSolver,
+  groundPartCommand,
   createSolverClient,
   gearJointCommand,
   makePartCommand,
@@ -190,4 +193,33 @@ it('a crank pin in a curved slot drives the slotted lever; the pin stays on the 
   const th = r.frames.map((f) => f!.get(L.bodyId)!.theta);
   expect(Math.max(...th) - Math.min(...th)).toBeGreaterThan(0.05);
   expect(worst).toBeLessThan(1e-9);
+});
+
+it('a triangle of links is locked: driving it explains why instead of only failing (owner feedback)', async () => {
+  // Base, crank and a top link closing the triangle: three links, three pins, base grounded.
+  const base = seg(0, 0, 0.1, 0);
+  const crank = seg(0, 0, 0.03, 0.04);
+  const top = seg(0.03, 0.04, 0.1, 0);
+  let doc: ProjectDocument = createDocument();
+  doc = { ...doc, sketch: { ...doc.sketch, primitives: [base, crank, top] } };
+  const ids: string[] = [];
+  for (const p of [base, crank, top]) {
+    const m = makePartCommand(doc, [p.id])!;
+    doc = applyCommand(doc, m.command).doc;
+    ids.push(m.bodyId);
+  }
+  const [b, c, t] = ids as [string, string, string];
+  doc = applyCommand(doc, groundPartCommand(doc, b).command).doc;
+  const pin = (a: string, bb: string, x: number, y: number) =>
+    (doc = applyCommand(doc, pinJointCommand(doc, { kind: 'revolute', a, b: bb, at: { x, y } }).command).doc);
+  pin(b, c, 0, 0);
+  pin(c, t, 0.03, 0.04);
+  pin(t, b, 0.1, 0);
+  const crankPin = doc.model.joints.find((j) => j.kind === 'revolute' && j.bodyB === c)!;
+  const drive = createDriveCommand(doc, { jointId: crankPin.id });
+  if (typeof drive === 'string') throw new Error(drive);
+  doc = applyCommand(doc, drive.command).doc;
+  const r = await evaluateStudyWithSolver(solver, doc, drive.studyId);
+  expect(r.stop?.index).toBeLessThanOrEqual(1);
+  expect(r.stop?.text).toMatch(/Nothing here can move.*0 degrees of freedom.*needs four/);
 });

@@ -112,3 +112,33 @@ test('four-bar with a drawn base: floating is flagged, Joint → Ground fixes th
     1,
   );
 });
+
+test('a triangle of links is locked: the status says so and Drive explains instead of failing', async ({
+  page,
+}) => {
+  await tool(page, 'pen');
+  await gesture(page, line([100, 340], [300, 340]), { kind: 'mouse', id: 1 });
+  await gesture(page, line([100, 340], [150, 260]), { kind: 'mouse', id: 1 });
+  await gesture(page, line([150, 260], [300, 340]), { kind: 'mouse', id: 1 });
+  await makePartAt(page, 200, 340);
+  await makePartAt(page, 125, 300);
+  await makePartAt(page, 225, 300);
+  await tool(page, 'joint');
+  for (const [x, y] of [
+    [100, 340],
+    [150, 260],
+    [300, 340],
+  ] as const)
+    await tap(page, x, y);
+  await page.locator('[data-joint-mode="ground"]').click();
+  await tap(page, 200, 340);
+  const status = page.getByTestId('mechanism-status');
+  await expect(status).toHaveText('0 DOF · locked');
+  await expect(status).toHaveAttribute('title', /needs four: base, crank, coupler and rocker/);
+  await tool(page, 'select');
+  await page.keyboard.press('Escape');
+  await tap(page, 125, 300);
+  await details(page);
+  await page.getByTestId('part-joints').getByRole('listitem').first().getByTestId('drive-joint').click();
+  await expect(page.getByRole('alert')).toContainText('This joint cannot turn');
+});

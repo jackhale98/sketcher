@@ -408,5 +408,12 @@ export function jointLimitsCommand(
           ...rest,
           limits: { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) },
         } as Joint);
-  return { type: 'replace', items: { joints: [next] } };
+  // A driven joint's motion follows its range (both ends set): the range is the motion.
+  const drivers =
+    min !== undefined && max !== undefined
+      ? doc.model.drivers
+          .filter((d) => d.jointId === j.id && d.purpose === 'mechanism' && d.law.kind === 'linear')
+          .map((d) => ({ ...d, law: { kind: 'linear' as const, start: min, end: max } }))
+      : [];
+  return { type: 'replace', items: { joints: [next], ...(drivers.length ? { drivers } : {}) } };
 }

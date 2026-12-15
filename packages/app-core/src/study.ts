@@ -11,8 +11,9 @@ import { bodyById, partPivot, withPoses, worldToLocal } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { bodyPointToWorld, type Point } from './coords.ts';
 import { ulid } from './ids.ts';
-import { buildSolverModel, posesFromQ, studyInputs } from './mechanism.ts';
+import { buildSolverModel, jointCoordinate, posesFromQ, studyInputs } from './mechanism.ts';
 import { evaluateMeasurement, type Evaluated } from './measure.ts';
+import { formatLength } from './units.ts';
 import { buildPath, PathCurve, PathError, pathOwner, TANGENT_CORNER_LIMIT } from './path.ts';
 import { SAMPLE_UNSOLVED, SAMPLE_VALID, type SolverApi } from './solver/api.ts';
 
@@ -424,11 +425,56 @@ export async function evaluateStudyWithSolver(
       solverMessage: r.status.message,
     };
     delete result.message;
-    if (r.stoppedAt !== null) result.stop = { index: r.stoppedAt, text: r.status.message };
+    if (r.stoppedAt !== null) {
+      let text = r.status.message;
+      // Say why in terms of the drawing, not the solver: a locked linkage, or a start out of reach.
+      const hint = await stopHint(
+        solver,
+        info.handle,
+        info.initialPose,
+        build,
+        doc,
+        joint,
+        r.stoppedAt === 0 ? ins.coords[0] : undefined,
+      );
+      if (hint) text += ` ${hint}`;
+      result.stop = { index: r.stoppedAt, text };
+    }
     return probe(doc, study, result);
   } finally {
     void solver.unload(info.handle).catch(() => undefined);
   }
+}
+
+/** A locked linkage cannot move; three links pinned in a triangle is the usual cause. */
+export const LOCKED_HINT =
+  'Three links pinned in a triangle are rigid; a linkage that moves needs four: base, crank, coupler and rocker.';
+
+/** Why a motion stopped: the joints lock the parts, or (at the first pose) its start is out of reach. */
+async function stopHint(
+  solver: SolverApi,
+  handle: Parameters<SolverApi['dof']>[0],
+  q: Float64Array,
+  build: ReturnType<typeof buildSolverModel>,
+  doc: ProjectDocument,
+  joint: Joint,
+  start: number | undefined,
+): Promise<string> {
+  try {
+    const dof = await solver.dof(handle, q);
+    if (dof.numericalMobility < build.drivers.length)
+      return dof.numericalMobility === 0
+        ? `Nothing here can move: the joints hold the parts in place (0 degrees of freedom), so the driven joint cannot turn. ${LOCKED_HINT}`
+        : `The joints leave ${dof.numericalMobility} free motion${dof.numericalMobility > 1 ? 's' : ''} but ${build.drivers.length} joints are driven: remove a drive.`;
+  } catch {
+    /* fall back to the start-position hint */
+  }
+  const now = jointCoordinate(doc, joint);
+  if (now === null || start === undefined) return '';
+  const angle = joint.kind === 'revolute';
+  const show = (v: number) =>
+    angle ? `${((v * 180) / Math.PI).toFixed(1)}°` : `${(v * 1000).toFixed(1)} mm`;
+  return `The motion starts at ${show(start)} but the joint is at ${show(now)} now, and the mechanism may not reach the start: try starting the motion at ${show(now)}.`;
 }
 
 /** Pose of the study's primary part at sample i (for step mode). */

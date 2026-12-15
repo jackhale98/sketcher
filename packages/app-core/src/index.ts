@@ -24,4 +24,5 @@ export * from './study.ts';
 export * from './mechanism.ts';
 export * from './path.ts';
 export * from './joints.ts';
+export * from './range-dial.ts';
 export * from './underlay.ts';

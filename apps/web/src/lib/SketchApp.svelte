@@ -8,6 +8,7 @@
   import ToolOptions from './components/ToolOptions.svelte';
   import Icon from './components/Icon.svelte';
   import Inspector from './components/Inspector.svelte';
+  import RangeDial from './components/RangeDial.svelte';
   import ReadoutChip from './components/ReadoutChip.svelte';
   import SettingsSheet from './components/SettingsSheet.svelte';
   import SketchCanvas from './components/SketchCanvas.svelte';
@@ -171,7 +172,7 @@
     </button>
   </header>
 
-  <main class="stage" class:studying={!!editor.activeStudyId}>
+  <main class="stage" class:studying={!!editor.activeStudyId} class:dialing={!!editor.rangeDial}>
     {#if editor.ready}<SketchCanvas {editor} />{/if}
     <div class="readout">
       <ReadoutChip {editor} />
@@ -181,6 +182,7 @@
     <div class="inspector"><Inspector {editor} onsweep={openSweep} /></div>
     <div class="drawer"><Drawer {editor} /></div>
     <div class="study"><StudyPanel {editor} /></div>
+    <div class="range-dial"><RangeDial {editor} /></div>
     {#if stepWarning}
       <div class="step-warning" role="status" data-testid="canvas-step-warning">⚠ {stepWarning}</div>
     {/if}
@@ -299,7 +301,8 @@
       display: none;
     }
     /* The inspector is a full-width bottom sheet above the tool rail. */
-    .inspector {
+    .inspector,
+    .range-dial {
       left: 8px;
     }
     .study {
@@ -318,6 +321,16 @@
     position: absolute;
     right: 8px;
     bottom: 76px;
+  }
+  .range-dial {
+    position: absolute;
+    right: 8px;
+    bottom: 76px;
+  }
+  /* The range dial takes the inspector's and the motion panel's place while it is open. */
+  .dialing .inspector,
+  .dialing .study {
+    display: none;
   }
   .notice {
     position: absolute;

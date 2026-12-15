@@ -27,19 +27,56 @@ class PwaState {
     });
   }
 
-  /** Activate the waiting service worker and reload. */
+  /** What the last check or update did, in words (shown next to the buttons). */
+  status = $state<string | null>(null);
+  busy = $state(false);
+
+  /** Activate the waiting service worker and reload; reload anyway if the browser does not. */
   async applyUpdate() {
-    await this.updateSW?.(true);
+    this.busy = true;
+    this.status = 'Updating…';
+    try {
+      await this.updateSW?.(true);
+    } catch {
+      /* fall through to a plain reload */
+    }
+    setTimeout(() => location.reload(), 1500);
   }
 
   dismiss() {
     this.needRefresh = false;
   }
 
-  /** Ask the browser to check for a newer build now. */
+  /** Ask the browser to check for a newer build now, and say what it found. */
   async checkNow() {
-    await this.registration?.update();
-    this.lastCheck = new Date().toLocaleTimeString();
+    const reg = this.registration;
+    if (!reg) {
+      this.status = 'Updates are not available here (the app is not installed for offline use yet).';
+      return;
+    }
+    this.busy = true;
+    this.status = 'Checking…';
+    try {
+      await reg.update();
+      this.lastCheck = new Date().toLocaleTimeString();
+      const incoming = reg.installing;
+      if (reg.waiting) this.needRefresh = true;
+      if (this.needRefresh) this.status = 'A new build is ready: reload to use it.';
+      else if (incoming) {
+        this.status = 'Downloading the new build…';
+        incoming.addEventListener('statechange', () => {
+          if (incoming.state === 'installed') {
+            this.needRefresh = true;
+            this.status = 'A new build is ready: reload to use it.';
+          } else if (incoming.state === 'redundant')
+            this.status = 'The new build failed to download. Try again.';
+        });
+      } else this.status = `Up to date (checked ${this.lastCheck}).`;
+    } catch {
+      this.status = 'Could not reach the server to check (offline?).';
+    } finally {
+      this.busy = false;
+    }
   }
 }
 

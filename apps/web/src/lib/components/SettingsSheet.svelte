@@ -245,11 +245,20 @@
       · schema v{build.schemaVersion} · {build.milestone}
     </p>
     <p class="row">
-      <button onclick={() => pwa.checkNow()} disabled={!pwa.supported}>Check for update</button>
-      {#if pwa.needRefresh}<button class="primary" onclick={() => pwa.applyUpdate()}>
+      <button onclick={() => pwa.checkNow()} disabled={!pwa.supported || pwa.busy} data-testid="check-update">
+        Check for update
+      </button>
+      {#if pwa.needRefresh}<button class="primary" onclick={() => pwa.applyUpdate()} disabled={pwa.busy}>
           Reload to update
         </button>{/if}
     </p>
+    {#if pwa.status || !pwa.supported}
+      <p class="small" role="status" data-testid="update-status">
+        {pwa.supported
+          ? pwa.status
+          : 'This browser cannot install the app for offline use, so it always loads the newest build.'}
+      </p>
+    {/if}
     <p class="small">
       Shortcuts: V select · P pen · L line · C circle · A arc · E erase · K set scale · Ctrl/⌘Z undo ·
       ⇧Ctrl/⌘Z redo · Del delete · F fit · Space+drag pan

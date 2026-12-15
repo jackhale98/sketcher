@@ -8,6 +8,8 @@
  */
 
 import {
+  LOCKED_HINT,
+  bodyPointToWorld,
   bodyById,
   buildSolverModel,
   isSuperseded,
@@ -183,6 +185,22 @@ export class MechanismSession {
           'The parts are not where their joints put them. Assemble moves them into place (one undo step).',
         warn: true,
       };
+    // More drives than the joints leave free: the drives fight the joints and nothing runs.
+    if (st.drivers > st.dof)
+      return {
+        text: st.dof === 0 ? 'Locked · driven' : 'Over-driven',
+        detail:
+          st.dof === 0
+            ? `Nothing can move: the joints hold the parts in place (0 degrees of freedom), so a driven joint cannot turn. ${LOCKED_HINT}${issues}`
+            : `The joints leave ${st.dof} free motion${st.dof > 1 ? 's' : ''} but ${st.drivers} joints are driven, so the drives fight each other. Remove a drive.${issues}`,
+        warn: true,
+      };
+    if (st.dof === 0)
+      return {
+        text: '0 DOF · locked',
+        detail: `Nothing can move: the joints hold every part in place. ${LOCKED_HINT}${issues}`,
+        warn: st.issues.length > 0,
+      };
     const dof = st.drivers > 0 && st.freeAfterDrivers === 0 ? 'Driven' : `${st.dof} DOF`;
     const red = st.redundant ? ` · ${st.redundant} redundant` : '';
     return {
@@ -217,6 +235,11 @@ export class MechanismSession {
   }
 
   // ---------- drag-to-explore ----------
+
+  /** A drag (or a range-dial preview) is under way. */
+  get dragging(): boolean {
+    return this.drag !== null;
+  }
 
   begin(doc: ProjectDocument, bodyId: string, at: Point): void {
     const body = bodyById(doc, bodyId);
@@ -268,7 +291,35 @@ export class MechanismSession {
     }
   }
 
-  end(doc: () => ProjectDocument, commit: boolean): void {
+  /**
+   * Drag a part's point through `targets` in turn, as the mechanism allows, and commit where it
+   * ends up as one step. Returns how far the point stayed from the last target (m), or null when
+   * the part is not in the mechanism (nothing moved).
+   */
+  async follow(
+    doc: () => ProjectDocument,
+    bodyId: string,
+    grab: Point,
+    targets: Point[],
+    label: string,
+  ): Promise<number | null> {
+    this.begin(doc(), bodyId, grab);
+    const d = this.drag;
+    const last = targets.at(-1);
+    if (!d || !last) return null;
+    for (const t of targets) {
+      this.move(t);
+      await d.pump;
+      if (this.drag !== d) return null;
+    }
+    const pose = this.poses?.get(bodyId);
+    const at = pose ? bodyPointToWorld(pose, d.point[0], d.point[1]) : null;
+    const miss = at ? Math.hypot(at.x - last.x, at.y - last.y) : null;
+    this.end(doc, miss !== null, label);
+    return miss;
+  }
+
+  end(doc: () => ProjectDocument, commit: boolean, label = 'Move mechanism'): void {
     const d = this.drag;
     if (!d) return;
     if (!commit) {
@@ -283,7 +334,7 @@ export class MechanismSession {
       const poses = this.poses;
       this.poses = null;
       const cmd = poses ? posesCommand(doc(), poses) : null;
-      if (cmd) this.commit(cmd, 'Move mechanism');
+      if (cmd) this.commit(cmd, label);
     })();
   }
 }

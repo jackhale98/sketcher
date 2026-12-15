@@ -169,16 +169,25 @@ test('coupler-point trace, a joint range, and out-of-range steps flagged on the 
   await expect(page.getByTestId('canvas-step-warning')).toHaveCount(0);
   await page.screenshot({ path: `test-results/screenshots/${info.project.name}-trace.png` });
 
-  // Limit the crank to 0–180°: the second half of the turn is flagged, step by step.
+  // Limit the crank to 0–180° (typed in the range dial): the motion follows the range.
   await page.getByTestId('study-panel').getByRole('button', { name: 'Close motion' }).click();
   await tap(page, 100, 270);
   await details(page);
   await crankPin.getByTestId('joint-range').click();
+  await expect(page.getByTestId('range-dial')).toBeVisible();
   await page.getByTestId('range-min').fill('0');
   await page.getByTestId('range-max').fill('180');
   await page.getByTestId('range-apply').click();
+  await expect(page.getByTestId('range-dial')).toHaveCount(0);
+  await details(page);
   await expect(crankPin.getByTestId('joint-range')).toHaveText('Range ✓');
   await crankPin.getByRole('button', { name: /Driven/ }).click();
+  await expect(page.getByTestId('motion-from')).toHaveValue('0');
+  await expect(page.getByTestId('motion-to')).toHaveValue('180');
+  await expect(page.getByTestId('study-limits')).toHaveCount(0);
+  // Driving past the range: the second half of the turn is flagged, step by step.
+  await page.getByTestId('motion-to').fill('360');
+  await page.getByTestId('motion-apply').click();
   await expect(page.getByTestId('study-limits')).toContainText(/at 1[78] of 37 steps/);
   await page.getByTestId('study-slider').fill('27');
   await expect(page.getByTestId('canvas-step-warning')).toHaveText('⚠ A joint is outside its range here');

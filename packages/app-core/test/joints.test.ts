@@ -492,6 +492,82 @@ describe('joint range limits', () => {
   });
 });
 
+describe('a joint range is its motion (owner feedback, G3)', () => {
+  it('Drive sweeps over the range; changing the range of a driven joint changes its motion', async () => {
+    const { jointLimitsCommand } = await import('../src/joints.ts');
+    const { createDriveCommand } = await import('../src/mechanism.ts');
+    const { d, ids } = parts([seg(0, 0, 0.03, 0)]);
+    let doc = applyCommand(
+      d,
+      pinJointCommand(d, { kind: 'revolute', a: d.model.groundBodyId, b: ids[0]!, at: { x: 0, y: 0 } })
+        .command,
+    ).doc;
+    const id = doc.model.joints[0]!.id;
+    doc = applyCommand(doc, jointLimitsCommand(doc, id, { min: -0.5, max: 1 })).doc;
+    const drive = createDriveCommand(doc, { jointId: id });
+    if (typeof drive === 'string') throw new Error(drive);
+    doc = applyCommand(doc, drive.command).doc;
+    expect(doc.model.drivers[0]!.law).toEqual({ kind: 'linear', start: -0.5, end: 1 });
+    doc = applyCommand(doc, jointLimitsCommand(doc, id, { min: 0, max: 2 })).doc;
+    expect(doc.model.drivers[0]!.law).toEqual({ kind: 'linear', start: 0, end: 2 });
+    expectValid(doc);
+    // One end only: from where the joint is now to that end.
+    const one = applyCommand(doc, jointLimitsCommand(doc, id, { max: 0.7 })).doc;
+    const free = { ...one, model: { ...one.model, drivers: [] }, studies: [] };
+    const d2 = createDriveCommand(free, { jointId: id });
+    if (typeof d2 === 'string') throw new Error(d2);
+    expect(applyCommand(free, d2.command).doc.model.drivers[0]!.law).toEqual({
+      kind: 'linear',
+      start: 0,
+      end: 0.7,
+    });
+  });
+});
+
+describe('range dial', () => {
+  it('angle: the arm points at the part; dial angles map to coordinates, unwrapped and snapped', async () => {
+    const { rangeDialFor, coordinateAtDialAngle, dialAngle, dialTarget } =
+      await import('../src/range-dial.ts');
+    const { d, ids } = parts([seg(0, 0, 0, 0.04)]); // a link pointing up from its pin
+    const doc = applyCommand(
+      d,
+      pinJointCommand(d, { kind: 'revolute', a: d.model.groundBodyId, b: ids[0]!, at: { x: 0, y: 0 } })
+        .command,
+    ).doc;
+    const dial = rangeDialFor(doc, doc.model.joints[0]!.id);
+    if (typeof dial === 'string') throw new Error(dial);
+    expect(dial.kind).toBe('angle');
+    expect(dial.ref).toBeCloseTo(Math.PI / 2, 9);
+    expect(dial.current).toBeCloseTo(0, 12);
+    expect(dialAngle(dial, 0.3)).toBeCloseTo(Math.PI / 2 + 0.3, 12);
+    // Pointing right is a quarter turn clockwise: −90°, or +270° when the handle came from 200°.
+    expect(coordinateAtDialAngle(dial, 0, 0)).toBeCloseTo(-Math.PI / 2, 12);
+    expect(coordinateAtDialAngle(dial, 0, (200 * Math.PI) / 180)).toBeCloseTo((3 * Math.PI) / 2, 12);
+    const step = (5 * Math.PI) / 180;
+    expect(coordinateAtDialAngle(dial, Math.PI / 2 + 0.051, 0, step)).toBeCloseTo(step, 12); // 2.9° → 5°
+    // Preview target: the grab point turned by the coordinate change about the pin.
+    near(dialTarget(dial, Math.PI / 2), { x: -dial.grab.y, y: dial.grab.x }, 1e-12);
+  });
+
+  it('line: a slider dial runs along the guide; a path joint has none', async () => {
+    const { rangeDialFor, dialTarget, lineTrack } = await import('../src/range-dial.ts');
+    const { sliderJointCommand } = await import('../src/joints.ts');
+    const guide = seg(0, 0, 0.1, 0.1);
+    const { d, ids } = parts([circle(0.04, 0.04, 0.005)], [guide]);
+    const doc = applyCommand(d, sliderJointCommand(d, { slider: ids[0]!, guideId: guide.id }).command).doc;
+    const dial = rangeDialFor(doc, doc.model.joints.at(-1)!.id);
+    if (typeof dial === 'string') throw new Error(dial);
+    expect(dial.kind).toBe('line');
+    expect(dial.ref).toBeCloseTo(Math.PI / 4, 9);
+    const t = dialTarget(dial, dial.current + Math.SQRT2 * 0.01);
+    near(t, { x: dial.grab.x + 0.01, y: dial.grab.y + 0.01 }, 1e-12);
+    const tr = lineTrack(dial, [dial.current - 0.2, dial.current + 0.1]);
+    expect(tr.lo).toBeLessThan(dial.current - 0.2);
+    expect(tr.hi).toBeGreaterThan(dial.current + 0.1);
+    expect(rangeDialFor(doc, 'nope')).toMatch(/no longer exists/);
+  });
+});
+
 describe('pin in slot: which part is the pin', () => {
   it('a crank tip lying on the slotted lever is the crank, not the lever', () => {
     const lever = seg(0, 0, 0, 0.05);
