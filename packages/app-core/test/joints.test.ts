@@ -260,3 +260,42 @@ describe('curved slot (path joint, free orientation)', () => {
     ).toThrow(JointError);
   });
 });
+
+describe('select tool with a mechanism', () => {
+  it('drags of jointed parts go to the mechanism host (no rigid move); others move rigidly; Escape cancels', async () => {
+    const { SelectTool } = await import('../src/tools.ts');
+    const { d, ids } = parts([seg(0, 0, 0.03, 0), seg(0.05, 0, 0.08, 0)]);
+    const d2 = applyCommand(
+      d,
+      pinJointCommand(d, { kind: 'revolute', a: d.model.groundBodyId, b: ids[0]!, at: { x: 0, y: 0 } })
+        .command,
+    ).doc;
+    const ctx = fakeCtx(d2);
+    const calls: string[] = [];
+    ctx.mechanism = {
+      isJointed: (id) => id === ids[0],
+      begin: (id, a) => calls.push(`begin ${id === ids[0] ? 'crank' : id} ${a.x.toFixed(3)}`),
+      move: (t) => calls.push(`move ${t.x.toFixed(3)}`),
+      end: (c) => calls.push(`end ${c}`),
+    };
+    const t = new SelectTool();
+    t.down(ctx, at(0.02, 0));
+    t.move(ctx, [at(0.02, 0.01, { y: 400 - 0.01 / 0.00025 - 20 })]);
+    t.up(ctx, at(0.02, 0.02), 'up');
+    expect(calls).toEqual(['begin crank 0.020', 'move 0.020', 'move 0.020', 'end true']);
+    expect(ctx.commits).toHaveLength(0);
+    // The free part moves rigidly as before.
+    nextPointer();
+    t.down(ctx, at(0.06, 0));
+    t.move(ctx, [at(0.07, 0.01)]);
+    t.up(ctx, at(0.07, 0.01), 'up');
+    expect(ctx.commits.map((c) => c.label)).toEqual(['Move part']);
+    // Escape during a mechanism drag cancels it.
+    calls.length = 0;
+    nextPointer();
+    t.down(ctx, at(0.02, 0));
+    t.move(ctx, [at(0.02, 0.01, { y: 0 })]);
+    t.escape(ctx);
+    expect(calls.at(-1)).toBe('end false');
+  });
+});

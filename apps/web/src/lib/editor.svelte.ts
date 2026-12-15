@@ -81,6 +81,7 @@ import type {
 } from '@mechsketch/schema';
 import { requestPersistence, Store, type DocSummary } from './persist/db.ts';
 import { startSolver } from './solver/index.ts';
+import { MechanismSession } from './mechanism-session.svelte.ts';
 
 export interface Prefs {
   snap: SnapSettings;
@@ -182,6 +183,11 @@ export class Editor {
   private solver: SolverApi | null = null;
   /** Increments per evaluation; a result from an older one is dropped. */
   private studyRun = 0;
+  /** The live mechanism: status, degrees of freedom, drag-to-explore. */
+  readonly mechanism = new MechanismSession(
+    () => this.solverApi(),
+    (cmd, label) => this.execute(cmd, label),
+  );
   /** Loaded underlay images by blob id. */
   images = $state.raw<ReadonlyMap<string, HTMLImageElement>>(new Map());
 
@@ -192,6 +198,9 @@ export class Editor {
     // Every part the study moves, at the current sample (a gap shows the stored poses).
     const frame = this.studyResult?.frames[this.studyIndex];
     if (frame) for (const [id, p] of frame) poses.set(id, p);
+    // A mechanism drag in progress shows its solved poses.
+    const dragged = this.mechanism.poses;
+    if (dragged) for (const [id, p] of dragged) poses.set(id, p);
     if (this.posePreview) poses.set(this.posePreview.bodyId, this.posePreview.pose);
     d = withPoses(d, poses);
     const u = this.underlayPreview;
@@ -445,6 +454,12 @@ export class Editor {
       requestCalibration: (req) => (this.pendingCalibration = req),
       pivotFor: (id) => this.pivotFor(id),
       setPivot: (id, p) => this.setPivot(id, p),
+      mechanism: {
+        isJointed: (id) => this.mechanism.isJointed(this.doc, id),
+        begin: (id, at) => this.mechanism.begin(this.doc, id, at),
+        move: (t) => this.mechanism.move(t),
+        end: (commit) => this.mechanism.end(() => this.doc, commit),
+      },
     };
   }
 
@@ -501,6 +516,7 @@ export class Editor {
     }
     if (c.viewHint) this.pivots = new Map();
     if (this.activeStudyId) void this.refreshStudy();
+    void this.mechanism.refresh(c.doc);
     this.loadImages();
     this.syncHistoryFlags();
     this.scheduleSave();
@@ -527,6 +543,7 @@ export class Editor {
     this.history.reset(doc);
     this.doc = doc;
     this.index.sync(doc);
+    void this.mechanism.refresh(doc);
     this.selection = EMPTY;
     this.pivots = new Map();
     this.closeStudy();

@@ -1,0 +1,289 @@
+/**
+ * The live mechanism (M4): the document's mechanism joints loaded into the solver worker, its
+ * status (assembled, degrees of freedom, conflicts) and drag-to-explore.
+ *
+ * The document stays the source of truth: the session reloads the solver model after every
+ * document change (loading is cheap), shows solved poses only while a drag is in progress, and
+ * a release commits them as one undoable command.
+ */
+
+import {
+  bodyById,
+  buildSolverModel,
+  isSuperseded,
+  jointCoordinate,
+  posesFromQ,
+  worldToLocal,
+  type Command,
+  type MechanismBuild,
+  type ModelInfo,
+  type Point,
+  type SolverApi,
+} from '@mechsketch/app-core';
+import type { Pose2, ProjectDocument } from '@mechsketch/schema';
+
+export interface MechanismStatus {
+  /** Degrees of freedom of the joints (drivers released), at the current pose. */
+  dof: number;
+  /** Degrees of freedom left with every driver applied. */
+  freeAfterDrivers: number;
+  drivers: number;
+  /** The stored poses satisfy every joint. */
+  assembled: boolean;
+  /** The joints cannot all hold at once (or the solve failed): why. */
+  problem: string | null;
+  redundant: number;
+  /** Joints the document could not hand to the solver (deleted points, bad paths). */
+  issues: string[];
+  /** Solved poses that satisfy the joints, when the stored ones do not ("Assemble"). */
+  assembledPoses: ReadonlyMap<string, Pose2> | null;
+}
+
+/** Positions closer than this (m) count as unchanged; angles likewise (rad). */
+const SAME = 1e-9;
+
+function moved(a: Pose2, b: Pose2): boolean {
+  return Math.abs(a.x - b.x) > SAME || Math.abs(a.y - b.y) > SAME || Math.abs(a.theta - b.theta) > SAME;
+}
+
+/** Replace the poses of the bodies that moved, as one command (null if nothing moved). */
+export function posesCommand(doc: ProjectDocument, poses: ReadonlyMap<string, Pose2>): Command | null {
+  const bodies = [...poses]
+    .map(([id, pose]) => ({ b: bodyById(doc, id), pose }))
+    .filter((x) => x.b && moved(x.b.pose, x.pose))
+    .map((x) => ({ ...x.b!, pose: x.pose }));
+  return bodies.length ? { type: 'replace', items: { bodies } } : null;
+}
+
+export class MechanismSession {
+  status = $state.raw<MechanismStatus | null>(null);
+  /** Solved poses while a drag is in progress (shown instead of the stored ones). */
+  poses = $state.raw<ReadonlyMap<string, Pose2> | null>(null);
+
+  private loaded: { info: ModelInfo; build: MechanismBuild } | null = null;
+  private loading: Promise<void> | null = null;
+  private run = 0;
+  private drag: {
+    bodyId: string;
+    point: [number, number];
+    q: Float64Array;
+    target: Point | null;
+    pump: Promise<void> | null;
+    cancelled: boolean;
+  } | null = null;
+
+  constructor(
+    private readonly solver: () => SolverApi,
+    private readonly commit: (cmd: Command, label: string) => void,
+  ) {}
+
+  /** Joined into the mechanism (a mechanism joint reaches it). Pure: from the document. */
+  isJointed(doc: ProjectDocument, bodyId: string): boolean {
+    return (
+      doc.model.joints.some((j) => j.purpose === 'mechanism' && (j.bodyA === bodyId || j.bodyB === bodyId)) &&
+      bodyId !== doc.model.groundBodyId
+    );
+  }
+
+  /** Reload the solver model for `doc` and recompute the status. Newest call wins. */
+  refresh(doc: ProjectDocument): Promise<void> {
+    const run = ++this.run;
+    const p = this.reload(doc, run);
+    this.loading = p;
+    return p;
+  }
+
+  private async reload(doc: ProjectDocument, run: number): Promise<void> {
+    const hasMechanism = doc.model.joints.some((j) => j.purpose === 'mechanism');
+    if (!hasMechanism) {
+      await this.unload();
+      if (run === this.run) this.status = null;
+      return;
+    }
+    const build = buildSolverModel(doc);
+    const solver = this.solver();
+    let info: ModelInfo;
+    try {
+      info = await solver.loadModel(build.model);
+    } catch (e) {
+      if (run !== this.run) return;
+      await this.unload();
+      this.status = {
+        dof: 0,
+        freeAfterDrivers: 0,
+        drivers: build.drivers.length,
+        assembled: false,
+        problem: `The mechanism could not be loaded: ${e instanceof Error ? e.message : String(e)}`,
+        redundant: 0,
+        issues: build.issues,
+        assembledPoses: null,
+      };
+      return;
+    }
+    if (run !== this.run) {
+      void solver.unload(info.handle).catch(() => undefined);
+      return;
+    }
+    const old = this.loaded;
+    this.loaded = { info, build };
+    if (old) void solver.unload(old.info.handle).catch(() => undefined);
+
+    // Hold every driver at the joint's current coordinate; does the stored pose satisfy it all?
+    const inputs = new Float64Array(
+      build.drivers.map((d) => {
+        const j = build.joints.find((x) => x.id === d.jointId)!;
+        return jointCoordinate(doc, j) ?? 0;
+      }),
+    );
+    try {
+      const [dof, pose] = await Promise.all([
+        solver.dof(info.handle, info.initialPose),
+        solver.solvePose(info.handle, inputs, info.initialPose, { channel: 'mechanism-status' }),
+      ]);
+      if (run !== this.run) return;
+      const solved = posesFromQ(info.bodyIds, pose.q);
+      const stored = posesFromQ(info.bodyIds, info.initialPose);
+      const fits = [...solved].every(([id, p]) => !moved(p, stored.get(id)!));
+      const off = pose.status.converged && !fits;
+      this.status = {
+        dof: dof.numericalMobility,
+        freeAfterDrivers: dof.freeAfterDrivers,
+        drivers: build.drivers.length,
+        assembled: pose.status.converged && fits,
+        problem: pose.status.converged ? null : pose.status.message,
+        redundant: dof.redundantEquations,
+        issues: build.issues,
+        assembledPoses: off ? solved : null,
+      };
+    } catch (e) {
+      if (isSuperseded(e) || run !== this.run) return;
+      this.status = {
+        dof: 0,
+        freeAfterDrivers: 0,
+        drivers: build.drivers.length,
+        assembled: false,
+        problem: `The solver failed: ${e instanceof Error ? e.message : String(e)}`,
+        redundant: 0,
+        issues: build.issues,
+        assembledPoses: null,
+      };
+    }
+  }
+
+  /** One short line for the status bar, and the details behind it. */
+  summary(): { text: string; detail: string; warn: boolean } | null {
+    const st = this.status;
+    if (!st) return null;
+    const issues = st.issues.length ? ` ${st.issues.join(' ')}` : '';
+    if (st.problem) return { text: 'Joints conflict', detail: st.problem + issues, warn: true };
+    if (!st.assembled)
+      return {
+        text: 'Not assembled',
+        detail:
+          'The parts are not where their joints put them. Assemble moves them into place (one undo step).',
+        warn: true,
+      };
+    const dof = st.drivers > 0 && st.freeAfterDrivers === 0 ? 'Driven' : `${st.dof} DOF`;
+    const red = st.redundant ? ` · ${st.redundant} redundant` : '';
+    return {
+      text: `${dof}${red}`,
+      detail:
+        `The mechanism moves with ${st.dof} degree${st.dof === 1 ? '' : 's'} of freedom` +
+        (st.drivers
+          ? `; with its ${st.drivers} driver${st.drivers > 1 ? 's' : ''}, ${st.freeAfterDrivers} left free.`
+          : '.') +
+        (st.redundant
+          ? ` ${st.redundant} joint equation${st.redundant > 1 ? 's are' : ' is'} redundant (consistent, but more than needed).`
+          : '') +
+        issues,
+      warn: st.issues.length > 0,
+    };
+  }
+
+  private async unload(): Promise<void> {
+    const old = this.loaded;
+    this.loaded = null;
+    if (old)
+      await this.solver()
+        .unload(old.info.handle)
+        .catch(() => undefined);
+  }
+
+  /** Move the parts to where the joints say they should be (one undo step). */
+  assemble(doc: ProjectDocument): void {
+    const p = this.status?.assembledPoses;
+    const cmd = p ? posesCommand(doc, p) : null;
+    if (cmd) this.commit(cmd, 'Assemble mechanism');
+  }
+
+  // ---------- drag-to-explore ----------
+
+  begin(doc: ProjectDocument, bodyId: string, at: Point): void {
+    const body = bodyById(doc, bodyId);
+    if (!body) return;
+    const local = worldToLocal(body.pose, at);
+    this.drag = {
+      bodyId,
+      point: [local.x, local.y],
+      q: new Float64Array(0),
+      target: null,
+      pump: null,
+      cancelled: false,
+    };
+  }
+
+  move(target: Point): void {
+    const d = this.drag;
+    if (!d) return;
+    d.target = target;
+    d.pump ??= this.pump(d).finally(() => (d.pump = null));
+  }
+
+  /** Solve towards the newest target until it settles; targets that arrive meanwhile win. */
+  private async pump(d: NonNullable<MechanismSession['drag']>): Promise<void> {
+    await this.loading;
+    const m = this.loaded;
+    if (!m || !m.info.bodyIds.includes(d.bodyId)) return;
+    if (!d.q.length) d.q = m.info.initialPose.slice();
+    for (let guard = 0; guard < 200 && !d.cancelled; guard++) {
+      const t = d.target!;
+      let r;
+      try {
+        r = await this.solver().dragSolve(
+          m.info.handle,
+          d.q,
+          { body: d.bodyId, point: d.point, target: [t.x, t.y] },
+          { channel: 'drag' },
+        );
+      } catch (e) {
+        if (isSuperseded(e)) continue;
+        throw e;
+      }
+      if (d.cancelled || this.drag !== d) return;
+      if (r.status.converged) {
+        d.q = r.q;
+        this.poses = posesFromQ(m.info.bodyIds, r.q);
+      }
+      if (d.target === t && r.settled) return;
+    }
+  }
+
+  end(doc: () => ProjectDocument, commit: boolean): void {
+    const d = this.drag;
+    if (!d) return;
+    if (!commit) {
+      d.cancelled = true;
+      this.drag = null;
+      this.poses = null;
+      return;
+    }
+    void (async () => {
+      await d.pump;
+      this.drag = null;
+      const poses = this.poses;
+      this.poses = null;
+      const cmd = poses ? posesCommand(doc(), poses) : null;
+      if (cmd) this.commit(cmd, 'Move mechanism');
+    })();
+  }
+}

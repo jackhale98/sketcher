@@ -73,6 +73,24 @@ export interface ToolContext {
   /** Current rotation centre for a part (user-set, or the part's bounding-box centre). */
   pivotFor(bodyId: string): Point;
   setPivot(bodyId: string, p: Point): void;
+  /** Solved dragging for parts joined into a mechanism (M4). Absent: parts move rigidly. */
+  mechanism?: MechanismDragHost;
+}
+
+/**
+ * Drag-to-explore (plan §9.6): the UI owns the solver session, the select tool only reports the
+ * gesture. The solver keeps every joint satisfied and moves the grabbed point as close to the
+ * pointer as the mechanism allows; the release commits all moved parts as one undo step.
+ */
+export interface MechanismDragHost {
+  /** Whether this part is joined into the mechanism (its drag is solved). */
+  isJointed(bodyId: string): boolean;
+  /** Start dragging `bodyId`, grabbed at world point `at`. */
+  begin(bodyId: string, at: Point): void;
+  /** Move the grabbed point towards `target` (world). */
+  move(target: Point): void;
+  /** Release: commit the solved poses (true) or drop them (false). */
+  end(commit: boolean): void;
 }
 
 export interface CalibrationRequest {
@@ -504,6 +522,7 @@ type SelectMode =
   | { kind: 'idle' }
   | { kind: 'press'; start: WorldSample; hit: string | null; part: string | null; underlay: Underlay | null }
   | { kind: 'move'; start: WorldSample; bodyId: string; from: Pose2 }
+  | { kind: 'mech'; bodyId: string }
   | { kind: 'rotate'; bodyId: string; from: Pose2; pivot: Point; a0: number }
   | { kind: 'underlay'; start: WorldSample; from: Underlay }
   | { kind: 'marquee'; start: WorldSample };
@@ -527,6 +546,12 @@ export class SelectTool extends BaseTool {
       const h = partHandles(ctx, sel[0]!);
       const body = bodyById(ctx.doc, sel[0]!)!;
       if (h && dist(at, h.rotate) <= 16 * px) {
+        if (ctx.mechanism?.isJointed(body.id)) {
+          // A jointed part turns as the mechanism allows: drag its handle point.
+          ctx.mechanism.begin(body.id, h.rotate);
+          this.mode = { kind: 'mech', bodyId: body.id };
+          return;
+        }
         this.mode = {
           kind: 'rotate',
           bodyId: body.id,
@@ -550,7 +575,10 @@ export class SelectTool extends BaseTool {
       if (m.part) {
         const body = bodyById(ctx.doc, m.part)!;
         if (!ctx.selection.has(m.part)) ctx.select([m.part], m.start.shift ? 'add' : 'replace');
-        this.mode = { kind: 'move', start: m.start, bodyId: m.part, from: body.pose };
+        if (ctx.mechanism?.isJointed(m.part)) {
+          ctx.mechanism.begin(m.part, wp(m.start));
+          this.mode = { kind: 'mech', bodyId: m.part };
+        } else this.mode = { kind: 'move', start: m.start, bodyId: m.part, from: body.pose };
       } else if (m.underlay && !m.underlay.locked && !m.hit) {
         ctx.select([m.underlay.id], 'replace');
         this.mode = { kind: 'underlay', start: m.start, from: m.underlay };
@@ -560,6 +588,9 @@ export class SelectTool extends BaseTool {
     }
     const n = this.mode;
     switch (n.kind) {
+      case 'mech':
+        ctx.mechanism?.move(wp(p));
+        break;
       case 'move': {
         const dx = p.wx - n.start.wx;
         const dy = p.wy - n.start.wy;
@@ -595,7 +626,10 @@ export class SelectTool extends BaseTool {
   up(ctx: ToolContext, p: WorldSample | null, reason: UpReason): void {
     const m = this.mode;
     this.mode = { kind: 'idle' };
-    if (m.kind === 'move' || m.kind === 'rotate') {
+    if (m.kind === 'mech') {
+      if (p) ctx.mechanism?.move(wp(p));
+      ctx.mechanism?.end(reason === 'up');
+    } else if (m.kind === 'move' || m.kind === 'rotate') {
       const pv = this.posePreview;
       const body = bodyById(ctx.doc, m.bodyId);
       if (
@@ -633,8 +667,15 @@ export class SelectTool extends BaseTool {
   override hover(): void {}
 
   override escape(ctx: ToolContext): void {
+    if (this.mode.kind === 'mech') ctx.mechanism?.end(false);
     this.mode = { kind: 'idle' };
     super.escape(ctx);
+  }
+
+  override abort(ctx: ToolContext): void {
+    if (this.mode.kind === 'mech') ctx.mechanism?.end(false);
+    this.mode = { kind: 'idle' };
+    super.abort(ctx);
   }
 }
 

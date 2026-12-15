@@ -33,6 +33,7 @@
         return { text: 'Not saved: storage unavailable here', warn: true };
     }
   });
+  const mech = $derived(editor.mechanism.summary());
 </script>
 
 <footer class="status">
@@ -55,6 +56,22 @@
   >
     ⌖<span class="word">&nbsp;Origin</span>
   </button>
+  {#if mech}
+    <button
+      class="mini mech"
+      class:warnText={mech.warn}
+      title={mech.detail}
+      onclick={() => (editor.notice = mech.detail)}
+      data-testid="mechanism-status"
+    >
+      {mech.text}
+    </button>
+    {#if editor.mechanism.status?.assembledPoses}
+      <button class="mini mech" onclick={() => editor.mechanism.assemble(editor.doc)} data-testid="assemble">
+        Assemble
+      </button>
+    {/if}
+  {/if}
   <span class="item hint" data-testid="status-hint">{editor.hint}</span>
   <span class="spacer"></span>
   <span class="zoom">
@@ -146,6 +163,12 @@
     .hint {
       display: none;
     }
+  }
+  .mech {
+    width: auto;
+    padding: 0 8px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .origin {
     width: auto;
