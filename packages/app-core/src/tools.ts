@@ -1146,11 +1146,15 @@ export class JointTool extends BaseTool {
         case 'slot':
         case 'curved': {
           if (this.picks.length === 0) {
-            const at =
+            const snapped =
               this.mode !== 'slider'
-                ? snapPoint(wp(p), ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view)).point
-                : wp(p);
-            const part = bodiesAt(ctx, at, tol).find((b) => b !== ground);
+                ? snapPoint(wp(p), ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view))
+                : null;
+            const at = snapped?.point ?? wp(p);
+            // The pin is the part whose end or centre is at the tap (a crank tip lying on a
+            // lever's line is the crank's), else the nearest part.
+            const keyOwner = snapped?.target ? ctx.index.owner(snapped.target.entityId) : undefined;
+            const part = keyOwner ?? bodiesAt(ctx, at, tol).find((b) => b !== ground);
             if (!part) return fail('Tap on a part (group ink into a part first with Make part).');
             this.picks = [{ at, body: part }];
             this.preview = { kind: 'picks', points: [at], lines: [] };

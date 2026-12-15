@@ -236,9 +236,9 @@ pub fn sample(
                     if crossed {
                         event = Some(BranchEvent::StoppedAtSingularity);
                         stop_reason = format!(
-                            "the path crossed a singular configuration between samples {} and {}, where assembly branches meet",
-                            i - 1,
-                            i
+                            "between steps {} and {} the mechanism passed a singular position, where it could carry on in two ways (links lining up); it stopped there rather than guess",
+                            i,
+                            i + 1
                         );
                         stopped_at = Some(i);
                         break;
@@ -257,9 +257,9 @@ pub fn sample(
                         if t < 1.0 {
                             event = Some(BranchEvent::StoppedAtSingularity);
                             stop_reason = format!(
-                                "the mechanism reached a singular configuration between samples {} and {}",
-                                i - 1,
-                                i
+                                "between steps {} and {} the mechanism reached a singular position (a dead point or change point: links line up)",
+                                i,
+                                i + 1
                             );
                             stopped_at = Some(i);
                             break;
@@ -268,12 +268,19 @@ pub fn sample(
                 } else {
                     h *= 0.5;
                     if h < min_h {
-                        let c_txt = f.condition().map_or("infinite".to_string(), |c| format!("{c:.1e}"));
+                        let singular = f.condition().is_none_or(|c| c > opts.singular_condition);
                         event = Some(BranchEvent::ContinuationFailed);
-                        stop_reason = format!(
-                            "the path could not be continued past sample {} (the input may be beyond the mechanism's reach; condition at the last pose ≈ {c_txt})",
-                            i - 1
-                        );
+                        stop_reason = if singular {
+                            format!(
+                                "after step {} the mechanism is at a singular position (a dead point or change point: links line up), so this input cannot drive it further; try a smaller range or drive another joint",
+                                i
+                            )
+                        } else {
+                            format!(
+                                "after step {} the motion could not be continued: the input may be beyond what the mechanism can reach",
+                                i
+                            )
+                        };
                         stopped_at = Some(i);
                         break;
                     }
@@ -332,11 +339,9 @@ pub fn sample(
     };
     let solved = codes.iter().filter(|&&c| c != SAMPLE_UNSOLVED).count();
     let mut message = if stopped_at.is_none() {
-        format!("Sampled all {steps} poses.")
+        format!("Solved all {steps} steps.")
     } else {
-        format!(
-            "Sampled {solved} of {steps} poses, then stopped: {stop_reason}. The remaining samples are marked invalid."
-        )
+        format!("Solved {solved} of {steps} steps, then stopped: {stop_reason}. The remaining steps are not solved.")
     };
     if !limit_text.is_empty() {
         let n_lim = codes.iter().filter(|&&c| c == SAMPLE_LIMIT).count();

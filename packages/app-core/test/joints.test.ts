@@ -444,3 +444,17 @@ describe('joint range limits', () => {
     expect(buildSolverModel(d2).model.joints[0]).toMatchObject({ limits: { min: -0.5, max: 1 } });
   });
 });
+
+describe('pin in slot: which part is the pin', () => {
+  it('a crank tip lying on the slotted lever is the crank, not the lever', () => {
+    const lever = seg(0, 0, 0, 0.05);
+    const crank = seg(0, 0.02, 0, 0.03); // its tip (0, 0.03) lies on the lever's line
+    const { d, ids } = parts([lever, crank]);
+    const ctx = fakeCtx(d);
+    const t = new JointTool('slot');
+    t.up(ctx, at(0, 0.03), 'up');
+    nextPointer();
+    t.up(ctx, at(0, 0.045), 'up'); // the lever as the slot
+    expect(ctx.doc.model.joints[0]).toMatchObject({ kind: 'pinInSlot', bodyA: ids[0], bodyB: ids[1] });
+  });
+});
