@@ -11,6 +11,7 @@
 import type { Measurement, ProjectDocument } from '@mechsketch/schema';
 import type { ExportInfo } from './export-csv.ts';
 import { arcBeziers, drawingShapes, type Shape } from './export-drawing.ts';
+import { PARKED_ALPHA } from './layers.ts';
 import { EXPORT_COLORS } from './export-svg.ts';
 import type { Box } from './geometry.ts';
 import { evaluateMeasurement, type Evaluated } from './measure.ts';
@@ -72,6 +73,19 @@ function fit(s: string, size: number, max: number): string {
 }
 
 const n = (v: number) => String(Number(v.toFixed(2)));
+/** A colour lightened towards white (PDF 1.4 base has no transparency): a parked layer. */
+const faded = (hex: string, on: boolean | undefined) => {
+  if (!on) return hex;
+  const v = /^#?([0-9a-f]{6})$/i.exec(hex)?.[1];
+  if (!v) return hex;
+  return `#${[0, 2, 4]
+    .map((i) =>
+      Math.round(255 - (255 - parseInt(v.slice(i, i + 2), 16)) * PARKED_ALPHA)
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`;
+};
 const rgb = (hex: string) => {
   const v = /^#?([0-9a-f]{6})$/i.exec(hex)?.[1];
   if (!v) return '0 0 0';
@@ -155,7 +169,7 @@ export function snapshotPdf(
   c.push('q', `${n(area.x)} ${n(area.y)} ${n(area.w)} ${n(area.h)} re W n`, '1 J 1 j');
   const lw = 0.8;
   for (const s of opts.shapes ?? drawingShapes(doc)) {
-    const geom = rgb(s.ghost ? EXPORT_COLORS.ghost : EXPORT_COLORS.geom);
+    const geom = rgb(faded(s.ghost ? EXPORT_COLORS.ghost : (s.color ?? EXPORT_COLORS.geom), s.faded));
     switch (s.kind) {
       case 'note': {
         const x = ox + s.at.x * k;
@@ -179,7 +193,7 @@ export function snapshotPdf(
         const pts: string[] = [];
         for (let i = 0; i < s.xy.length; i += 2)
           pts.push(`${X(s.xy[i]!)} ${Y(s.xy[i + 1]!)} ${i ? 'l' : 'm'}`);
-        c.push(`${s.ghost ? geom : rgb(s.color ?? EXPORT_COLORS.ink)} rg`, ...pts, 'h f');
+        c.push(`${s.ghost ? geom : rgb(faded(s.color ?? EXPORT_COLORS.ink, s.faded))} rg`, ...pts, 'h f');
         break;
       }
       case 'line':
@@ -206,7 +220,7 @@ export function snapshotPdf(
         const P = (p: { x: number; y: number }) => `${n(cx + p.x)} ${n(cy + p.y)}`;
         c.push(
           s.kind === 'pin'
-            ? `${rgb(EXPORT_COLORS.paper)} rg ${rgb(EXPORT_COLORS.pin)} RG ${lw} w`
+            ? `${rgb(EXPORT_COLORS.paper)} rg ${rgb(faded(EXPORT_COLORS.pin, s.faded))} RG ${lw} w`
             : `${geom} rg`,
           `${P(bz[0]![0]!)} m`,
           ...bz.map((q) => `${P(q[1]!)} ${P(q[2]!)} ${P(q[3]!)} c`),
@@ -248,6 +262,21 @@ export function snapshotPdf(
     info.exportedAt.slice(0, 10),
   );
   c.push(`0.6 G 0.5 w ${n(MARGIN)} ${n(top - 40)} m ${n(PAGE.w - MARGIN)} ${n(top - 40)} l S`);
+  // Layer legend (more than one layer shown): swatch and name, right-aligned under the date.
+  const shown = (doc.layers ?? []).filter((l) => l.visible);
+  if (shown.length > 1) {
+    let x = PAGE.w - MARGIN;
+    for (const l of [...shown].reverse()) {
+      const name = `${l.name}${l.inMechanism ? '' : ' (not in use)'}`;
+      x -= textWidth(name, 8);
+      text(x, top - 32, 8, name);
+      x -= 11;
+      c.push(
+        `${rgb(faded(l.color ?? EXPORT_COLORS.geom, !l.inMechanism))} rg ${n(x)} ${n(top - 33)} 8 8 re f 0 g`,
+      );
+      x -= 12;
+    }
+  }
 
   // Scale bar under the drawing.
   const bl = barLength(bw, doc.units.length);

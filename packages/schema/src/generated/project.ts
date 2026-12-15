@@ -334,6 +334,10 @@ export interface ProjectDocument {
    * Text notes on the sheet (M6). Optional; absent means none.
    */
   annotations?: Annotation[];
+  /**
+   * Drawing layers, bottom first. Absent: one layer holds everything.
+   */
+  layers?: Layer[];
   view?: ViewState;
   /**
    * Set only in exported project files (ADR-011): the app that wrote the file and when. Ignored on import.
@@ -412,6 +416,10 @@ export interface Stroke {
   };
   ownerBodyId?: Id;
   pointerType?: 'mouse' | 'pen' | 'touch';
+  /**
+   * ULID (Crockford base32, 26 characters).
+   */
+  layerId?: string;
 }
 /**
  * This interface was referenced by `ProjectDocument`'s JSON-Schema
@@ -424,6 +432,10 @@ export interface PrimitiveCommon {
    * Provenance: strokes this primitive was fitted from.
    */
   sourceStrokeIds?: Id[];
+  /**
+   * ULID (Crockford base32, 26 characters).
+   */
+  layerId?: string;
 }
 /**
  * This interface was referenced by `ProjectDocument`'s JSON-Schema
@@ -617,6 +629,28 @@ export interface Annotation {
   text: string;
   at: Vec2;
   ownerBodyId?: Id;
+  /**
+   * ULID (Crockford base32, 26 characters).
+   */
+  layerId?: string;
+}
+/**
+ * A drawing layer. Parts take the layer of their geometry. A layer not in the mechanism keeps its parts out of solving, clearance and suggestions; alternatives are layers of which the app keeps at most one in the mechanism.
+ *
+ * This interface was referenced by `ProjectDocument`'s JSON-Schema
+ * via the `definition` "Layer".
+ */
+export interface Layer {
+  id: Id;
+  name: string;
+  /**
+   * Display colour of the layer's ink and geometry; absent: the app's default colours.
+   */
+  color?: string;
+  visible: boolean;
+  locked: boolean;
+  inMechanism: boolean;
+  alternative?: boolean;
 }
 /**
  * This interface was referenced by `ProjectDocument`'s JSON-Schema

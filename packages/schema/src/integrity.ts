@@ -56,6 +56,14 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
   doc.measurements.forEach((m, i) => claim(m.id, `/measurements/${i}`));
   doc.studies.forEach((s, i) => claim(s.id, `/studies/${i}`));
   doc.underlays.forEach((u, i) => claim(u.id, `/underlays/${i}`));
+  const layerIds = new Set((doc.layers ?? []).map((l) => l.id));
+  (doc.layers ?? []).forEach((l, i) => claim(l.id, `/layers/${i}`));
+  const onLayer = (path: string, id: string | undefined) => {
+    if (id !== undefined && !layerIds.has(id)) err(`${path}/layerId`, `unknown layer ${id}`);
+  };
+  doc.sketch.strokes.forEach((s, i) => onLayer(`/sketch/strokes/${i}`, s.layerId));
+  doc.sketch.primitives.forEach((p, i) => onLayer(`/sketch/primitives/${i}`, p.layerId));
+  (doc.annotations ?? []).forEach((a, i) => onLayer(`/annotations/${i}`, a.layerId));
   (doc.annotations ?? []).forEach((a, i) => {
     claim(a.id, `/annotations/${i}`);
     if (a.ownerBodyId !== undefined && !bodies.has(a.ownerBodyId))

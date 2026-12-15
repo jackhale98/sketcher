@@ -393,7 +393,13 @@ export async function evaluateStudyWithSolver(
   if (!study) return emptyResult(studyId, 'The study no longer exists.');
   const build = buildSolverModel(doc, { studyId });
   const first = build.drivers.find((d) => d.id === study.driverIds[0]);
-  if (!first) return emptyResult(studyId, 'Its driver or joint was deleted.');
+  if (!first)
+    return emptyResult(
+      studyId,
+      doc.model.drivers.some((d) => d.id === study.driverIds[0])
+        ? 'Its drive is on a layer that is not in the mechanism (Layers: put that layer or option back in).'
+        : 'Its driver or joint was deleted.',
+    );
   const ins = studyInputs(doc, study, build);
   if (typeof ins === 'string') return emptyResult(studyId, ins);
   const joint = build.joints.find((j) => j.id === first.jointId)!;

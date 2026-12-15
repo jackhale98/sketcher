@@ -2,6 +2,7 @@
   import { formatAngle, formatLength, isApproximate } from '@mechsketch/app-core';
   import type { Editor, PanelTab } from '../editor.svelte.ts';
   import Icon from './Icon.svelte';
+  import LayersPanel from './LayersPanel.svelte';
 
   let { editor }: { editor: Editor } = $props();
 
@@ -11,6 +12,7 @@
   let file = $state<HTMLInputElement>();
 
   const tabs: { id: PanelTab; label: string }[] = [
+    { id: 'layers', label: 'Layers' },
     { id: 'measurements', label: 'Measurements' },
     { id: 'studies', label: 'Studies' },
     { id: 'images', label: 'Images' },
@@ -58,7 +60,9 @@
       </button>
     </header>
 
-    {#if editor.panel === 'measurements'}
+    {#if editor.panel === 'layers'}
+      <LayersPanel {editor} />
+    {:else if editor.panel === 'measurements'}
       {#if d.measurements.length === 0}
         <p class="empty">No measurements yet. Use the Measure tool (M) to pin one.</p>
       {:else}

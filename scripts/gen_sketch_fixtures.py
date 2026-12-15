@@ -12,6 +12,8 @@ them. With it, what a person drawing it meant:
                  one stroke of each part; "ground" stands for the ground
   expect.shapes  {stroke, kind: "line" | "circle" | "arc"} for strokes clearly meant as that shape
   expect.ground  loose strokes meant as ground (lines, hatching, pivot marks): never parts
+  expect.drives  {kind: "gear" | "belt" | "crossed", wheels: [a, b]} for circles meant to mesh or
+                 to be joined by a belt (the belt's lines are listed under ground: they stay ink)
 
 Some fixtures are deliberately hard (gaps, overshoot, an L bracket drawn as two strokes, a slider
 the recogniser does not handle). The score against them is the recorded baseline, not a target
@@ -43,6 +45,7 @@ class Sketch:
         self.joints: list[dict] = []
         self.shapes: list[dict] = []
         self.ground_strokes: list[str] = []
+        self.drives: list[dict] = []
 
     def id(self) -> str:
         self.n += 1
@@ -186,6 +189,7 @@ class Sketch:
                 "joints": self.joints,
                 "shapes": self.shapes,
                 "ground": self.ground_strokes,
+                "drives": self.drives,
             },
             "document": doc,
         }
@@ -306,6 +310,41 @@ def existing_part():
     k.write()
 
 
-for f in (four_bar_ground_line, four_bar_pivot_marks, slider_crank, six_bar_t, lazy_tongs, gaps_and_overshoot, l_bracket, shapes, existing_part):
+def gears():
+    k = Sketch("gears", 10, "Two hand-drawn gears meshing outside, and a ring gear with a small gear meshing inside it.")
+    a = k.circle((0, 0), 20, wobble=0.3)
+    b = k.circle((32.5, 0), 12.5, start=2.0, wobble=0.3)
+    ring = k.circle((0, 70), 30, wobble=0.35)
+    pin = k.circle((-12, 70), 18, start=1.0, wobble=0.3)
+    k.drives += [{"kind": "gear", "wheels": [a, b]}, {"kind": "gear", "wheels": [ring, pin]}]
+    k.write()
+
+
+def belts():
+    k = Sketch("belts", 11, "An open belt and a crossed belt, each drawn as two circles and two straight lines.")
+    # Open belt: equal pulleys r 12 at (0,0) and (70,0); runs along y = ±12.
+    p1 = k.circle((0, 0), 12, wobble=0.25)
+    p2 = k.circle((70, 0), 12, start=1.5, wobble=0.25)
+    t1 = k.pen([(0, 12), (70, 12)], wobble=0.25)
+    t2 = k.pen([(0, -12), (70, -12)], wobble=0.25)
+    # Crossed belt: r 10 at (0,60) and r 15 at (80,60); internal tangents.
+    import math as m
+    c1, c2, r1, r2 = (0, 60), (80, 60), 10, 15
+    d = 80
+    a = m.acos((r1 + r2) / d)
+    runs = []
+    for sgn in (1, -1):
+        u = (m.cos(sgn * a), m.sin(sgn * a))
+        pa = (c1[0] + r1 * u[0], c1[1] + r1 * u[1])
+        pb = (c2[0] - r2 * u[0], c2[1] - r2 * u[1])
+        runs.append(k.pen([pa, pb], wobble=0.25))
+    q1 = k.circle(c1, r1, wobble=0.25)
+    q2 = k.circle(c2, r2, start=0.7, wobble=0.25)
+    k.ground_strokes += [t1, t2, *runs]
+    k.drives += [{"kind": "belt", "wheels": [p1, p2]}, {"kind": "crossed", "wheels": [q1, q2]}]
+    k.write()
+
+
+for f in (gears, belts, four_bar_ground_line, four_bar_pivot_marks, slider_crank, six_bar_t, lazy_tongs, gaps_and_overshoot, l_bracket, shapes, existing_part):
     f()
 print(f"wrote {len(list(OUT.glob('*.json')))} fixtures to {OUT.relative_to(ROOT)}")

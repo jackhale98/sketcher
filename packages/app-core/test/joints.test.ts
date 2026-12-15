@@ -17,7 +17,7 @@ import {
 } from '../src/joints.ts';
 import { buildSolverModel } from '../src/mechanism.ts';
 import { JointTool, SelectTool } from '../src/tools.ts';
-import { at, docWith, expectValid, fakeCtx, nextPointer, seg } from './helpers.ts';
+import { at, docWith, expectValid, fakeCtx, nextPointer, seg, stroke } from './helpers.ts';
 
 const circle = (x: number, y: number, r: number): Primitive => ({
   kind: 'circle',
@@ -180,6 +180,35 @@ describe('Joint tool', () => {
     const js = ctx.doc.model.joints;
     expect(new Set([js[0]!.bodyA, js[0]!.bodyB])).toEqual(new Set(ids));
     expect(js[1]).toMatchObject({ bodyA: d.model.groundBodyId, bodyB: ids[0] });
+    expectValid(ctx.doc);
+  });
+
+  it('pin mode: a tap anywhere inside a closed part pins it there (a disc, a hand-drawn cam)', () => {
+    // A hand-drawn closed loop (a cam), and a link whose end lies inside it, off centre.
+    const loop = stroke(
+      Array.from({ length: 33 }, (_, k): [number, number] => {
+        const t = (2 * Math.PI * k) / 32;
+        return [0.03 * Math.cos(t) + 0.005 * Math.cos(2 * t), 0.025 * Math.sin(t)];
+      }),
+    );
+    let d = docWith([loop], [seg(0.01, 0.005, 0.08, 0.04)]);
+    const cam = makePartCommand(d, [loop.id])!;
+    d = applyCommand(d, cam.command).doc;
+    const link = makePartCommand(d, [d.sketch.primitives[0]!.id])!;
+    d = applyCommand(d, link.command).doc;
+    const ctx = fakeCtx(d);
+    const t = new JointTool('pin');
+    t.up(ctx, at(-0.012, -0.006), 'up'); // inside the cam, nothing else there: to ground
+    nextPointer();
+    t.up(ctx, at(0.01, 0.005), 'up'); // the link's end, inside the cam: link to cam
+    const js = ctx.doc.model.joints;
+    expect(js[0]).toMatchObject({ bodyA: d.model.groundBodyId, bodyB: cam.bodyId });
+    expect(new Set([js[1]!.bodyA, js[1]!.bodyB])).toEqual(new Set([link.bodyId, cam.bodyId]));
+    const b = bodyById(ctx.doc, cam.bodyId)!;
+    const p0 = b.referencePoints.find((r) => r.id === (js[0] as { pointB: string }).pointB)!;
+    const w = bodyPointToWorld(b.pose, p0.x, p0.y);
+    expect(w.x).toBeCloseTo(-0.012, 9);
+    expect(w.y).toBeCloseTo(-0.006, 9);
     expectValid(ctx.doc);
   });
 

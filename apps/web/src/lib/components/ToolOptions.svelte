@@ -14,6 +14,8 @@
     if (sel.kind === 'part') return 'Make part';
     if (sel.kind === 'shape')
       return sel.shape === 'line' ? 'Straight line' : sel.shape === 'circle' ? 'Circle' : 'Arc';
+    if (sel.kind === 'gear') return sel.mesh === 'external' ? 'Gears' : 'Ring gear';
+    if (sel.kind === 'belt') return sel.crossed ? 'Crossed belt' : 'Belt';
     const ground = sel.members.some((m) => m.kind === 'ground');
     const n = sel.members.length - (ground ? 1 : 0);
     return ground
@@ -121,6 +123,14 @@
               Join into one part
             </button>
           {/if}
+        {/if}
+        {#if sel.kind === 'belt'}
+          <button
+            onclick={() => editor.acceptSuggestion(sel.id, { flip: true })}
+            data-testid="suggestion-flip"
+          >
+            {sel.crossed ? 'Open belt instead' : 'Crossed instead'}
+          </button>
         {/if}
         {#if editor.dismissed.has(sel.id)}
           <button onclick={() => editor.restoreSuggestion(sel.id)}>Restore</button>

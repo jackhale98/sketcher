@@ -29,7 +29,11 @@ export const NOTE_LABEL_OFFSET = { x: 7, y: -16 };
 
 /** The note under world point p: its dot, or its label (mpp: metres per px). */
 export function noteAt(doc: ProjectDocument, p: Point, mpp: number): string | null {
+  const usable = new Set((doc.layers ?? []).filter((l) => l.visible && !l.locked).map((l) => l.id));
+  const first = doc.layers?.[0]?.id;
   for (const a of [...(doc.annotations ?? [])].reverse()) {
+    const l = a.layerId ?? first;
+    if (l && !usable.has(l)) continue;
     const w = noteWorld(doc, a);
     const dx = (p.x - w.x) / mpp;
     const dy = (w.y - p.y) / mpp; // screen y runs down

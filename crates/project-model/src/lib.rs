@@ -35,6 +35,8 @@ model_struct! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub annotations: Option<Vec<Annotation>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub layers: Option<Vec<Layer>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         pub view: Option<ViewState>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub exported_by: Option<ExportedBy>,
@@ -49,6 +51,23 @@ model_struct! {
         pub at: Vec2,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub owner_body_id: Option<Id>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub layer_id: Option<Id>,
+    }
+}
+
+model_struct! {
+    /// A drawing layer (M6).
+    pub struct Layer {
+        pub id: Id,
+        pub name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub color: Option<String>,
+        pub visible: bool,
+        pub locked: bool,
+        pub in_mechanism: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub alternative: Option<bool>,
     }
 }
 
@@ -150,6 +169,8 @@ model_struct! {
         pub owner_body_id: Option<Id>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub pointer_type: Option<PointerType>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub layer_id: Option<Id>,
     }
 }
 
@@ -162,6 +183,8 @@ pub struct PrimitiveCommon {
     pub owner_body_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_stroke_ids: Option<Vec<Id>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<Id>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

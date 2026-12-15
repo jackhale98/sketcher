@@ -69,7 +69,8 @@
    "01JSKETCH0000000000000000B",
    "01JSKETCH0000000000000000C",
    "01JSKETCH0000000000000000D"
-  ]
+  ],
+  "drives": []
  },
  "document": {
   "schemaVersion": 1,

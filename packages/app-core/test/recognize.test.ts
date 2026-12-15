@@ -15,6 +15,7 @@ const BASELINE = {
   parts: { precision: 0.92, recall: 0.95 },
   joints: { precision: 0.96, recall: 0.96 },
   shapes: { precision: 1, recall: 1 },
+  drives: { precision: 1, recall: 1 },
 };
 
 interface Fixture {
@@ -24,6 +25,7 @@ interface Fixture {
     joints: { kind: string; at: [number, number]; strokes: [string, string] }[];
     shapes: { stroke: string; kind: string }[];
     ground: string[];
+    drives?: { kind: 'gear' | 'belt' | 'crossed'; wheels: [string, string] }[];
   };
   document: ProjectDocument;
 }
@@ -106,7 +108,20 @@ function score(fx: Fixture, sugs: Suggestion[]) {
   sh.fn = fx.expect.shapes.filter(
     (w) => !shapes.some((s) => s.kind === 'shape' && s.itemId === w.stroke),
   ).length;
-  return { parts: p, joints: j, shapes: sh };
+  // Drives: gear or belt (open or crossed) between the right two wheels.
+  const dr: Score = zero();
+  const want2 = fx.expect.drives ?? [];
+  const kindOf = (s: Suggestion) =>
+    s.kind === 'gear' ? 'gear' : s.kind === 'belt' ? (s.crossed ? 'crossed' : 'belt') : '';
+  const gotDrives = sugs.filter((s) => s.kind === 'gear' || s.kind === 'belt');
+  for (const s of gotDrives) {
+    const w = (s as { wheels: string[] }).wheels;
+    want2.some((x) => x.kind === kindOf(s) && same(x.wheels, w)) ? dr.tp++ : dr.fp++;
+  }
+  dr.fn = want2.filter(
+    (x) => !gotDrives.some((s) => x.kind === kindOf(s) && same(x.wheels, (s as { wheels: string[] }).wheels)),
+  ).length;
+  return { parts: p, joints: j, shapes: sh, drives: dr };
 }
 
 describe('recognition (ADR-015)', () => {
@@ -116,7 +131,7 @@ describe('recognition (ADR-015)', () => {
   });
 
   it('meets the recorded precision/recall baseline on the sketch fixtures', () => {
-    let total = { parts: zero(), joints: zero(), shapes: zero() };
+    let total = { parts: zero(), joints: zero(), shapes: zero(), drives: zero() };
     const rows: string[] = [];
     for (const fx of fixtures) {
       const s = score(fx, recognize(fx.document).suggestions);
@@ -124,14 +139,20 @@ describe('recognition (ADR-015)', () => {
         parts: add(total.parts, s.parts),
         joints: add(total.joints, s.joints),
         shapes: add(total.shapes, s.shapes),
+        drives: add(total.drives, s.drives),
       };
       const f = (x: Score) => `${x.tp}/${x.fp}/${x.fn}`;
-      rows.push(`| ${fx.name} | ${f(s.parts)} | ${f(s.joints)} | ${f(s.shapes)} |`);
+      rows.push(`| ${fx.name} | ${f(s.parts)} | ${f(s.joints)} | ${f(s.shapes)} | ${f(s.drives)} |`);
     }
-    const r = { parts: pr(total.parts), joints: pr(total.joints), shapes: pr(total.shapes) };
-    console.log(['| fixture | parts tp/fp/fn | joints tp/fp/fn | shapes tp/fp/fn |', ...rows].join('\n'));
+    const r = {
+      parts: pr(total.parts),
+      joints: pr(total.joints),
+      shapes: pr(total.shapes),
+      drives: pr(total.drives),
+    };
+    console.log(['| fixture | parts | joints | shapes | drives (tp/fp/fn) |', ...rows].join('\n'));
     console.log(JSON.stringify(r));
-    for (const k of ['parts', 'joints', 'shapes'] as const) {
+    for (const k of ['parts', 'joints', 'shapes', 'drives'] as const) {
       expect(r[k].precision).toBeGreaterThanOrEqual(BASELINE[k].precision);
       expect(r[k].recall).toBeGreaterThanOrEqual(BASELINE[k].recall);
     }
@@ -144,7 +165,7 @@ describe('recognition (ADR-015)', () => {
       expect(fx.document).toEqual(before);
       let d = fx.document;
       // Accept in the order a person would tap: parts and shapes, then pins.
-      const order = [...suggestions].sort((a, b) => (a.kind === 'pin' ? 1 : 0) - (b.kind === 'pin' ? 1 : 0));
+      const order = [...suggestions].sort((a, b) => Number(a.kind === 'pin') - Number(b.kind === 'pin'));
       for (const s of order) {
         const live = recognize(d).suggestions.find((x) => x.id === s.id);
         if (!live) continue; // already covered by an earlier accept

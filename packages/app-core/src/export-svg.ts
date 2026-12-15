@@ -38,8 +38,8 @@ export interface SvgOptions {
 
 function shapeSvg(s: Shape, line: number): string {
   const P = (x: number, y: number) => `${n(x * 1000)},${n(y * 1000)}`;
-  const geom = s.ghost ? EXPORT_COLORS.ghost : EXPORT_COLORS.geom;
-  const cls = s.ghost ? ' class="ghost"' : '';
+  const geom = s.ghost ? EXPORT_COLORS.ghost : (s.color ?? EXPORT_COLORS.geom);
+  const cls = (s.ghost ? ' class="ghost"' : '') + (s.faded ? ' opacity="0.35"' : '');
   switch (s.kind) {
     case 'ink': {
       let d = '';
@@ -69,7 +69,7 @@ function shapeSvg(s: Shape, line: number): string {
     case 'trace':
       return `<polyline class="trace" points="${s.points.map((p) => P(p.x, p.y)).join(' ')}" fill="none" stroke="${EXPORT_COLORS.trace}" stroke-width="${n(line)}" stroke-linejoin="round"/>`;
     case 'pin':
-      return `<circle cx="${n(s.at.x * 1000)}" cy="${n(s.at.y * 1000)}" r="${n(line * 4)}" fill="${EXPORT_COLORS.paper}" stroke="${EXPORT_COLORS.pin}" stroke-width="${n(line)}"${s.ground ? ' data-ground="true"' : ''}/>`;
+      return `<circle${cls} cx="${n(s.at.x * 1000)}" cy="${n(s.at.y * 1000)}" r="${n(line * 4)}" fill="${EXPORT_COLORS.paper}" stroke="${EXPORT_COLORS.pin}" stroke-width="${n(line)}"${s.ground ? ' data-ground="true"' : ''}/>`;
   }
 }
 
@@ -111,6 +111,17 @@ export function drawingSvg(doc: ProjectDocument, info: ExportInfo, opts: SvgOpti
     ['units', `user units mm; document shows ${doc.units.length}`],
     ['app', `Mechanical Sketchbook ${info.appVersion} (${info.commit})`],
     ['schemaVersion', String(doc.schemaVersion)],
+    ...(doc.layers?.length
+      ? [
+          [
+            'layers',
+            doc.layers
+              .filter((l) => l.visible)
+              .map((l) => `${l.name}${l.inMechanism ? '' : ' (not in use)'}`)
+              .join('; '),
+          ],
+        ]
+      : []),
     ['exported', info.exportedAt],
   ]
     .map(([k, v]) => `<ms:${k}>${esc(v!)}</ms:${k}>`)

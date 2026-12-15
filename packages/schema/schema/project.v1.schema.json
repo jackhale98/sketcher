@@ -75,6 +75,13 @@
       },
       "description": "Text notes on the sheet (M6). Optional; absent means none."
     },
+    "layers": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Layer"
+      },
+      "description": "Drawing layers, bottom first. Absent: one layer holds everything."
+    },
     "view": {
       "$ref": "#/$defs/ViewState"
     },
@@ -285,6 +292,10 @@
         },
         "pointerType": {
           "enum": ["mouse", "pen", "touch"]
+        },
+        "layerId": {
+          "description": "The layer this belongs to (M6 layers). Absent: the first layer.",
+          "$ref": "#/$defs/Id"
         }
       }
     },
@@ -304,6 +315,10 @@
           "items": {
             "$ref": "#/$defs/Id"
           }
+        },
+        "layerId": {
+          "description": "The layer this belongs to (M6 layers). Absent: the first layer.",
+          "$ref": "#/$defs/Id"
         }
       }
     },
@@ -1346,6 +1361,43 @@
         },
         "ownerBodyId": {
           "$ref": "#/$defs/Id"
+        },
+        "layerId": {
+          "description": "The layer this belongs to (M6 layers). Absent: the first layer.",
+          "$ref": "#/$defs/Id"
+        }
+      }
+    },
+    "Layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A drawing layer. Parts take the layer of their geometry. A layer not in the mechanism keeps its parts out of solving, clearance and suggestions; alternatives are layers of which the app keeps at most one in the mechanism.",
+      "required": ["id", "name", "visible", "locked", "inMechanism"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "color": {
+          "description": "Display colour of the layer's ink and geometry; absent: the app's default colours.",
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "inMechanism": {
+          "type": "boolean"
+        },
+        "alternative": {
+          "type": "boolean"
         }
       }
     }

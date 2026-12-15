@@ -70,7 +70,8 @@
   "ground": [
    "01JSKETCH00000000000000002",
    "01JSKETCH00000000000000003"
-  ]
+  ],
+  "drives": []
  },
  "document": {
   "schemaVersion": 1,

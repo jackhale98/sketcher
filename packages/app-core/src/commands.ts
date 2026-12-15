@@ -9,6 +9,7 @@
 import type {
   Annotation,
   Body,
+  Layer,
   Driver,
   Joint,
   Measurement,
@@ -31,6 +32,7 @@ export interface Collections {
   studies: Study;
   underlays: Underlay;
   annotations: Annotation;
+  layers: Layer;
 }
 export type CollectionName = keyof Collections;
 export const COLLECTIONS: readonly CollectionName[] = [
@@ -43,6 +45,7 @@ export const COLLECTIONS: readonly CollectionName[] = [
   'studies',
   'underlays',
   'annotations',
+  'layers',
 ];
 
 export type Items = { [K in CollectionName]?: Collections[K][] };
@@ -61,6 +64,7 @@ export type DocumentParts = Partial<
     | 'studies'
     | 'underlays'
     | 'annotations'
+    | 'layers'
   >
 >;
 
@@ -119,6 +123,8 @@ export function getList<K extends CollectionName>(doc: ProjectDocument, k: K): r
       return doc.model.drivers as Collections[K][];
     case 'annotations':
       return (doc.annotations ?? []) as Collections[K][];
+    case 'layers':
+      return (doc.layers ?? []) as Collections[K][];
     default:
       return doc[k as 'measurements' | 'studies' | 'underlays'] as Collections[K][];
   }
@@ -144,6 +150,11 @@ function setList<K extends CollectionName>(
       // No notes: no field, so a document without notes stays as it was.
       if (list.length) return { ...doc, annotations: list as Annotation[] };
       const { annotations: _a, ...rest } = doc;
+      return rest as ProjectDocument;
+    }
+    case 'layers': {
+      if (list.length) return { ...doc, layers: list as Layer[] };
+      const { layers: _l, ...rest } = doc;
       return rest as ProjectDocument;
     }
     default:

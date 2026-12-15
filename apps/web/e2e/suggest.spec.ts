@@ -140,7 +140,7 @@ test('Layers: hidden ink is not drawn and cannot be picked; shown again, it can'
   await expect(page.getByTestId('save-status')).toHaveText('Saved');
   const layer = async (key: string, on: boolean) => {
     await page.getByTestId('open-settings').click();
-    await page.locator(`[data-layer="${key}"]`).setChecked(on);
+    await page.locator(`[data-show="${key}"]`).setChecked(on);
     await page.getByRole('button', { name: 'Close' }).click();
   };
   await layer('ink', false);
@@ -201,4 +201,46 @@ test('Notes: added with Measure → Note, on a part they move with it; edited an
   await expect.poll(async () => (await notes()).length).toBe(0);
   await page.keyboard.press('Control+z');
   await expect.poll(async () => (await notes()).length).toBe(1);
+});
+
+const ring = (c: [number, number], r: number, from = 0): [number, number][] =>
+  Array.from({ length: 41 }, (_, k) => {
+    const t = from + (2 * Math.PI * k) / 40;
+    const rr = r + 0.6 * Math.sin(k * 1.9);
+    return [c[0] + rr * Math.cos(t), c[1] - rr * Math.sin(t)];
+  });
+
+test('Suggest: gears from two touching circles, a belt from two circles and two tangent lines', async ({
+  page,
+}, info) => {
+  await tool(page, 'pen');
+  // Gears: r 40 at (140,200) and r 25 at (205,200), touching.
+  await gesture(page, ring([140, 200], 40), { kind: 'pen', id: 3 });
+  await gesture(page, ring([205, 200], 25, 1), { kind: 'pen', id: 3 });
+  // Belt: r 20 at (120,320) and (260,320), runs along y 300 and 340.
+  await gesture(page, ring([120, 320], 20), { kind: 'pen', id: 3 });
+  await gesture(page, ring([260, 320], 20, 2), { kind: 'pen', id: 3 });
+  await gesture(page, wobble([120, 300], [260, 300]), { kind: 'pen', id: 3 });
+  await gesture(page, wobble([120, 340], [260, 340]), { kind: 'pen', id: 3 });
+  await tool(page, 'suggest');
+  await expect(page.getByTestId('suggestion-count')).toHaveText('2 suggestions');
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-suggest-drives.png` });
+
+  await tap(page, 100, 200);
+  await expect(page.getByTestId('suggestion-card')).toContainText('Gears');
+  await expect(page.getByTestId('suggestion-card')).toContainText('circles touch outside');
+  await page.getByTestId('suggestion-accept').click();
+  type J = { model: { joints: { kind: string; crossed?: boolean; mesh?: string }[] } };
+  let d = (await savedDoc(page)) as unknown as J;
+  expect(d.model.joints.map((j) => j.kind).sort()).toEqual(['gear', 'revolute', 'revolute']);
+  await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+
+  await tap(page, 190, 300);
+  await expect(page.getByTestId('suggestion-card')).toContainText('Belt');
+  await page.getByTestId('suggestion-flip').click();
+  d = (await savedDoc(page)) as unknown as J;
+  expect(d.model.joints.find((j) => j.kind === 'belt')).toMatchObject({ crossed: true });
+  await expect(page.getByTestId('suggestion-count')).toHaveText(
+    'Nothing to suggest: draw links whose ends meet',
+  );
 });

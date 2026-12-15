@@ -86,8 +86,16 @@ import {
   type WorldSample,
   ulid,
   addNoteCommand,
-  DEFAULT_LAYERS,
-  type Layers,
+  addLayerCommand,
+  deleteLayerCommand,
+  moveToLayerCommand,
+  onLayer,
+  reorderLayersCommand,
+  suggestView,
+  updateLayerCommand,
+  useAlternativeCommand,
+  DEFAULT_SHOW,
+  type Show,
   recognize,
   acceptCommand,
   SuggestTool,
@@ -103,6 +111,7 @@ import {
   type StudyShapeOptions,
 } from '@mechsketch/app-core';
 import type {
+  Layer,
   Body,
   Measurement,
   PathRef,
@@ -123,12 +132,12 @@ export interface Prefs {
   /** 'strokeEnd' suits E Ink: readouts update when a gesture ends (plan §13.1). */
   readoutTiming: 'live' | 'strokeEnd';
   inkWidthPx: number;
-  /** What the sheet shows (M6). */
-  layers: Layers;
+  /** What the sheet shows, by kind (M6). */
+  show: Show;
 }
 
 export const DEFAULT_PREFS: Prefs = {
-  layers: DEFAULT_LAYERS,
+  show: DEFAULT_SHOW,
   snap: DEFAULT_SNAP,
   fingerMode: 'auto',
   readoutTiming: 'live',
@@ -149,7 +158,7 @@ export const TOOL_HINTS: Record<ToolName, string> = {
   pick: 'Tap a point',
 };
 
-export type PanelTab = 'measurements' | 'studies' | 'images';
+export type PanelTab = 'layers' | 'measurements' | 'studies' | 'images';
 
 const EMPTY: ReadonlySet<string> = new Set();
 
@@ -316,10 +325,10 @@ export class Editor {
           ...structuredClone(DEFAULT_PREFS),
           ...prefs,
           snap: { ...DEFAULT_SNAP, ...prefs.snap },
-          layers: { ...DEFAULT_LAYERS, ...prefs.layers },
+          show: { ...DEFAULT_SHOW, ...prefs.show },
         };
       this.router.fingerMode = this.prefs.fingerMode;
-      this.applyLayers();
+      this.applyShow();
       const loaded = await this.store.loadCurrent();
       if (loaded) {
         this.resetTo(loaded.doc);
@@ -412,6 +421,57 @@ export class Editor {
     if (this.tool instanceof SelectTool) this.tool.area = this.selectArea;
   }
 
+  // ---------- drawing layers (M6, ADR-016) ----------
+
+  /** The layer new drawing goes on (not saved: the top usable layer when unset or gone). */
+  activeLayerId = $state<string | null>(null);
+  get activeLayer(): Layer | undefined {
+    const ls = this.doc.layers ?? [];
+    const usable = (l: Layer) => l.visible && !l.locked;
+    return (
+      ls.find((l) => l.id === this.activeLayerId && usable(l)) ?? [...ls].reverse().find(usable) ?? ls.at(-1)
+    );
+  }
+
+  setActiveLayer(id: string): void {
+    this.activeLayerId = id;
+  }
+
+  addLayer(): void {
+    const r = addLayerCommand(this.doc);
+    if (this.execute(r.command, 'Add layer')) this.activeLayerId = r.id;
+  }
+
+  updateLayer(id: string, patch: Partial<Omit<Layer, 'id'>>, label = 'Change layer'): void {
+    const c = updateLayerCommand(this.doc, id, patch);
+    if (c) this.execute(c, label);
+  }
+
+  useAlternative(id: string): void {
+    const c = useAlternativeCommand(this.doc, id);
+    if (c) this.execute(c, 'Use this option');
+  }
+
+  moveLayer(id: string, by: -1 | 1): void {
+    const c = reorderLayersCommand(this.doc, id, by);
+    if (c) this.execute(c, 'Reorder layers');
+  }
+
+  deleteLayer(id: string): void {
+    const c = deleteLayerCommand(this.doc, id);
+    if (!c) {
+      this.notice = 'A sketch keeps at least one layer.';
+      return;
+    }
+    if (this.execute(c, 'Delete layer') && this.activeLayerId === id) this.activeLayerId = null;
+  }
+
+  /** Move the selection (parts with all their geometry) to a layer. */
+  moveSelectionToLayer(id: string): void {
+    const c = moveToLayerCommand(this.doc, this.selection, id);
+    if (c) this.execute(c, 'Move to layer');
+  }
+
   // ---------- notes (M6) ----------
 
   /** Note mode: where the next note goes, while its text is typed. */
@@ -433,16 +493,16 @@ export class Editor {
     this.execute({ type: 'replace', items: { annotations: [{ ...a, text: t }] } }, 'Edit note');
   }
 
-  /** Show or hide a layer (saved with the device's settings). */
-  setLayer(key: keyof Layers, on: boolean): void {
-    this.prefs.layers = { ...this.prefs.layers, [key]: on };
+  /** Show or hide a kind of thing (saved with the device's settings). */
+  setShow(key: keyof Show, on: boolean): void {
+    this.prefs.show = { ...this.prefs.show, [key]: on };
     this.savePrefs();
-    this.applyLayers();
+    this.applyShow();
   }
 
   /** Hidden ink and geometry leave the index too: not drawn, not tapped, not snapped to. */
-  private applyLayers(): void {
-    this.index.hide = { stroke: !this.prefs.layers.ink, primitive: !this.prefs.layers.geometry };
+  private applyShow(): void {
+    this.index.hide = { stroke: !this.prefs.show.ink, primitive: !this.prefs.show.geometry };
     this.layersTick++;
   }
   /** Bumped when layers change (the canvas redraws). */
@@ -463,7 +523,9 @@ export class Editor {
   showDismissed = $state(false);
   selectedSuggestion = $state<string | null>(null);
   /** Recognition of the committed document, while the Suggest tool is out. */
-  recognition = $derived(this.toolName === 'suggest' ? recognize(this.doc) : null);
+  recognition = $derived(
+    this.toolName === 'suggest' ? recognize(suggestView(this.doc, this.activeLayer?.id ?? null)) : null,
+  );
   /** What the overlay shows and taps can pick. */
   suggestions = $derived(
     (this.recognition?.suggestions ?? []).filter((s) => this.showDismissed || !this.dismissed.has(s.id)),
@@ -749,8 +811,8 @@ export class Editor {
       inkColor: '#34312c',
       commit: (cmd, label) => this.execute(cmd, label),
       select: (ids, mode) => this.select(ids, mode),
-      imagesHidden: !this.prefs.layers.images,
-      notesHidden: !this.prefs.layers.measurements,
+      imagesHidden: !this.prefs.show.images,
+      notesHidden: !this.prefs.show.measurements,
       requestNote: (at, bodyId) => (this.pendingNote = { at, bodyId }),
       requestCalibration: (req) => (this.pendingCalibration = req),
       pivotFor: (id) => this.pivotFor(id),
@@ -775,7 +837,9 @@ export class Editor {
 
   // ---------- document changes ----------
 
-  execute(cmd: Command, label: string): boolean {
+  execute(cmd0: Command, label: string): boolean {
+    // New ink, geometry and notes go on the active layer.
+    const cmd = onLayer(cmd0, this.doc.layers?.length ? (this.activeLayer?.id ?? null) : null);
     try {
       const before = this.doc.studies;
       this.applyChange(this.history.execute(cmd, label));

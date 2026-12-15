@@ -58,7 +58,7 @@
           evaluated: editor.evaluated,
           handles: handles(),
           study: editor.studyResult ? { result: editor.studyResult, index: editor.studyIndex } : null,
-          layers: editor.prefs.layers,
+          show: editor.prefs.show,
           suggestions:
             editor.toolName === 'suggest'
               ? { list: editor.suggestions, selected: editor.selectedSuggestion }

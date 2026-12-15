@@ -9,13 +9,13 @@
  */
 import type { Primitive, ProjectDocument } from '@mechsketch/schema';
 import { SAMPLE_STRIDE } from '@mechsketch/sketch';
-import { bodyById, makePartCommand, worldEntity } from './bodies.ts';
+import { bodyById, makePartCommand, worldEntity, worldToLocal } from './bodies.ts';
 import { applyCommand, type Command } from './commands.ts';
 import type { Point } from './coords.ts';
 import { isApproximate } from './document.ts';
 import { dist, distToSegment } from './geometry.ts';
 import { ulid } from './ids.ts';
-import { pinJointCommand } from './joints.ts';
+import { beltJointCommand, gearJointCommand, pinJointCommand } from './joints.ts';
 import { jointWorldPoint } from './mechanism.ts';
 import { formatLength } from './units.ts';
 
@@ -35,7 +35,26 @@ export type Member = { kind: 'item'; id: string } | { kind: 'body'; id: string }
 export type Suggestion =
   | { id: string; kind: 'part'; itemIds: string[]; at: Point; reason: string }
   | { id: string; kind: 'pin'; at: Point; members: Member[]; reason: string }
-  | { id: string; kind: 'shape'; itemId: string; shape: ShapeKind; primitive: Primitive; reason: string };
+  | { id: string; kind: 'shape'; itemId: string; shape: ShapeKind; primitive: Primitive; reason: string }
+  /** Two wheels whose circles touch: a gear mesh (outside, or one inside the other). */
+  | {
+      id: string;
+      kind: 'gear';
+      wheels: [string, string];
+      mesh: 'external' | 'internal';
+      at: Point;
+      reason: string;
+    }
+  /** Two wheels joined by two lines tangent to both: a belt, open or crossed. */
+  | {
+      id: string;
+      kind: 'belt';
+      wheels: [string, string];
+      lines: [string, string];
+      crossed: boolean;
+      at: Point;
+      reason: string;
+    };
 
 export interface Recognition {
   suggestions: Suggestion[];
@@ -45,7 +64,7 @@ export interface Recognition {
   items: { id: string; role: Role; fit: Fit }[];
 }
 
-export type Role = 'link' | 'block' | 'groundLine' | 'hatch' | 'mark' | 'unused';
+export type Role = 'link' | 'block' | 'groundLine' | 'hatch' | 'mark' | 'wheel' | 'belt' | 'unused';
 
 interface Item {
   id: string;
@@ -294,7 +313,10 @@ function itemsOf(doc: ProjectDocument): Item[] {
       closed,
       length: polyLength(pts),
       width: 0,
-      fit: { kind: 'free', rms: NaN },
+      fit:
+        e.value.kind === 'circle'
+          ? { kind: 'circle', rms: 0, primitive: e.value }
+          : { kind: 'free', rms: NaN },
       role: 'unused',
       box: box(pts),
       isStroke: false,
@@ -323,7 +345,7 @@ export function recognize(doc: ProjectDocument): Recognition {
     const a = it.pts[0]!;
     const b = it.pts[it.pts.length - 1]!;
     if (it.isStroke) it.closed = it.length > 4 * tol && dist(a, b) < Math.max(1.5 * tol, 0.12 * it.length);
-    if (it.isStroke && !it.body) it.fit = fitShape(it.pts, it.closed, it.length);
+    if (it.isStroke && (!it.body || it.closed)) it.fit = fitShape(it.pts, it.closed, it.length);
   }
   const diag = (i: Item) => Math.hypot(i.box.maxX - i.box.minX, i.box.maxY - i.box.minY);
   const centre = (i: Item) => ({ x: (i.box.minX + i.box.maxX) / 2, y: (i.box.minY + i.box.maxY) / 2 });
@@ -331,9 +353,89 @@ export function recognize(doc: ProjectDocument): Recognition {
   const straight = (i: Item) => !i.closed && (i.fit.kind === 'line' || (!i.isStroke && i.pts.length === 2));
   const nearEnd = (q: Point, i: Item) => ends(i).some((e) => dist(e, q) < tol);
 
+  // Wheels: circles that mesh, or are joined by two tangent lines (a belt). These take precedence
+  // over pivot marks and blocks.
+  const drives: Suggestion[] = [];
+  const circleOf = (i: Item) =>
+    i.fit.kind === 'circle' && i.fit.primitive?.kind === 'circle' ? i.fit.primitive : null;
+  const wheels = items.filter((i) => i.closed && circleOf(i) && circleOf(i)!.radius > 2 * tol);
+  const done = (a: Item, b: Item) =>
+    !!a.body &&
+    !!b.body &&
+    doc.model.joints.some(
+      (j) =>
+        (j.kind === 'gear' || j.kind === 'belt') &&
+        [j.bodyA, j.bodyB].includes(a.body!) &&
+        [j.bodyA, j.bodyB].includes(b.body!),
+    );
+  const lines = loose.filter((i) => !i.closed && straight(i) && i.isStroke);
+  for (let x = 0; x < wheels.length; x++)
+    for (let y = x + 1; y < wheels.length; y++) {
+      const A = wheels[x]!;
+      const B = wheels[y]!;
+      if (A.body && A.body === B.body) continue;
+      const ca = circleOf(A)!;
+      const cb = circleOf(B)!;
+      // Belt runs: a line with one end on each circle, tangent to both. Found first, so a belt
+      // already made keeps its lines out of shape suggestions.
+      const runs = lines.filter((l) => {
+        if (l.role === 'belt') return false;
+        const [p, q] = [l.pts[0]!, l.pts[l.pts.length - 1]!];
+        const on = (e: Point, c: typeof ca) => Math.abs(dist(e, c.center) - c.radius) < 2 * tol;
+        const ends = (on(p, ca) && on(q, cb)) || (on(p, cb) && on(q, ca));
+        const off = (c: typeof ca) => Math.abs(distToSegment(c.center, p, q) - c.radius) < 2 * tol;
+        return ends && off(ca) && off(cb);
+      });
+      if (done(A, B)) {
+        for (const r of runs) r.role = 'belt';
+        continue;
+      }
+      const d = dist(ca.center, cb.center);
+      const meshTol = Math.max(tol, 0.06 * Math.min(ca.radius, cb.radius));
+      const outside = Math.abs(d - (ca.radius + cb.radius));
+      const inside = Math.abs(d - Math.abs(ca.radius - cb.radius));
+      const mid = { x: (ca.center.x + cb.center.x) / 2, y: (ca.center.y + cb.center.y) / 2 };
+      if (Math.min(outside, inside) < meshTol) {
+        const mesh = outside <= inside ? 'external' : 'internal';
+        drives.push({
+          id: `gear:${[A.id, B.id].sort().join('+')}`,
+          kind: 'gear',
+          wheels: [A.id, B.id],
+          mesh,
+          at: mid,
+          reason: `circles touch ${mesh === 'external' ? 'outside' : 'inside'} (within ${L(Math.min(outside, inside))})`,
+        });
+        A.role = A.body ? A.role : 'wheel';
+        B.role = B.body ? B.role : 'wheel';
+        continue;
+      }
+      if (d <= ca.radius + cb.radius) continue;
+      if (runs.length < 2) continue;
+      const [r1, r2] = runs as [Item, Item];
+      const side = (l: Item, c: Point) => {
+        const a = l.pts[0]!;
+        const b = l.pts[l.pts.length - 1]!;
+        return Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+      };
+      const crossed = side(r1, ca.center) !== side(r1, cb.center);
+      drives.push({
+        id: `belt:${[A.id, B.id].sort().join('+')}`,
+        kind: 'belt',
+        wheels: [A.id, B.id],
+        lines: [r1.id, r2.id],
+        crossed,
+        at: mid,
+        reason: `two lines tangent to both circles${crossed ? ', crossing between them' : ''}`,
+      });
+      for (const w of [A, B]) if (!w.body) w.role = 'wheel';
+      r1.role = 'belt';
+      r2.role = 'belt';
+    }
+
   // Roles of loose ink, before junctions: hatching, long lines, small closed shapes.
-  const long = loose.filter((i) => straight(i) && i.length >= 0.8 * medLen);
+  const long = loose.filter((i) => straight(i) && i.length >= 0.8 * medLen && i.role === 'unused');
   for (const it of loose) {
+    if (it.role !== 'unused') continue;
     if (!it.closed && straight(it) && it.length < 0.2 * medLen) {
       const touches = long.some((g) => g !== it && ends(it).some((e) => distToPoly(e, g.pts).d < 2 * tol));
       if (touches) it.role = 'hatch';
@@ -498,7 +600,7 @@ export function recognize(doc: ProjectDocument): Recognition {
     if (candidate(it)) it.role = inJunction.has(it.id) ? (it.role === 'block' ? 'block' : 'link') : 'unused';
 
   // Suggestions.
-  const suggestions: Suggestion[] = [];
+  const suggestions: Suggestion[] = [...drives];
   for (const it of loose)
     if (it.role === 'link' || it.role === 'block')
       suggestions.push({
@@ -555,11 +657,20 @@ export function recognize(doc: ProjectDocument): Recognition {
 
 // ---------- accepting ----------
 
+/** The circle fitted to an owned stroke, in world terms (recognize() fits owned closed strokes too). */
+function fitOwnedCircle(doc: ProjectDocument, strokeId: string): Primitive | undefined {
+  const it = itemsOf(doc).find((i) => i.id === strokeId);
+  if (!it) return undefined;
+  return fitShape(it.pts, true, it.length).primitive;
+}
+
 export interface AcceptOptions {
   /** A pin accepted as a weld. */
   weld?: boolean;
   /** Join the loose strokes of a pin's members into one part instead of pinning them. */
   join?: boolean;
+  /** A belt the other way round (open ↔ crossed). */
+  flip?: boolean;
 }
 
 /**
@@ -577,6 +688,56 @@ export function acceptCommand(
       command: { type: 'add', primitives: [{ ...s.primitive, id: ulid() }] },
       label: `Add ${s.shape} from ink`,
     };
+  if (s.kind === 'gear' || s.kind === 'belt') {
+    const commands: Command[] = [];
+    let d = doc;
+    const run = (c: Command) => {
+      commands.push(c);
+      d = applyCommand(d, c).doc;
+    };
+    // Each wheel needs a circle on its own part: fit one to the ink (the ink stays), then make
+    // the part (or put the circle on the wheel's part when it already has one).
+    const circleIds = s.wheels.map((id) => {
+      const prim = d.sketch.primitives.find((p) => p.id === id);
+      if (prim?.kind === 'circle') {
+        if (!prim.ownerBodyId) run(makePartCommand(d, [id])!.command);
+        return id;
+      }
+      const it = recognize(d).items.find((x) => x.id === id);
+      const st = d.sketch.strokes.find((x) => x.id === id);
+      const fit = it?.fit.primitive ?? fitOwnedCircle(d, id);
+      if (!st || fit?.kind !== 'circle') throw new Error('That wheel is no longer a circle.');
+      const cid = ulid();
+      const owner = st.ownerBodyId ? bodyById(d, st.ownerBodyId) : undefined;
+      const centre = owner ? worldToLocal(owner.pose, fit.center) : fit.center;
+      run({
+        type: 'add',
+        primitives: [
+          {
+            kind: 'circle',
+            id: cid,
+            center: centre,
+            radius: fit.radius,
+            sourceStrokeIds: [id],
+            ...(owner ? { ownerBodyId: owner.id } : {}),
+            ...(st.layerId ? { layerId: st.layerId } : {}),
+          },
+        ],
+      });
+      if (!owner) run(makePartCommand(d, [id, cid])!.command);
+      return cid;
+    });
+    const [a, b] = circleIds as [string, string];
+    run(
+      s.kind === 'gear'
+        ? gearJointCommand(d, { circleA: a, circleB: b }).command
+        : beltJointCommand(d, { circleA: a, circleB: b, crossed: s.crossed !== !!opts.flip }).command,
+    );
+    return {
+      command: { type: 'batch', commands },
+      label: s.kind === 'gear' ? 'Add gears' : s.crossed !== !!opts.flip ? 'Add crossed belt' : 'Add belt',
+    };
+  }
   if (s.kind === 'part') {
     const r = makePartCommand(doc, s.itemIds);
     if (!r) throw new Error('That ink is already part of a part.');

@@ -1177,7 +1177,45 @@ export function bodiesAt(ctx: Pick<ToolContext, 'doc' | 'index'>, p: Point, tol:
     const owner = ctx.index.owner(h.id) ?? ctx.doc.model.groundBodyId;
     if (!out.includes(owner)) out.push(owner);
   }
+  // Inside a part's closed outline (a disc, a gear, a cam, a plate) counts as on the part, so a
+  // pivot can go anywhere in it. Smallest enclosing outline first.
+  for (const e of enclosing(ctx, p, tol)) if (!out.includes(e)) out.push(e);
   return out;
+}
+
+/** Parts whose closed outline (circle, closed polyline, or a stroke whose ends meet) contains p. */
+function enclosing(ctx: Pick<ToolContext, 'doc' | 'index'>, p: Point, tol: number): string[] {
+  const found: { owner: string; area: number }[] = [];
+  for (const id of ctx.index.query(inflate({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol))) {
+    const owner = ctx.index.owner(id);
+    if (!owner) continue;
+    const e = ctx.index.entity(id)!;
+    let poly: Point[] | null = null;
+    if (e.kind === 'primitive') {
+      const q = e.value;
+      if (q.kind === 'circle') {
+        if (Math.hypot(q.center.x - p.x, q.center.y - p.y) < q.radius)
+          found.push({ owner, area: Math.PI * q.radius ** 2 });
+        continue;
+      }
+      if (q.kind === 'polyline' && q.closed) poly = q.points;
+    } else {
+      const s = e.value.samples;
+      const pts: Point[] = [];
+      for (let i = 0; i + 1 < s.length; i += SAMPLE_STRIDE) pts.push({ x: s[i]!, y: s[i + 1]! });
+      let len = 0;
+      for (let i = 1; i < pts.length; i++) len += dist(pts[i - 1]!, pts[i]!);
+      if (pts.length > 3 && dist(pts[0]!, pts[pts.length - 1]!) < Math.max(2 * tol, 0.12 * len)) poly = pts;
+    }
+    if (poly && insidePolygon(p, poly)) {
+      let a = 0;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++)
+        a += poly[j]!.x * poly[i]!.y - poly[i]!.x * poly[j]!.y;
+      found.push({ owner, area: Math.abs(a) / 2 });
+    }
+  }
+  found.sort((a, b) => a.area - b.area);
+  return [...new Set(found.map((f) => f.owner))];
 }
 
 /**
@@ -1501,8 +1539,14 @@ export class SuggestTool extends BaseTool {
       if (hit)
         best =
           list.find(
+            (s) =>
+              ((s.kind === 'gear' || s.kind === 'belt') && s.wheels.includes(hit)) ||
+              (s.kind === 'belt' && s.lines.includes(hit)),
+          ) ??
+          list.find(
             (s) => (s.kind === 'part' && s.itemIds.includes(hit)) || (s.kind === 'shape' && s.itemId === hit),
-          ) ?? null;
+          ) ??
+          null;
     }
     this.pick(best?.id ?? null);
   }

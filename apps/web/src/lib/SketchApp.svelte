@@ -157,8 +157,8 @@
       class="icon"
       class:on={editor.panel !== null}
       onclick={() => (editor.panel = editor.panel ? null : 'measurements')}
-      aria-label="Measurements, sweeps and images"
-      title="Measurements, sweeps and images"
+      aria-label="Layers, measurements, studies and images"
+      title="Layers, measurements, studies and images"
       data-testid="open-panel"
     >
       <Icon name="list" />

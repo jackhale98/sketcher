@@ -12,10 +12,15 @@
 
 Deliverables: the §10 pipeline (`recognize.ts`), suggestion overlay, and accept / edit (weld instead, join into one part) / dismiss / accept all. Provenance: parts own their strokes, and shapes name their strokes. Also lasso, layer visibility and notes (also in the SVG and PDF exports).
 
+## Added after M6: drawing layers (ADR-016)
+
+Named layers with colours, show/hide, lock and "in the mechanism", plus options to compare (one in use at a time; the others are drawn faint and kept out of the mechanism). They live in the Layers tab of the side panel, and the status bar shows the layer you are drawing on. Tested by `packages/app-core/test/layers.test.ts`, the layer export tests and `apps/web/e2e/layers.spec.ts` at three sizes.
+
 ## Owner decisions taken during M6
 
 - Supernote: hybrid native wrapper (ADR-010).
 - Notes added to schema v1 as an optional `annotations` list, without a version bump (pre-release).
+- Drawing layers with colours and options to compare (ADR-016), also in schema v1 without a bump.
 
 ## For the owner to try
 

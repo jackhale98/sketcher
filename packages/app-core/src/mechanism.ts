@@ -12,6 +12,7 @@
  */
 
 import type { Body, Driver, Joint, Pose2, ProjectDocument, Study } from '@mechsketch/schema';
+import { mechanismView } from './layers.ts';
 import { bodyById, partsLeftEmpty } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { bodyPointToWorld } from './coords.ts';
@@ -57,7 +58,9 @@ function studyParts(
 }
 
 /** Build the solver model for the document's mechanism, optionally including a study's sweep joints. */
-export function buildSolverModel(doc: ProjectDocument, opts: { studyId?: string } = {}): MechanismBuild {
+export function buildSolverModel(doc0: ProjectDocument, opts: { studyId?: string } = {}): MechanismBuild {
+  // Parts on layers kept out of the mechanism take no part (their joints are left out).
+  const doc = mechanismView(doc0);
   const study = opts.studyId ? doc.studies.find((s) => s.id === opts.studyId) : undefined;
   const own = studyParts(doc, study);
   const ground = doc.model.groundBodyId;

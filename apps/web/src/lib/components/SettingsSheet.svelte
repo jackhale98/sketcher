@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { DECLARED_SCALES, LAYER_LABELS, metresToUnit, unitToMetres } from '@mechsketch/app-core';
+  import { DECLARED_SCALES, SHOW_LABELS, metresToUnit, unitToMetres } from '@mechsketch/app-core';
   import type { UnitSettings } from '@mechsketch/schema';
   import type { Editor } from '../editor.svelte.ts';
   import { TRASH_DAYS, type DocSummary, type TrashSummary } from '../persist/db.ts';
@@ -249,18 +249,21 @@
 
   <section>
     <h3>Show</h3>
-    {#each LAYER_LABELS as l (l.key)}
+    {#each SHOW_LABELS as l (l.key)}
       <label class="check">
         <input
           type="checkbox"
-          checked={editor.prefs.layers[l.key]}
-          onchange={(e) => editor.setLayer(l.key, (e.currentTarget as HTMLInputElement).checked)}
-          data-layer={l.key}
+          checked={editor.prefs.show[l.key]}
+          onchange={(e) => editor.setShow(l.key, (e.currentTarget as HTMLInputElement).checked)}
+          data-show={l.key}
         />
         {l.label}
       </label>
     {/each}
-    <p class="small">Hidden ink and shapes cannot be tapped or snapped to. Exports always show everything.</p>
+    <p class="small">
+      Hidden ink and shapes cannot be tapped or snapped to. These settings are for this device and don't
+      change exports; hidden drawing layers (Layers panel) are left out of exports.
+    </p>
   </section>
 
   <section>

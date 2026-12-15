@@ -28,6 +28,14 @@
     pause: 'M8 5v14M16 5v14',
     prev: 'M15 6l-6 6 6 6',
     next: 'M9 6l6 6-6 6',
+    eye: 'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12zM12 9a3 3 0 1 0 0.01 0z',
+    eyeOff: 'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12zM4 4l16 16',
+    lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+    unlock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',
+    layers: 'M12 4l9 5-9 5-9-5zM3 14l9 5 9-5',
+    up: 'M6 15l6-6 6 6',
+    down: 'M6 9l6 6 6-6',
+    more: 'M5 12h0.01M12 12h0.01M19 12h0.01',
   } as const;
   export type IconName = keyof typeof ICONS;
 </script>

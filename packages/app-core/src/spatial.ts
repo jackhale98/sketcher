@@ -104,6 +104,10 @@ export class SceneIndex {
   /** Bring the index up to date with `doc`. */
   sync(doc: ProjectDocument): void {
     if (this.doc === doc) return;
+    const ls = doc.layers ?? [];
+    this.firstLayer = ls[0]?.id;
+    this.hiddenLayers = new Set(ls.filter((l) => !l.visible).map((l) => l.id));
+    this.lockedLayers = new Set(ls.filter((l) => l.locked).map((l) => l.id));
     // Cell ≈ 64 CSS px at 100% zoom; rebuild when the document's scale changes (calibration).
     const cell = doc.scale.nominalMetresPerCssPx * 64;
     if (cell !== this.cellFor) {
@@ -138,16 +142,41 @@ export class SceneIndex {
     this.doc = doc;
   }
 
-  /** Kinds on a hidden layer (M6): left out of queries, so they are neither drawn nor hit. */
+  /** Kinds shown or not (M6 Show settings): hidden kinds are neither drawn nor hit. */
   hide = { stroke: false, primitive: false };
+  /** Drawing layers (M6): hidden ones are neither drawn nor hit; locked ones are drawn, not hit. */
+  private hiddenLayers = new Set<string>();
+  private lockedLayers = new Set<string>();
+  private firstLayer: string | undefined;
 
+  private layerOf(id: string): string | undefined {
+    return this.known.get(id)?.src.layerId ?? this.firstLayer;
+  }
+
+  private shown(id: string): boolean {
+    const k = this.known.get(id)?.world.kind;
+    if (k && this.hide[k]) return false;
+    const l = this.layerOf(id);
+    return !(l && this.hiddenLayers.has(l));
+  }
+
+  /** What taps, boxes and snapping see: shown, on an unlocked layer. */
   query(b: Box): string[] {
-    const ids = this.grid.query(b);
-    if (!this.hide.stroke && !this.hide.primitive) return ids;
-    return ids.filter((id) => {
-      const k = this.known.get(id)?.world.kind;
-      return !(k && this.hide[k]);
+    return this.grid.query(b).filter((id) => {
+      if (!this.shown(id)) return false;
+      const l = this.layerOf(id);
+      return !(l && this.lockedLayers.has(l));
     });
+  }
+
+  /** What is drawn: shown (locked layers included). */
+  visible(b: Box): string[] {
+    return this.grid.query(b).filter((id) => this.shown(id));
+  }
+
+  /** The drawing layer an entity is on (the first layer when it names none). */
+  layer(id: string): string | undefined {
+    return this.layerOf(id);
   }
 
   /** The entity in world coordinates. */

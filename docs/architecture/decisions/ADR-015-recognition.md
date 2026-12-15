@@ -19,6 +19,10 @@ Plan §10: recognition is assistance, never a requirement. Manual authoring (Mak
      - a **pin** at each cluster of link ends, T or X (between the parts there);
      - a **ground pin** at a link end on a ground cue;
      - a **shape**: a stroke that is clearly a line, circle or arc can become that geometry. The new primitive records the stroke in `sourceStrokeIds`, and the ink stays.
+     - **gears**: two circles (hand-drawn or Circle tool) that touch, outside or one inside the other, within 6% of the smaller radius;
+     - a **belt**: two circles joined by two straight lines, each with an end on each circle and tangent to both. It is crossed when a line passes between the centres. "Open belt instead" / "Crossed instead" flips it.
+
+     Accepting a gear or belt fits a circle to each hand-drawn wheel (the ink stays, and the circle names it in `sourceStrokeIds`), makes each wheel a part, and adds the joint. Axles to the ground come automatically, as with the Joint tool. Circles in a gear or belt take precedence over the pivot-mark and slider-block readings.
 - **Every suggestion carries a reason** in words and numbers ("ends within 0.8 mm", "end on the ground line", "strokes cross"), plus the strokes and points it rests on.
 - **Tolerance:** relative to the drawing, not the screen: the larger of 2.5 × the median pen width and 4% of the median link length. Recognition reads the whole sketch, not the current view.
 - **Accept** applies one ordinary, undoable command: Make part, then the joint, through the same functions the tools use. A pin whose parts are only suggested accepts those parts in the same step. Accepted entities are ordinary entities. Provenance: parts own their strokes, joints sit on those parts, and primitives name their strokes in `sourceStrokeIds`.
@@ -35,7 +39,7 @@ Plan §10: recognition is assistance, never a requirement. Manual authoring (Mak
 
 ## Out of scope for M6
 
-Sliders, slots, gears and belts are not suggested yet (the Joint tool does them in a few taps). There is no learning from the user's accepts and dismisses.
+Sliders, slots and racks are not suggested yet (the Joint tool does them in a few taps). There is no learning from the user's accepts and dismisses.
 
 ## Revisit if
 

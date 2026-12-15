@@ -56,6 +56,20 @@
   >
     ⌖<span class="word">&nbsp;Origin</span>
   </button>
+  {#if editor.doc.layers?.length && editor.activeLayer}
+    {@const l = editor.activeLayer}
+    <button
+      class="mini layer"
+      onclick={() => (editor.panel = editor.panel === 'layers' ? null : 'layers')}
+      title="Drawing on {l.name}: open the layers"
+      aria-label="Layer: {l.name}. Open the layers"
+      data-testid="active-layer"
+    >
+      <span class="dot" style:background={l.color ?? 'var(--ink)'}></span><span class="word">
+        &nbsp;{l.name}
+      </span>
+    </button>
+  {/if}
   {#if mech}
     <button
       class="mini mech"
@@ -149,6 +163,17 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
+  }
+  .layer .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+  }
+  .layer .word {
+    max-width: 9em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .mini {
     min-width: 32px;

@@ -12,10 +12,14 @@ import { entityBox } from './document.ts';
 import { EMPTY_BOX, unionBox, type Box } from './geometry.ts';
 import { jointWorldPoint } from './mechanism.ts';
 import { noteLabel, noteWorld } from './notes.ts';
+import { bodyLayer, layerOf } from './layers.ts';
 import type { StudyResult } from './study.ts';
 
-/** `ghost`: a moving part at another step of the motion, drawn faint under the drawing. */
-type Tone = { ghost?: boolean };
+/**
+ * `ghost`: a moving part at another step of the motion, drawn faint under the drawing. `color`:
+ * its layer's colour; `faded`: on a layer kept out of the mechanism (a parked option).
+ */
+type Tone = { ghost?: boolean; color?: string; faded?: boolean };
 export type Shape = Tone &
   (
     | /** Closed polygon, flat x,y pairs: a freehand stroke's ink. */
@@ -40,33 +44,51 @@ export type Shape = Tone &
 export function drawingShapes(doc: ProjectDocument, opts: { bodies?: ReadonlySet<string> } = {}): Shape[] {
   const out: Shape[] = [];
   const keep = (owner: string | undefined) => !opts.bodies || (!!owner && opts.bodies.has(owner));
+  // Layers (ADR-016): hidden ones are left out; colours and parked layers carry over.
+  const tone = (l: ReturnType<typeof layerOf>): Tone | null =>
+    !l
+      ? {}
+      : !l.visible
+        ? null
+        : { ...(l.color ? { color: l.color } : {}), ...(l.inMechanism ? {} : { faded: true }) };
   for (const s0 of doc.sketch.strokes) {
     if (!keep(s0.ownerBodyId)) continue;
+    const t = tone(layerOf(doc, s0));
+    if (!t) continue;
     const e = worldEntity(doc, { kind: 'stroke', value: s0 });
     if (e.kind !== 'stroke') continue;
     const xy = inkOutline(e.value.samples, e.value.style.width);
-    if (xy.length >= 6) out.push({ kind: 'ink', xy, color: e.value.style.color || null });
+    if (xy.length >= 6) out.push({ kind: 'ink', xy, color: e.value.style.color || null, ...t } as Shape);
   }
   for (const p0 of doc.sketch.primitives) {
     if (!keep(p0.ownerBodyId)) continue;
+    const t = tone(layerOf(doc, p0));
+    if (!t) continue;
     const e = worldEntity(doc, { kind: 'primitive', value: p0 });
     if (e.kind !== 'primitive') continue;
     const p = e.value;
     switch (p.kind) {
       case 'segment':
-        out.push({ kind: 'line', points: [p.start, p.end], closed: false });
+        out.push({ kind: 'line', points: [p.start, p.end], closed: false, ...t });
         break;
       case 'polyline':
-        out.push({ kind: 'line', points: p.points, closed: p.closed });
+        out.push({ kind: 'line', points: p.points, closed: p.closed, ...t });
         break;
       case 'circle':
-        out.push({ kind: 'circle', center: p.center, r: p.radius });
+        out.push({ kind: 'circle', center: p.center, r: p.radius, ...t });
         break;
       case 'arc':
-        out.push({ kind: 'arc', center: p.center, r: p.radius, start: p.startAngle, sweep: p.sweepAngle });
+        out.push({
+          kind: 'arc',
+          center: p.center,
+          r: p.radius,
+          start: p.startAngle,
+          sweep: p.sweepAngle,
+          ...t,
+        });
         break;
       case 'point':
-        out.push({ kind: 'dot', at: p.at });
+        out.push({ kind: 'dot', at: p.at, ...t });
         break;
     }
   }
@@ -75,11 +97,18 @@ export function drawingShapes(doc: ProjectDocument, opts: { bodies?: ReadonlySet
     if (j.kind !== 'revolute' && j.kind !== 'pinInSlot' && j.kind !== 'pinOnPath') continue;
     const at = jointWorldPoint(doc, j);
     const g = doc.model.groundBodyId;
-    if (at) out.push({ kind: 'pin', at, ground: j.bodyA === g || j.bodyB === g });
+    const ls = [j.bodyA, j.bodyB].filter((b) => b !== g).map((b) => bodyLayer(doc, b));
+    if (ls.some((l) => l && !l.visible)) continue;
+    const faded = ls.some((l) => l && !l.inMechanism);
+    if (at)
+      out.push({ kind: 'pin', at, ground: j.bodyA === g || j.bodyB === g, ...(faded ? { faded } : {}) });
   }
   if (!opts.bodies)
-    for (const a of doc.annotations ?? [])
+    for (const a of doc.annotations ?? []) {
+      const l = layerOf(doc, a);
+      if (l && !l.visible) continue;
       out.push({ kind: 'note', at: noteWorld(doc, a), text: noteLabel(a) });
+    }
   return out;
 }
 

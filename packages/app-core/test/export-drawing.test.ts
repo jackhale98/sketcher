@@ -201,3 +201,40 @@ describe('notes in exports', () => {
     expect(pdf).toContain('(Fit <here> & \\(check\\)) Tj');
   });
 });
+
+describe('layers in exports (ADR-016)', () => {
+  it('hidden layers are left out; colours carry over; a parked option is faint; the PDF has a legend', () => {
+    let d = drawing();
+    const [a, b, c] = [ulid(), ulid(), ulid()];
+    d = {
+      ...d,
+      layers: [
+        { id: a, name: 'Frame', visible: true, locked: false, inMechanism: true },
+        {
+          id: b,
+          name: 'Option A',
+          color: '#2f6db5',
+          visible: true,
+          locked: false,
+          inMechanism: false,
+          alternative: true,
+        },
+        { id: c, name: 'Sketchy', visible: false, locked: false, inMechanism: true },
+      ],
+      sketch: {
+        strokes: d.sketch.strokes.map((s) => ({ ...s, layerId: c })),
+        primitives: d.sketch.primitives.map((p, i) => ({ ...p, layerId: i ? a : b })),
+      },
+    };
+    const shapes = drawingShapes(d);
+    expect(shapes.map((s) => s.kind)).toEqual(['line', 'arc']);
+    expect(shapes[0]).toMatchObject({ color: '#2f6db5', faded: true });
+    const svg = drawingSvg(d, INFO, { box: drawingBox(d) });
+    expect(svg).toContain('opacity="0.35"');
+    expect(svg).toContain('stroke="#2f6db5"');
+    expect(svg).toContain('<ms:layers>Frame; Option A (not in use)</ms:layers>');
+    const pdf = String.fromCharCode(...snapshotPdf(d, INFO, { box: drawingBox(d) }));
+    expect(pdf).toContain('(Option A \\(not in use\\)) Tj');
+    expect(pdf).toContain('(Frame) Tj');
+  });
+});

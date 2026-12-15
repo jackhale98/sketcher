@@ -8,6 +8,7 @@
  */
 
 import {
+  mechanismView,
   LOCKED_HINT,
   bodyPointToWorld,
   bodyById,
@@ -82,7 +83,9 @@ export class MechanismSession {
   ) {}
 
   /** Joined into the mechanism (a mechanism joint reaches it). Pure: from the document. */
-  isJointed(doc: ProjectDocument, bodyId: string): boolean {
+  isJointed(doc0: ProjectDocument, bodyId: string): boolean {
+    // Joints of parts on layers out of the mechanism don't count (ADR-016).
+    const doc = mechanismView(doc0);
     return (
       doc.model.joints.some((j) => j.purpose === 'mechanism' && (j.bodyA === bodyId || j.bodyB === bodyId)) &&
       bodyId !== doc.model.groundBodyId

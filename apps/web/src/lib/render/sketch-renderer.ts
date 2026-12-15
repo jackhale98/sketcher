@@ -26,9 +26,11 @@ import {
   type SnapTarget,
   type StudyResult,
   type Suggestion,
-  type Layers,
-  DEFAULT_LAYERS,
+  type Show,
+  DEFAULT_SHOW,
   NOTE_FONT_PX,
+  PARKED_ALPHA,
+  bodyLayer,
   NOTE_LABEL_OFFSET,
   noteLabel,
   noteWorld,
@@ -540,7 +542,7 @@ export interface SceneState {
   handles: { pivot: Point; rotate: Point; bodyId: string } | null;
   study: { result: StudyResult; index: number } | null;
   /** What the sheet shows (default: everything). */
-  layers?: Layers;
+  show?: Show;
   /** Recognition suggestions (Suggest tool), and the one picked. */
   suggestions?: { list: readonly Suggestion[]; selected: string | null };
 }
@@ -554,9 +556,21 @@ function drawEntity(
   ctx: CanvasRenderingContext2D,
   e: { kind: 'stroke'; value: Stroke } | { kind: 'primitive'; value: Primitive },
   k: number,
-  pal: Palette,
+  pal0: Palette,
   sel: boolean,
+  look?: LayerLook,
 ): void {
+  // A layer's colour replaces the ink and geometry colours (the stroke's own colour is kept in
+  // the document); a parked layer is drawn faint.
+  const pal = look?.color ? { ...pal0, ink: look.color, geom: look.color } : pal0;
+  const alpha = look?.alpha ?? 1;
+  if (alpha !== 1) {
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    drawEntity(ctx, e, k, pal, sel);
+    ctx.restore();
+    return;
+  }
   if (e.kind === 'stroke') {
     const path = strokePath(e.value);
     if (sel) {
@@ -566,7 +580,7 @@ function drawEntity(
       ctx.stroke(path);
       ctx.globalAlpha /= 0.35;
     }
-    ctx.fillStyle = sel ? pal.accent : e.value.style.color || pal.ink;
+    ctx.fillStyle = sel ? pal.accent : pal !== pal0 ? pal.ink : e.value.style.color || pal.ink;
     ctx.fill(path);
     return;
   }
@@ -628,6 +642,26 @@ function drawEntity(
   ctx.restore();
 }
 
+/** How a drawing layer looks: its colour (or the defaults) and strength. */
+interface LayerLook {
+  color: string | null;
+  alpha: number;
+  visible: boolean;
+  order: number;
+}
+
+function layerLooks(d: ProjectDocument): { of: (layerId: string | undefined) => LayerLook | undefined } {
+  const ls = d.layers ?? [];
+  const map = new Map(
+    ls.map((l, i) => [
+      l.id,
+      { color: l.color ?? null, alpha: l.inMechanism ? 1 : PARKED_ALPHA, visible: l.visible, order: i },
+    ]),
+  );
+  const first = ls[0]?.id;
+  return { of: (id) => (ls.length ? (map.get(id ?? first!) ?? map.get(first!)) : undefined) };
+}
+
 /** Draw a part's own (local) geometry at `pose`. */
 function drawPartAt(
   ctx: CanvasRenderingContext2D,
@@ -637,18 +671,25 @@ function drawPartAt(
   k: number,
   pal: Palette,
   sel: boolean,
-  layers: Layers = DEFAULT_LAYERS,
+  layers: Show = DEFAULT_SHOW,
 ): void {
   ctx.save();
   const c = Math.cos(pose.theta);
   const s = Math.sin(pose.theta);
   ctx.transform(c, s, -s, c, pose.x, pose.y);
+  const looks = layerLooks(d);
   if (layers.ink)
-    for (const value of d.sketch.strokes)
-      if (value.ownerBodyId === bodyId) drawEntity(ctx, { kind: 'stroke', value }, k, pal, sel);
+    for (const value of d.sketch.strokes) {
+      const look = looks.of(value.layerId);
+      if (value.ownerBodyId === bodyId && look?.visible !== false)
+        drawEntity(ctx, { kind: 'stroke', value }, k, pal, sel, look);
+    }
   if (layers.geometry)
-    for (const value of d.sketch.primitives)
-      if (value.ownerBodyId === bodyId) drawEntity(ctx, { kind: 'primitive', value }, k, pal, sel);
+    for (const value of d.sketch.primitives) {
+      const look = looks.of(value.layerId);
+      if (value.ownerBodyId === bodyId && look?.visible !== false)
+        drawEntity(ctx, { kind: 'primitive', value }, k, pal, sel, look);
+    }
   ctx.restore();
 }
 
@@ -660,7 +701,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
   ctx.fillStyle = pal.paper;
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
 
-  const layers = s.layers ?? DEFAULT_LAYERS;
+  const layers = s.show ?? DEFAULT_SHOW;
   // Images under everything.
   for (const u of layers.images ? display.underlays : []) {
     if (u.hidden || u.source.kind !== 'blob') continue;
@@ -693,7 +734,8 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
   for (const b of display.model.bodies) if (committedPose.get(b.id) !== b.pose) moved.set(b.id, b.pose);
   const selectedParts = new Set(display.model.bodies.filter((b) => s.selection.has(b.id)).map((b) => b.id));
 
-  const ids = s.index.query({
+  const looks = layerLooks(display);
+  const ids = s.index.visible({
     minX: v.centerX - v.width / 2 / k - pad,
     minY: v.centerY - v.height / 2 / k - pad,
     maxX: v.centerX + v.width / 2 / k + pad,
@@ -715,13 +757,17 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
   }
 
   let drawn = 0;
+  // Bottom layer first.
+  if (display.layers?.length)
+    ids.sort((a, b) => (looks.of(s.index.layer(a))?.order ?? 0) - (looks.of(s.index.layer(b))?.order ?? 0));
   for (const id of ids) {
     if (s.hidden.has(id)) continue;
     const owner = s.index.owner(id);
     if (owner && moved.has(owner)) continue;
     const ent = s.index.entity(id);
     if (!ent) continue;
-    drawEntity(ctx, ent, k, pal, s.selection.has(id) || (!!owner && selectedParts.has(owner)));
+    const sel = s.selection.has(id) || (!!owner && selectedParts.has(owner));
+    drawEntity(ctx, ent, k, pal, sel, looks.of(s.index.layer(id)));
     drawn++;
   }
   for (const [bodyId, pose] of moved)
@@ -752,7 +798,37 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
     ctx.setLineDash([]);
   }
 
-  if (layers.mechanism) drawJoints(ctx, display, scr, pal);
+  if (layers.mechanism) {
+    if (display.layers?.length) {
+      // Joints of parts on hidden layers are not drawn; those of parked layers are drawn faint.
+      const lay = new Map(display.model.bodies.map((b) => [b.id, bodyLayer(display, b.id)]));
+      const ground = display.model.groundBodyId;
+      const state = (id: string) =>
+        id === ground ? 'on' : !lay.get(id)?.visible ? 'hidden' : lay.get(id)?.inMechanism ? 'on' : 'parked';
+      const with_ = (keep: (a: string, b: string) => boolean) => ({
+        ...display,
+        model: {
+          ...display.model,
+          joints: display.model.joints.filter((j) => keep(state(j.bodyA), state(j.bodyB))),
+        },
+      });
+      drawJoints(
+        ctx,
+        with_((a, b) => a === 'on' && b === 'on'),
+        scr,
+        pal,
+      );
+      ctx.save();
+      ctx.globalAlpha = PARKED_ALPHA;
+      drawJoints(
+        ctx,
+        with_((a, b) => a !== 'hidden' && b !== 'hidden' && (a === 'parked' || b === 'parked')),
+        scr,
+        pal,
+      );
+      ctx.restore();
+    } else drawJoints(ctx, display, scr, pal);
+  }
   if (st && layers.mechanism) drawStudyPath(ctx, s.doc, display, st, scr, pal);
   if (st) drawPointTraces(ctx, st, scr, pal);
 
@@ -1098,6 +1174,31 @@ function drawSuggestions(
         trace(inkPoints(id));
         ctx.stroke();
       }
+    } else if (x.kind === 'gear' || x.kind === 'belt') {
+      // Each wheel's ink with a halo, the belt's lines too, and a dashed link between centres.
+      ctx.setLineDash([]);
+      ctx.globalAlpha = on ? 0.4 : 0.16;
+      ctx.lineWidth = on ? 12 : 9;
+      for (const id of [...x.wheels, ...(x.kind === 'belt' ? x.lines : [])]) {
+        trace(inkPoints(id));
+        ctx.stroke();
+      }
+      ctx.globalAlpha = on ? 1 : 0.8;
+      ctx.lineWidth = on ? 2 : 1.5;
+      ctx.setLineDash([4, 4]);
+      const c = scr(x.at);
+      ctx.fillStyle = pal.paper;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, on ? 9 : 7, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = pal.accent;
+      ctx.font = '600 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(x.kind === 'gear' ? 'G' : x.crossed ? 'X' : 'B', c.x, c.y + 0.5);
+      ctx.textAlign = 'start';
     } else if (x.kind === 'shape') {
       ctx.globalAlpha = on ? 1 : 0.75;
       ctx.lineWidth = on ? 2.5 : 1.5;
@@ -1153,7 +1254,10 @@ function drawNotes(ctx: CanvasRenderingContext2D, s: SceneState): void {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.font = `${NOTE_FONT_PX}px system-ui, -apple-system, 'Segoe UI', sans-serif`;
   ctx.textBaseline = 'middle';
+  const looks = layerLooks(s.display);
   for (const a of notes) {
+    const look = looks.of(a.layerId);
+    if (look?.visible === false) continue;
     const w = noteWorld(s.display, a);
     const c = worldToScreen(v, w.x, w.y);
     const on = s.selection.has(a.id);
@@ -1182,7 +1286,7 @@ function drawNotes(ctx: CanvasRenderingContext2D, s: SceneState): void {
   ctx.restore();
 }
 
-const rank = (x: Suggestion) => (x.kind === 'part' ? 0 : x.kind === 'shape' ? 1 : 2);
+const rank = (x: Suggestion) => (x.kind === 'part' ? 0 : x.kind === 'shape' ? 1 : x.kind === 'pin' ? 3 : 2);
 
 export interface OverlayState {
   view: ViewTransform;
