@@ -87,7 +87,11 @@ final class InkView extends View {
         enabled = !"off".equals(asked);
         paint.setStrokeWidth(widthCss * density);
         boolean wantFirmware = "firmware".equals(asked) && !area.isEmpty();
-        useFirmware = wantFirmware && firmware.enable(area, widthCss * density);
+        useFirmware = wantFirmware && firmware.enable(area, Math.max(1, Math.round(widthCss)), new Runnable() {
+            public void run() {
+                useFirmware = false; // the firmware never got ready: draw the ink here instead
+            }
+        });
         if (!useFirmware && firmware.enabled()) firmware.disable();
     }
 
@@ -103,7 +107,7 @@ final class InkView extends View {
             v = Arrays.copyOf(lag, lagCount);
         }
         String head = "Mode: " + asked + (useFirmware ? " (firmware drawing)" : enabled ? " (app drawing)" : "")
-                + ". " + firmware.status + ". ";
+                + ". " + firmware.status + "; " + firmware.counts() + ". ";
         if (v.length == 0) return head + "No strokes yet.";
         Arrays.sort(v);
         return head + String.format(Locale.ROOT,
@@ -131,7 +135,12 @@ final class InkView extends View {
             add(e, 0);
             if (useFirmware) {
                 forwarding = !firmware.writing();
-                if (forwarding) firmware.forward(e);
+                if (forwarding) {
+                    firmware.forwardedStrokes++;
+                    firmware.forward(e);
+                } else {
+                    firmware.ownStrokes++;
+                }
             } else {
                 shown.put(strokeId, path);
                 invalidate();
