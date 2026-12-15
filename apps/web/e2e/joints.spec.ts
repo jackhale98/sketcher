@@ -142,3 +142,110 @@ test('a triangle of links is locked: the status says so and Drive explains inste
   await page.getByTestId('part-joints').getByRole('listitem').first().getByTestId('drive-joint').click();
   await expect(page.getByRole('alert')).toContainText('This joint cannot turn');
 });
+
+/** The user's case: a triangle's top link replaced by a coupler and rocker. */
+async function triangleThenFourBar(page: Page) {
+  await tool(page, 'pen');
+  await gesture(page, line([100, 340], [300, 340]), { kind: 'mouse', id: 1 }); // base
+  await gesture(page, line([100, 340], [130, 260]), { kind: 'mouse', id: 1 }); // crank
+  await gesture(page, line([130, 260], [300, 340]), { kind: 'mouse', id: 1 }); // top link: a triangle
+  await makePartAt(page, 200, 340);
+  await makePartAt(page, 115, 300);
+  await makePartAt(page, 215, 300);
+  await tool(page, 'joint');
+  for (const [x, y] of [
+    [100, 340],
+    [130, 260],
+    [300, 340],
+  ] as const)
+    await tap(page, x, y);
+  await page.locator('[data-joint-mode="ground"]').click();
+  await tap(page, 200, 340);
+  await expect(page.getByTestId('mechanism-status')).toHaveText('0 DOF · locked');
+}
+
+test('erasing a part’s last ink takes the part and its joints: the four-bar that replaces it runs', async ({
+  page,
+}) => {
+  await triangleThenFourBar(page);
+  await tool(page, 'erase');
+  await gesture(page, line([200, 290], [230, 310]), { kind: 'mouse', id: 1 });
+  await expect.poll(async () => (await doc(page)).model.joints.length).toBe(2); // the weld and the base–crank pin
+  await tool(page, 'pen');
+  await gesture(page, line([130, 260], [240, 240]), { kind: 'mouse', id: 1 }); // coupler
+  await gesture(page, line([240, 240], [300, 340]), { kind: 'mouse', id: 1 }); // rocker
+  await makePartAt(page, 185, 250);
+  await makePartAt(page, 270, 290);
+  await tool(page, 'joint');
+  await page.locator('[data-joint-mode="pin"]').click();
+  await tap(page, 130, 260);
+  await tap(page, 240, 240);
+  await tap(page, 300, 340);
+  await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+  // Drive the crank: the motion runs.
+  await tool(page, 'select');
+  await page.keyboard.press('Escape');
+  await tap(page, 115, 300);
+  await details(page);
+  await page
+    .getByTestId('part-joints')
+    .getByRole('listitem')
+    .filter({ hasText: 'Pin to Part 1' })
+    .getByTestId('drive-joint')
+    .click();
+  await expect(page.getByTestId('mechanism-status')).toHaveText('Driven');
+  await expect(page.getByTestId('study-position')).toBeVisible();
+  await page.getByTestId('motion-from').fill('0');
+  await page.getByTestId('motion-to').fill('10');
+  await page.getByTestId('motion-apply').click();
+  await page.getByTestId('study-slider').fill('72');
+  await expect(page.getByTestId('study-position')).toHaveText('73/73 · 10.0°');
+  await expect(page.getByTestId('study-stop')).toHaveCount(0);
+  // This four-bar's crank cannot turn half a turn: the stop says how far it got.
+  await page.getByTestId('motion-to').fill('180');
+  await page.getByTestId('motion-apply').click();
+  await expect(page.getByTestId('study-stop')).toContainText(/got as far as \d+\.\d°/);
+});
+
+test('an empty part left by an older version is named, and removed on request', async ({ page }) => {
+  await triangleThenFourBar(page);
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  // What erasing did before: the top link's ink gone, its part and joints left behind.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open('mechsketch');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['meta', 'documents'], 'readwrite');
+          const m = tx.objectStore('meta').get('currentDocId');
+          m.onsuccess = () => {
+            const store = tx.objectStore('documents');
+            const g = store.get((m.result as { value: string }).value);
+            g.onsuccess = () => {
+              const row = g.result as {
+                doc: {
+                  model: { bodies: { id: string; name: string }[] };
+                  sketch: { strokes: { ownerBodyId?: string }[] };
+                };
+              };
+              const top = row.doc.model.bodies.find((b) => b.name === 'Part 3')!;
+              row.doc.sketch.strokes = row.doc.sketch.strokes.filter((s) => s.ownerBodyId !== top.id);
+              store.put(row);
+            };
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+        };
+      }),
+  );
+  await page.reload();
+  const status = page.getByTestId('mechanism-status');
+  await expect(status).toHaveAttribute('title', /Part 3 has nothing drawn in it but is still joined/);
+  await page.getByTestId('remove-empty-parts').click();
+  await expect(page.getByRole('alert')).toContainText('Removed Part 3 and its joints');
+  await expect(status).toHaveText('1 DOF');
+});

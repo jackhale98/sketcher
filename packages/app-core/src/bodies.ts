@@ -190,6 +190,16 @@ export function addToPartCommand(
   };
 }
 
+/** Parts (not the ground) with no drawing left once `removed` is gone. */
+export function partsLeftEmpty(doc: ProjectDocument, removed: ReadonlySet<string> = new Set()): string[] {
+  const kept = new Set<string>();
+  for (const s of doc.sketch.strokes) if (s.ownerBodyId && !removed.has(s.id)) kept.add(s.ownerBodyId);
+  for (const p of doc.sketch.primitives) if (p.ownerBodyId && !removed.has(p.id)) kept.add(p.ownerBodyId);
+  return doc.model.bodies
+    .filter((b) => b.id !== doc.model.groundBodyId && !kept.has(b.id) && !removed.has(b.id))
+    .map((b) => b.id);
+}
+
 /**
  * Every id that must go when `ids` are deleted (plan §8.5): a part takes its geometry, the joints
  * that reference it, their drivers and the studies that drive them. Measurements are never
@@ -198,6 +208,11 @@ export function addToPartCommand(
 export function deletionClosure(doc: ProjectDocument, ids: Iterable<string>): Set<string> {
   const out = new Set(ids);
   out.delete(doc.model.groundBodyId);
+  // A part whose last drawing goes, goes too: an empty part would keep its joints, unseen.
+  const losing = new Set<string>();
+  for (const g of [...doc.sketch.strokes, ...doc.sketch.primitives])
+    if (g.ownerBodyId && out.has(g.id)) losing.add(g.ownerBodyId);
+  for (const id of partsLeftEmpty(doc, out)) if (losing.has(id)) out.add(id);
   const bodies = new Set(doc.model.bodies.filter((b) => out.has(b.id)).map((b) => b.id));
   for (const s of doc.sketch.strokes) if (s.ownerBodyId && bodies.has(s.ownerBodyId)) out.add(s.id);
   for (const p of doc.sketch.primitives) if (p.ownerBodyId && bodies.has(p.ownerBodyId)) out.add(p.id);

@@ -30,6 +30,8 @@ export interface MechanismStatus {
   /** Degrees of freedom left with every driver applied. */
   freeAfterDrivers: number;
   drivers: number;
+  /** The motions that drive the mechanism, by name (for messages). */
+  driven: string[];
   /** The stored poses satisfy every joint. */
   assembled: boolean;
   /** The joints cannot all hold at once (or the solve failed): why. */
@@ -114,6 +116,7 @@ export class MechanismSession {
         dof: 0,
         freeAfterDrivers: 0,
         drivers: build.drivers.length,
+        driven: drivenNames(doc, build.drivers),
         assembled: false,
         problem: `The mechanism could not be loaded: ${e instanceof Error ? e.message : String(e)}`,
         redundant: 0,
@@ -151,6 +154,7 @@ export class MechanismSession {
         dof: dof.numericalMobility,
         freeAfterDrivers: dof.freeAfterDrivers,
         drivers: build.drivers.length,
+        driven: drivenNames(doc, build.drivers),
         assembled: pose.status.converged && fits,
         problem: pose.status.converged ? null : pose.status.message,
         redundant: dof.redundantEquations,
@@ -163,6 +167,7 @@ export class MechanismSession {
         dof: 0,
         freeAfterDrivers: 0,
         drivers: build.drivers.length,
+        driven: drivenNames(doc, build.drivers),
         assembled: false,
         problem: `The solver failed: ${e instanceof Error ? e.message : String(e)}`,
         redundant: 0,
@@ -192,7 +197,7 @@ export class MechanismSession {
         detail:
           st.dof === 0
             ? `Nothing can move: the joints hold the parts in place (0 degrees of freedom), so a driven joint cannot turn. ${LOCKED_HINT}${issues}`
-            : `The joints leave ${st.dof} free motion${st.dof > 1 ? 's' : ''} but ${st.drivers} joints are driven, so the drives fight each other. Remove a drive.${issues}`,
+            : `The joints leave ${st.dof} free motion${st.dof > 1 ? 's' : ''} but ${st.drivers} joints are driven (${st.driven.join(', ')}), so the drives fight each other. Delete a motion in the Studies list.${issues}`,
         warn: true,
       };
     if (st.dof === 0)
@@ -337,4 +342,11 @@ export class MechanismSession {
       if (cmd) this.commit(cmd, label);
     })();
   }
+}
+
+/** Names of the motions behind these drivers ("a hidden drive" when one has no motion). */
+function drivenNames(doc: ProjectDocument, drivers: readonly { id: string }[]): string[] {
+  return drivers.map(
+    (d) => doc.studies.find((st) => st.driverIds.includes(d.id))?.name ?? 'a drive with no motion',
+  );
 }

@@ -12,7 +12,7 @@
  */
 
 import type { Body, Driver, Joint, Pose2, ProjectDocument, Study } from '@mechsketch/schema';
-import { bodyById } from './bodies.ts';
+import { bodyById, partsLeftEmpty } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { bodyPointToWorld } from './coords.ts';
 import { ulid } from './ids.ts';
@@ -207,6 +207,13 @@ export function buildSolverModel(doc: ProjectDocument, opts: { studyId?: string 
           grew = true;
         }
   }
+  // A part with nothing drawn in it still holds its joints (documents from before erasing the
+  // last ink removed the part): name it, since it can lock the mechanism unseen.
+  for (const id of partsLeftEmpty(doc))
+    if (moving.has(id))
+      issues.push(
+        `${bodyById(doc, id)!.name} has nothing drawn in it but is still joined, which can lock the mechanism.`,
+      );
   // Parts joined to each other but not to the ground float as a whole: say so, and how to fix it.
   if (!study) {
     const floating = doc.model.bodies.filter((b) => moving.has(b.id) && !tied.has(b.id)).map((b) => b.name);

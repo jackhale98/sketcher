@@ -24,6 +24,7 @@ import {
   History,
   InputRouter,
   makePartCommand,
+  partsLeftEmpty,
   LOCKED_HINT,
   bodyPointToWorld,
   partBox,
@@ -676,6 +677,25 @@ export class Editor {
     this.canRedo = this.history.canRedo;
     this.undoLabel = this.history.undoLabel;
     this.redoLabel = this.history.redoLabel;
+  }
+
+  /**
+   * Jointed parts with nothing drawn in them (left by erasing a part's last ink before that
+   * removed the part): their joints can lock a mechanism unseen. The status bar offers this.
+   */
+  emptyJointedParts(): string[] {
+    const joined = new Set(
+      this.doc.model.joints.flatMap((j) => (j.purpose === 'mechanism' ? [j.bodyA, j.bodyB] : [])),
+    );
+    return partsLeftEmpty(this.doc).filter((id) => joined.has(id));
+  }
+
+  removeEmptyParts(): void {
+    const empty = this.emptyJointedParts();
+    if (!empty.length) return;
+    const names = empty.map((id) => bodyById(this.doc, id)?.name ?? 'a part').join(', ');
+    if (this.execute({ type: 'remove', ids: [...deletionClosure(this.doc, empty)] }, 'Remove empty parts'))
+      this.notice = `Removed ${names} and ${empty.length > 1 ? 'their' : 'its'} joints. Undo brings them back.`;
   }
 
   private resetTo(doc: ProjectDocument): void {

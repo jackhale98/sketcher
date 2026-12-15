@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addToPartCommand,
   deletionClosure,
+  partsLeftEmpty,
   dissolvePartCommand,
   makePartCommand,
   partBox,
@@ -144,5 +145,52 @@ describe('parts', () => {
     const idx = new SceneIndex();
     idx.sync(d1);
     expect(hitTest(idx, { x: 0.105, y: 0.1 }, 0.001)).toBe(s.id);
+  });
+});
+
+describe('erasing a part’s last ink (owner feedback, G3)', () => {
+  it('takes the part and its joints with it; partly erased parts stay; undo restores all', () => {
+    const a = seg(0, 0, 0.05, 0);
+    const b = seg(0.05, 0, 0.05, 0.03);
+    const c = seg(0.05, 0.03, 0.05, 0.06);
+    let d = docWith([], [a, b, c]);
+    const pa = makePartCommand(d, [a.id])!;
+    d = applyCommand(d, pa.command).doc;
+    const pb = makePartCommand(d, [b.id, c.id])!;
+    d = applyCommand(d, pb.command).doc;
+    const j = {
+      kind: 'revolute' as const,
+      id: 'J1',
+      bodyA: pa.bodyId,
+      bodyB: pb.bodyId,
+      purpose: 'mechanism' as const,
+      pointA: 'pA',
+      pointB: 'pB',
+    };
+    d = {
+      ...d,
+      model: {
+        ...d.model,
+        bodies: d.model.bodies.map((x) =>
+          x.id === pa.bodyId
+            ? { ...x, referencePoints: [{ id: 'pA', x: 0.025, y: 0 }] }
+            : x.id === pb.bodyId
+              ? { ...x, referencePoints: [{ id: 'pB', x: 0, y: -0.03 }] }
+              : x,
+        ) as typeof d.model.bodies,
+        joints: [j],
+      },
+    };
+    expect(deletionClosure(d, [b.id]).has(pb.bodyId)).toBe(false); // c is still drawn
+    const all = deletionClosure(d, [b.id, c.id]);
+    expect(all.has(pb.bodyId)).toBe(true);
+    expect(all.has('J1')).toBe(true);
+    expect(deletionClosure(d, [a.id])).toEqual(new Set([a.id, pa.bodyId, 'J1']));
+    expect(partsLeftEmpty(d)).toEqual([]);
+    const h = new History(d);
+    h.execute({ type: 'remove', ids: [...all] }, 'Erase');
+    expect(h.doc.model.bodies.some((x) => x.id === pb.bodyId)).toBe(false);
+    h.undo();
+    expect(h.doc.model.joints).toHaveLength(1);
   });
 });

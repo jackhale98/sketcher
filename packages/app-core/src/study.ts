@@ -436,6 +436,7 @@ export async function evaluateStudyWithSolver(
         doc,
         joint,
         r.stoppedAt === 0 ? ins.coords[0] : undefined,
+        r.stoppedAt > 0 ? ins.coords[r.stoppedAt - 1] : undefined,
       );
       if (hint) text += ` ${hint}`;
       result.stop = { index: r.stoppedAt, text };
@@ -459,6 +460,7 @@ async function stopHint(
   doc: ProjectDocument,
   joint: Joint,
   start: number | undefined,
+  reached: number | undefined,
 ): Promise<string> {
   try {
     const dof = await solver.dof(handle, q);
@@ -469,11 +471,13 @@ async function stopHint(
   } catch {
     /* fall back to the start-position hint */
   }
+  const angle = joint.kind === 'revolute';
+  const show = (v: number) => (angle ? `${((v * 180) / Math.PI).toFixed(1)}°` : formatLength(v, doc.units));
+  // Part way: the linkage reached its limit position (it cannot follow further), say where.
+  if (reached !== undefined)
+    return `The driven joint got as far as ${show(reached)}: this linkage cannot follow further that way, so set the motion's range within what it reaches.`;
   const now = jointCoordinate(doc, joint);
   if (now === null || start === undefined) return '';
-  const angle = joint.kind === 'revolute';
-  const show = (v: number) =>
-    angle ? `${((v * 180) / Math.PI).toFixed(1)}°` : `${(v * 1000).toFixed(1)} mm`;
   return `The motion starts at ${show(start)} but the joint is at ${show(now)} now, and the mechanism may not reach the start: try starting the motion at ${show(now)}.`;
 }
 

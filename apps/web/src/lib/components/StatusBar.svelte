@@ -66,6 +66,15 @@
     >
       {mech.text}
     </button>
+    {#if editor.emptyJointedParts().length}
+      <button
+        class="mini mech warnText"
+        onclick={() => editor.removeEmptyParts()}
+        data-testid="remove-empty-parts"
+      >
+        Remove empty part{editor.emptyJointedParts().length > 1 ? 's' : ''}
+      </button>
+    {/if}
     {#if editor.mechanism.status?.assembledPoses}
       <button class="mini mech" onclick={() => editor.mechanism.assemble(editor.doc)} data-testid="assemble">
         Assemble
