@@ -580,3 +580,80 @@ fn rack_and_pinion_moves_the_rack_r_times_the_turn() {
         assert!(q[5].abs() < 1e-12, "the rack does not turn");
     }
 }
+
+/// Compound gears (planes, ADR-016): a gear welded on another gear's shaft turns on that gear's
+/// axle, without a ground pin of its own. A→B (2:1), C welded to B, C→D (2:1): D turns 4× A.
+#[test]
+fn compound_gear_on_a_welded_shaft() {
+    use kinematics_core::{DriverCoordinate, DriverDef, FixedDef, GearDef, GearMesh};
+    let body = |id: &str, x: f64| BodyDef {
+        id: id.into(),
+        pose: Pose2 { x, y: 0.0, theta: 0.0 },
+        geometry: vec![],
+    };
+    let axle = |id: &str, b: &str, x: f64| {
+        JointDef::Revolute(RevoluteDef {
+            id: id.into(),
+            body_a: "g".into(),
+            body_b: b.into(),
+            point_a: [x, 0.0],
+            point_b: [0.0, 0.0],
+            limits: None,
+        })
+    };
+    let gear = |id: &str, a: &str, b: &str, ra: f64, rb: f64| {
+        JointDef::Gear(GearDef {
+            id: id.into(),
+            body_a: a.into(),
+            body_b: b.into(),
+            radius_a: ra,
+            radius_b: rb,
+            mesh: GearMesh::External,
+            theta_a0: 0.0,
+            theta_b0: 0.0,
+        })
+    };
+    let model = |welded: bool| SolverModel {
+        ground: GroundDef {
+            id: "g".into(),
+            pose: Pose2::default(),
+            geometry: vec![],
+        },
+        bodies: vec![body("a", 0.0), body("b", 0.06), body("c", 0.06), body("d", 0.12)],
+        joints: [
+            vec![axle("ax-a", "a", 0.0), axle("ax-b", "b", 0.06), axle("ax-d", "d", 0.12)],
+            if welded {
+                vec![JointDef::Fixed(FixedDef {
+                    id: "shaft".into(),
+                    body_a: "b".into(),
+                    body_b: "c".into(),
+                    point_a: [0.0, 0.0],
+                    point_b: [0.0, 0.0],
+                    relative_angle: 0.0,
+                })]
+            } else {
+                vec![]
+            },
+            vec![gear("ab", "a", "b", 0.04, 0.02), gear("cd", "c", "d", 0.04, 0.02)],
+        ]
+        .concat(),
+        drivers: vec![DriverDef {
+            id: "drive".into(),
+            joint_id: "ax-a".into(),
+            coordinate: DriverCoordinate::Angle,
+        }],
+        characteristic_length: Some(0.05),
+    };
+    // Without the weld, C has no axle: refused.
+    assert!(CompiledModel::compile(&model(false)).is_err());
+    let m = CompiledModel::compile(&model(true)).unwrap();
+    let mut q = vec![0.0, 0.0, 0.0, 0.06, 0.0, 0.0, 0.06, 0.0, 0.0, 0.12, 0.0, 0.0];
+    for k in 1..=10 {
+        let t = 0.05 * k as f64;
+        let s = solve_pose(&m, &[t], &q, &SolveOptions::default()).unwrap();
+        assert!(s.status.converged, "{:?}", s.status.message);
+        q = s.q.clone();
+        assert!((q[11] - 4.0 * t).abs() < 1e-9, "D turned {} for A {t}", q[11]);
+        assert!((q[8] - q[5]).abs() < 1e-12, "C turns with B");
+    }
+}

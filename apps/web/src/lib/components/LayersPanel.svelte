@@ -1,5 +1,15 @@
 <script lang="ts">
-  import { LAYER_COLORS, bodyLayer, layerOf } from '@mechsketch/app-core';
+  import {
+    DEFAULT_THICKNESS,
+    LAYER_COLORS,
+    bodyLayer,
+    layerOf,
+    metresToUnit,
+    planeConflicts,
+    planes,
+    unitToMetres,
+  } from '@mechsketch/app-core';
+  import SideView from './SideView.svelte';
   import type { Editor } from '../editor.svelte.ts';
   import Icon from './Icon.svelte';
 
@@ -15,6 +25,22 @@
   let open = $state<string | null>(null);
   let colours = $state<string | null>(null);
   let confirmDelete = $state<string | null>(null);
+  const u = $derived(d.units);
+  const zs = $derived(planes(d));
+  const conflicts = $derived(planeConflicts(d));
+  const len = (m: number) => `${+metresToUnit(m, u.length).toFixed(u.lengthPrecision)}`;
+  /** Drawing here · what is on it · where it sits in the stack. */
+  function meta(id: string): string {
+    const z = zs.get(id);
+    return [active === id ? 'Drawing here' : '', count(id), z ? `${len(z.z0)}–${len(z.z1)} ${u.length}` : '']
+      .filter(Boolean)
+      .join(' · ');
+  }
+  function setThickness(id: string, text: string) {
+    const v = Number(text.replace(',', '.'));
+    if (Number.isFinite(v) && v > 0)
+      editor.updateLayer(id, { thickness: unitToMetres(v, u.length) }, 'Layer thickness');
+  }
 
   /** How much is on a layer, for the row's summary. */
   function count(id: string): string {
@@ -56,7 +82,7 @@
             data-testid="layer-activate"
           >
             <span class="label">{l.name}</span>
-            <span class="meta">{active === l.id ? 'Drawing here · ' : ''}{count(l.id)}</span>
+            <span class="meta">{meta(l.id)}</span>
           </button>
           {#if l.alternative}
             <button
@@ -135,6 +161,18 @@
                   data-testid="layer-name"
                 />{/key}
             </label>
+            <label class="row">
+              <span>Thickness</span>
+              {#key l.thickness}<input
+                  class="num"
+                  inputmode="decimal"
+                  value={len(l.thickness ?? DEFAULT_THICKNESS)}
+                  onkeydown={(e) => e.stopPropagation()}
+                  onchange={(e) => setThickness(l.id, (e.currentTarget as HTMLInputElement).value)}
+                  data-testid="layer-thickness"
+                />{/key}
+              <span>{u.length}</span>
+            </label>
             <label class="check">
               <input
                 type="checkbox"
@@ -208,6 +246,21 @@
   <button class="add" onclick={() => editor.addLayer()} data-testid="layer-add">
     <Icon name="plus" size={16} /> Add layer
   </button>
+  {#if conflicts.length}
+    <ul class="conflicts" role="alert" data-testid="plane-conflicts">
+      {#each conflicts as c (c.jointId)}<li>{c.text}</li>{/each}
+    </ul>
+  {/if}
+  {#if layers.length}
+    <details class="side" open>
+      <summary>Side view</summary>
+      <p class="hint">
+        The stack from the front: each layer is a slab as thick as set, bottom-up in this list (options share
+        one slot). Lines are axles and pins through the stack.
+      </p>
+      <SideView {editor} />
+    </details>
+  {/if}
 </div>
 
 <style>
@@ -349,5 +402,23 @@
   }
   .empty {
     color: var(--ink-2);
+  }
+  .more .row input.num {
+    flex: 0 0 72px;
+  }
+  .conflicts {
+    margin: 8px 0 0;
+    padding: 6px 8px;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    font-size: var(--text-xs);
+  }
+  .side {
+    margin-top: 10px;
+  }
+  .side summary {
+    cursor: pointer;
+    font-weight: 600;
   }
 </style>

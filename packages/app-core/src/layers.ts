@@ -243,3 +243,72 @@ export function onLayer(cmd: Command, layerId: string | null): Command {
       return cmd;
   }
 }
+
+// ---------- planes (layers with depth) ----------
+
+/** A layer's thickness when none is set (m). */
+export const DEFAULT_THICKNESS = 0.003;
+
+export interface Plane {
+  /** Bottom and top of the layer's slab (m, from the bottom of the stack). */
+  z0: number;
+  z1: number;
+}
+
+/**
+ * Where each layer sits in depth: layers stack bottom-up in list order, each as thick as its
+ * `thickness`. Options to compare are alternatives in the same space, so they share one slot (as
+ * thick as the thickest of them), at the place of the first.
+ */
+export function planes(doc: ProjectDocument): Map<string, Plane> {
+  const out = new Map<string, Plane>();
+  let z = 0;
+  let slot: Plane | null = null;
+  const alts = layersOf(doc).filter((l) => l.alternative);
+  const slotHeight = Math.max(0, ...alts.map((l) => l.thickness ?? DEFAULT_THICKNESS));
+  for (const l of layersOf(doc)) {
+    if (l.alternative) {
+      if (!slot) {
+        slot = { z0: z, z1: z + slotHeight };
+        z = slot.z1;
+      }
+      out.set(l.id, { z0: slot.z0, z1: slot.z0 + (l.thickness ?? DEFAULT_THICKNESS) });
+      continue;
+    }
+    const t = l.thickness ?? DEFAULT_THICKNESS;
+    out.set(l.id, { z0: z, z1: z + t });
+    z += t;
+  }
+  return out;
+}
+
+/** A part's plane (the ground has none: it spans the stack). */
+export function bodyPlane(doc: ProjectDocument, bodyId: string): Plane | null {
+  if (!doc.layers?.length || bodyId === doc.model.groundBodyId) return null;
+  const l = bodyLayer(doc, bodyId);
+  return l ? (planes(doc).get(l.id) ?? null) : null;
+}
+
+/** Can two parts touch: are their planes overlapping in depth (or is either the ground)? */
+export function samePlane(doc: ProjectDocument, a: string, b: string): boolean {
+  const pa = bodyPlane(doc, a);
+  const pb = bodyPlane(doc, b);
+  if (!pa || !pb) return true;
+  return pa.z0 < pb.z1 - 1e-12 && pb.z0 < pa.z1 - 1e-12;
+}
+
+/** Gears, belts and racks joining parts on planes that don't overlap (they can't mesh). */
+export function planeConflicts(doc: ProjectDocument): { jointId: string; text: string }[] {
+  if (!doc.layers?.length) return [];
+  const name = (id: string) => doc.model.bodies.find((b) => b.id === id)?.name ?? 'a part';
+  return doc.model.joints
+    .filter(
+      (j) =>
+        (j.kind === 'gear' || j.kind === 'belt' || j.kind === 'rackPinion') &&
+        !samePlane(doc, j.bodyA, j.bodyB),
+    )
+    .map((j) => ({
+      jointId: j.id,
+      text: `${j.kind === 'gear' ? 'Gears' : j.kind === 'belt' ? 'Belt' : 'Rack'} ${name(j.bodyA)}–${name(j.bodyB)}: on planes that don't meet`,
+    }));
+}

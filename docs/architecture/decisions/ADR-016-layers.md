@@ -19,6 +19,16 @@ The owner wants layers to organise complex assemblies (frame, linkage, gripper) 
 - **Suggest** reads loose ink on the active layer only, plus parts on shown layers in the mechanism.
 - **Exports:** hidden layers are left out, colours carry over, and parked layers are faint (SVG opacity; PDF tinted towards white). The PDF has a legend when more than one layer is shown.
 
+## Planes (owner, 2026-12-15)
+
+Layers are planes ("2.5D"), not 3D:
+
+- **Thickness:** each layer has an optional `thickness` (default 3 mm). Layers stack bottom-up in list order, so reordering moves them in depth. Options to compare are alternatives in the same space, so they share one slot (as deep as the thickest).
+- **Clearance knows about planes:** two parts on planes that don't overlap in depth pass over each other. Their clearance measurement says so instead of giving a value (not a broken reference), and such pairs are left out of the minimum clearance.
+- **Meshes need a shared plane:** gears, belts and racks between parts on planes that don't meet are refused when made. If one already exists (say after a part is moved to another layer), the Layers panel lists it in red, and the side view draws its tie in red. Suggest doesn't offer them.
+- **Gear trains:** a gear welded to another on the same shaft turns on that gear's axle. The Joint tool doesn't add a second axle, and the solver accepts a gear whose weld group is pinned to the ground (a relaxation of ADR-014's MVP rule; Rust test `compound_gear_on_a_welded_shaft`, solved in WASM in `brown-507.test.ts`).
+- **Side view:** in the Layers panel, an elevation of the stack. Each layer is a slab; parts are bars across their x extent on their slab; axles, pins and welds are vertical lines through the slabs they join; meshes are dashed ties. It follows the motion. Depth is drawn larger than x so thin layers show.
+
 ## Not now
 
 Per-layer opacity sliders, nested groups, layer-specific measurements, and a side-by-side table comparing measurement values between options (a natural next step).

@@ -121,3 +121,67 @@ test('layers: new drawing goes on the active layer; colour, hide (not tappable),
   await page.keyboard.press('Control+z');
   await expect.poll(async () => (await doc(page)).layers![0]!.visible).toBe(true);
 });
+
+test('planes: a gear train across two layers (weld on a shared shaft), the side view, and a plane conflict', async ({
+  page,
+}, info) => {
+  const circleAt = async (c: [number, number], r: number) => {
+    await tool(page, 'circle');
+    await gesture(page, [c, [c[0] + r / 2, c[1]], [c[0] + r, c[1]]], { kind: 'mouse', id: 1 });
+  };
+  const makePart = async (x: number, y: number) => {
+    await tool(page, 'select');
+    await page.keyboard.press('Escape');
+    await tap(page, x, y);
+    await details(page);
+    await page.getByTestId('make-part').click();
+    await page.keyboard.press('Escape');
+  };
+  const gears = async (a: [number, number], b: [number, number]) => {
+    await tool(page, 'joint');
+    await page.locator('[data-joint-mode="gear"]').click();
+    await tap(page, ...a);
+    await tap(page, ...b);
+  };
+  // Layer 1: A (r 40) meshes B (r 20).
+  await circleAt([140, 220], 40);
+  await circleAt([200, 220], 20);
+  await makePart(100, 220);
+  await makePart(220, 220);
+  await gears([100, 220], [220, 220]);
+  // Layer 2: C (r 40) on B's shaft, D (r 20) meshing C.
+  await panel(page);
+  await page.getByTestId('layer-add').click();
+  await closePanel(page);
+  await circleAt([200, 220], 40);
+  await circleAt([260, 220], 20);
+  await makePart(200, 180);
+  await makePart(280, 220);
+  await tool(page, 'joint');
+  await page.locator('[data-joint-mode="weld"]').click();
+  await tap(page, 200, 220);
+  await gears([200, 260], [280, 220]);
+  type D = { model: { joints: { kind: string }[] } };
+  await expect
+    .poll(async () => ((await savedDoc(page)) as unknown as D).model.joints.map((j) => j.kind).sort())
+    .toEqual(['fixed', 'gear', 'gear', 'revolute', 'revolute', 'revolute']);
+  await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+
+  // The side view shows the stack; layer 2 sits on layer 1.
+  const p = await panel(page);
+  await expect(p.getByTestId('side-view').locator('rect')).not.toHaveCount(0);
+  await expect(p).toContainText(/Layer 2.*3.*6 mm/s);
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-planes.png` });
+
+  // Move D down to layer 1: it can't mesh with C across planes, and the panel says so.
+  await closePanel(page);
+  await tool(page, 'select');
+  await page.keyboard.press('Escape');
+  await tap(page, 280, 220);
+  await panel(page);
+  await row(page, 'Layer 1').getByTestId('layer-more').click();
+  await row(page, 'Layer 1').getByTestId('layer-move-here').click();
+  await expect(page.getByTestId('plane-conflicts')).toContainText("on planes that don't meet");
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('plane-conflicts')).toHaveCount(0);
+});

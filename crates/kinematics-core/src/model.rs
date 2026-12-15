@@ -831,21 +831,54 @@ impl CompiledModel {
             joints.push(cj);
         }
 
-        // MVP rule: gear bodies turn about fixed axes (each pinned to ground by a revolute).
+        // Bodies welded together (fixed joints between moving bodies) turn as one: a gear welded
+        // on another gear's shaft turns on that gear's axle (compound gears, planes in ADR-016).
+        let mut weld: Vec<usize> = (0..model.bodies.len()).collect();
+        fn root(w: &mut [usize], i: usize) -> usize {
+            let mut r = i;
+            while w[r] != r {
+                r = w[r];
+            }
+            let mut k = i;
+            while w[k] != r {
+                let next = w[k];
+                w[k] = r;
+                k = next;
+            }
+            r
+        }
+        for j in &model.joints {
+            if let JointDef::Fixed(f) = j
+                && let (Some(BodyIdx::Moving(a)), Some(BodyIdx::Moving(b))) =
+                    (index.get(&f.body_a).copied(), index.get(&f.body_b).copied())
+            {
+                let (ra, rb) = (root(&mut weld, a), root(&mut weld, b));
+                weld[ra] = rb;
+            }
+        }
+        let mut same = |x: Option<BodyIdx>, body: BodyIdx| match (x, body) {
+            (Some(BodyIdx::Moving(a)), BodyIdx::Moving(b)) => root(&mut weld, a) == root(&mut weld, b),
+            (x, b) => x == Some(b),
+        };
+        // MVP rule: gear bodies turn about fixed axes (each pinned to ground by a revolute,
+        // itself or through bodies welded to it).
+        let mut pinned_to_ground = |body: BodyIdx, prismatic: bool| {
+            model.joints.iter().any(|j| {
+                let (x, y) = match j {
+                    JointDef::Revolute(r) if !prismatic => (&r.body_a, &r.body_b),
+                    JointDef::Prismatic(p) if prismatic => (&p.body_a, &p.body_b),
+                    _ => return false,
+                };
+                let (x, y) = (index.get(x).copied(), index.get(y).copied());
+                (same(x, body) && y == Some(BodyIdx::Ground)) || (same(y, body) && x == Some(BodyIdx::Ground))
+            })
+        };
         for (gid, ga, gb) in &gears {
             for body in [ga, gb] {
                 if *body == BodyIdx::Ground {
                     continue;
                 }
-                let pinned = model.joints.iter().any(|j| match j {
-                    JointDef::Revolute(r) => {
-                        let ra = index.get(&r.body_a).copied();
-                        let rb = index.get(&r.body_b).copied();
-                        (ra == Some(*body) && rb == Some(BodyIdx::Ground))
-                            || (rb == Some(*body) && ra == Some(BodyIdx::Ground))
-                    }
-                    _ => false,
-                });
+                let pinned = pinned_to_ground(*body, false);
                 if !pinned {
                     return invalid(format!(
                         "gear '{gid}': each gear body must be pinned to ground by a revolute"
@@ -855,19 +888,8 @@ impl CompiledModel {
         }
         // Rack and pinion (MVP): the pinion turns on a ground pin; the rack slides on ground.
         for (rid, ra, rb) in &racks {
-            let joined = |body: &BodyIdx, prismatic: bool| {
-                *body == BodyIdx::Ground
-                    || model.joints.iter().any(|j| {
-                        let (x, y) = match j {
-                            JointDef::Revolute(r) if !prismatic => (&r.body_a, &r.body_b),
-                            JointDef::Prismatic(p) if prismatic => (&p.body_a, &p.body_b),
-                            _ => return false,
-                        };
-                        let (x, y) = (index.get(x).copied(), index.get(y).copied());
-                        (x == Some(*body) && y == Some(BodyIdx::Ground))
-                            || (y == Some(*body) && x == Some(BodyIdx::Ground))
-                    })
-            };
+            let mut joined =
+                |body: &BodyIdx, prismatic: bool| *body == BodyIdx::Ground || pinned_to_ground(*body, prismatic);
             if !joined(ra, false) {
                 return invalid(format!(
                     "rack '{rid}': the pinion must be pinned to ground by a revolute"

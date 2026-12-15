@@ -9,13 +9,27 @@ import {
   moveToLayerCommand,
   onLayer,
   parkedBodies,
+  planeConflicts,
+  planes,
+  samePlane,
   suggestView,
   updateLayerCommand,
   useAlternativeCommand,
 } from '../src/layers.ts';
-import { pinJointCommand } from '../src/joints.ts';
+import type { Measurement } from '@mechsketch/schema';
+import { gearJointCommand, pinJointCommand } from '../src/joints.ts';
+import { evaluateMeasurement } from '../src/measure.ts';
+import { ulid } from '../src/ids.ts';
 import { SceneIndex, hitTest } from '../src/spatial.ts';
 import { docWith, expectValid, seg, stroke } from './helpers.ts';
+import type { Primitive } from '@mechsketch/schema';
+
+const circle = (x: number, y: number, r: number): Primitive => ({
+  kind: 'circle',
+  id: ulid(),
+  center: { x, y },
+  radius: r,
+});
 
 const run = (d: ReturnType<typeof docWith>, c: Command | null) => {
   if (!c) throw new Error('no command');
@@ -141,5 +155,83 @@ describe('drawing layers (M6)', () => {
     d = run(d, moveToLayerCommand(d, [d.sketch.strokes[1]!.id], l2!.id)).doc;
     expect(suggestView(d, l2!.id).sketch.strokes.map((s) => s.id)).toEqual([d.sketch.strokes[1]!.id]);
     expect(suggestView(d, l1!.id).sketch.strokes.map((s) => s.id)).toEqual([d.sketch.strokes[0]!.id]);
+  });
+});
+
+describe('planes: layers with depth', () => {
+  it('stack bottom-up by thickness; options share one slot', () => {
+    let d = docWith([], [seg(0, 0, 0.1, 0)]);
+    d = run(d, addLayerCommand(d, 'Frame').command).doc; // Layer 1 + Frame
+    d = run(d, addLayerCommand(d, 'Option A').command).doc;
+    d = run(d, addLayerCommand(d, 'Option B').command).doc;
+    const [l1, frame, a, b] = d.layers!;
+    d = run(d, updateLayerCommand(d, frame!.id, { thickness: 0.006 })).doc;
+    d = run(d, updateLayerCommand(d, a!.id, { alternative: true, thickness: 0.004 })).doc;
+    d = run(d, updateLayerCommand(d, b!.id, { alternative: true })).doc;
+    const z = planes(d);
+    const mm = (id: string) => [z.get(id)!.z0 * 1000, z.get(id)!.z1 * 1000].map((v) => +v.toFixed(6));
+    expect(mm(l1!.id)).toEqual([0, 3]);
+    expect(mm(frame!.id)).toEqual([3, 9]);
+    expect(mm(a!.id)).toEqual([9, 13]);
+    expect(mm(b!.id)).toEqual([9, 12]);
+  });
+
+  it('parts on planes that do not meet: no clearance to keep, and gears refuse to mesh', () => {
+    const g1 = circle(0, 0, 0.02);
+    const g2 = circle(0.03, 0, 0.01);
+    let d = docWith([], [g1, g2]);
+    d = run(d, addLayerCommand(d).command).doc;
+    const [, top] = d.layers!;
+    d = run(d, moveToLayerCommand(d, [g2.id], top!.id)).doc;
+    const A = makePartCommand(d, [g1.id])!;
+    d = run(d, A.command).doc;
+    const B = makePartCommand(d, [g2.id])!;
+    d = run(d, B.command).doc;
+    expect(samePlane(d, A.bodyId, B.bodyId)).toBe(false);
+    expect(() => gearJointCommand(d, { circleA: g1.id, circleB: g2.id })).toThrow(/planes that don't meet/);
+    const m: Measurement = {
+      kind: 'clearance',
+      id: ulid(),
+      name: 'Gap',
+      bodyA: A.bodyId,
+      bodyB: B.bodyId,
+      strokeTolerance: 1e-4,
+    };
+    const e = evaluateMeasurement(d, m);
+    expect(e).toMatchObject({
+      broken: false,
+      scalar: null,
+      reason: 'on different planes: they pass over each other',
+    });
+  });
+
+  it('a gear welded on another gear’s shaft turns on its axle (no second axle): a compound gear train', () => {
+    // Gear A (r 20) meshes B (r 10) on layer 1; C (r 20) on layer 2 shares B's shaft; C meshes D (r 10) on layer 2.
+    const [ga, gb, gc, gd] = [
+      circle(0, 0, 0.02),
+      circle(0.03, 0, 0.01),
+      circle(0.03, 0, 0.02),
+      circle(0.06, 0, 0.01),
+    ];
+    let d = docWith([], [ga, gb, gc, gd]);
+    d = run(d, addLayerCommand(d).command).doc;
+    const [, top] = d.layers!;
+    d = run(d, moveToLayerCommand(d, [gc.id, gd.id], top!.id)).doc;
+    const ids: string[] = [];
+    for (const g of [ga, gb, gc, gd]) {
+      const P = makePartCommand(d, [g.id])!;
+      d = run(d, P.command).doc;
+      ids.push(P.bodyId);
+    }
+    d = run(d, gearJointCommand(d, { circleA: ga.id, circleB: gb.id }).command).doc;
+    d = run(
+      d,
+      pinJointCommand(d, { kind: 'fixed', a: ids[1]!, b: ids[2]!, at: { x: 0.03, y: 0 } }).command,
+    ).doc;
+    d = run(d, gearJointCommand(d, { circleA: gc.id, circleB: gd.id }).command).doc;
+    const axles = d.model.joints.filter((j) => j.kind === 'revolute');
+    // A, B and D have axles; C turns with B (welded), so it gets none.
+    expect(axles.map((j) => ids.indexOf(j.bodyB)).sort()).toEqual([0, 1, 3]);
+    expect(planeConflicts(d)).toEqual([]);
   });
 });

@@ -16,6 +16,7 @@ import { isApproximate } from './document.ts';
 import { dist, distToSegment } from './geometry.ts';
 import { ulid } from './ids.ts';
 import { beltJointCommand, gearJointCommand, pinJointCommand } from './joints.ts';
+import { layerOf, planes } from './layers.ts';
 import { jointWorldPoint } from './mechanism.ts';
 import { formatLength } from './units.ts';
 
@@ -369,11 +370,24 @@ export function recognize(doc: ProjectDocument): Recognition {
         [j.bodyA, j.bodyB].includes(b.body!),
     );
   const lines = loose.filter((i) => !i.closed && straight(i) && i.isStroke);
+  const zs = planes(doc);
+  const planeOf = (i: Item) => {
+    const st =
+      doc.sketch.strokes.find((x) => x.id === i.id) ?? doc.sketch.primitives.find((x) => x.id === i.id);
+    const l = st ? layerOf(doc, st) : undefined;
+    return l ? zs.get(l.id) : undefined;
+  };
+  const itemsMeet = (a: Item, b: Item) => {
+    const pa = planeOf(a);
+    const pb = planeOf(b);
+    return !pa || !pb || (pa.z0 < pb.z1 - 1e-12 && pb.z0 < pa.z1 - 1e-12);
+  };
   for (let x = 0; x < wheels.length; x++)
     for (let y = x + 1; y < wheels.length; y++) {
       const A = wheels[x]!;
       const B = wheels[y]!;
       if (A.body && A.body === B.body) continue;
+      if (!itemsMeet(A, B)) continue; // on planes that don't overlap: they can't mesh
       const ca = circleOf(A)!;
       const cb = circleOf(B)!;
       // Belt runs: a line with one end on each circle, tangent to both. Found first, so a belt

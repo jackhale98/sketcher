@@ -68,6 +68,8 @@ model_struct! {
         pub in_mechanism: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub alternative: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub thickness: Option<f64>,
     }
 }
 

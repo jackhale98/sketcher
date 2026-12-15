@@ -32,3 +32,4 @@ Two new joint kinds in the project schema (`project.v1.schema.json`, additive; e
 - **Gears:** circles drawn within 25% of touching mesh, with their pitch radii scaled to the centre distance. This keeps the drawn ratio, which is what the gears do.
 - **Pen-drawn wheels and racks:** a pen stroke on a part that is clearly a circle or a straight line can be tapped for a gear, belt or rack. A fitted circle or line is added to the part (naming the stroke in `sourceStrokeIds`), and the ink stays.
 - **Two racks on one pinion** (or more) work: the pinion keeps its one axle, and each rack gets its own guide. Regression tests: `apps/web/test/brown-507.test.ts` (owner case) and `apps/web/e2e/racks.spec.ts`.
+- **Welded shafts** (planes, ADR-016): a gear, pulley or pinion may turn on another part's ground pin through a weld (a compound gear). The solver's fixed-axis rule follows weld groups.

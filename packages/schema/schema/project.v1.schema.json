@@ -1398,6 +1398,11 @@
         },
         "alternative": {
           "type": "boolean"
+        },
+        "thickness": {
+          "description": "Thickness of the layer's plane (m). Layers stack bottom-up in list order; options to compare share one slot. Absent: 3 mm.",
+          "type": "number",
+          "exclusiveMinimum": 0
         }
       }
     }

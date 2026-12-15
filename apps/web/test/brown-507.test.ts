@@ -29,6 +29,8 @@ import {
   studySeries,
   ulid,
   worldToLocal,
+  addLayerCommand,
+  moveToLayerCommand,
   type Command,
   type Point,
   type PortLike,
@@ -84,7 +86,7 @@ const strokeOf = (pts: [number, number][]): Stroke => ({
 /** A mechanism built the way the app builds one: loose ink, Make part, then joint commands. */
 class Bench {
   doc: ProjectDocument = createDocument();
-  private run(cmd: Command) {
+  run(cmd: Command) {
     this.doc = applyCommand(this.doc, cmd).doc;
   }
   /** Loose geometry: it belongs to the ground. */
@@ -568,5 +570,34 @@ describe('owner case: two opposing racks on one pinion, each pushing a link', ()
       expect(lo(i).x).toBeCloseTo(25 * r.coords[i]!, 4);
       expect(hi(i).x).toBeCloseTo(-25 * r.coords[i]!, 4);
     }
+  });
+});
+
+describe('planes: a compound gear train across two layers (owner request)', () => {
+  it('A→B on layer 1, C on B’s shaft on layer 2, C→D: D turns 4× A, same way', async () => {
+    const b = new Bench();
+    const [ra, rb, rc, rd] = [
+      circle([0, 0], 40),
+      circle([60, 0], 20),
+      circle([60, 0], 40),
+      circle([120, 0], 20),
+    ];
+    b.run({ type: 'add', primitives: [ra, rb, rc, rd] });
+    b.run(addLayerCommand(b.doc).command);
+    const top = b.doc.layers![1]!.id;
+    b.run(moveToLayerCommand(b.doc, [rc.id, rd.id], top)!);
+    const ids = [ra, rb, rc, rd].map((p) => {
+      const P = makePartCommand(b.doc, [p.id])!;
+      b.run(P.command);
+      return P.bodyId;
+    });
+    b.run(gearJointCommand(b.doc, { circleA: ra.id, circleB: rb.id }).command);
+    b.run(pinJointCommand(b.doc, { kind: 'fixed', a: ids[1]!, b: ids[2]!, at: P(60, 0) }).command);
+    b.run(gearJointCommand(b.doc, { circleA: rc.id, circleB: rd.id }).command);
+    const r = await b.drive(b.groundPin(ids[0]!), 0, deg(90), 9);
+    allSolved(r);
+    const a = b.angle(r, ids[0]!);
+    const dd = b.angle(r, ids[3]!);
+    for (const i of range(10)) expect(dd(i)).toBeCloseTo(4 * a(i), 6);
   });
 });

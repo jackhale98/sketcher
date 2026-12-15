@@ -525,7 +525,8 @@
       "name": "Frame",
       "visible": true,
       "locked": true,
-      "inMechanism": true
+      "inMechanism": true,
+      "thickness": 0.006
     },
     {
       "id": "01JSNYRSAB000000000000000C",
@@ -534,7 +535,8 @@
       "visible": true,
       "locked": false,
       "inMechanism": true,
-      "alternative": true
+      "alternative": true,
+      "thickness": 0.003
     },
     {
       "id": "01JSNYRSAB000000000000000D",

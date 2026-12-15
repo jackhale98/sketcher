@@ -12,6 +12,7 @@ import { bodyById, partPivot, worldToLocal } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { bodyPointToWorld, type Point } from './coords.ts';
 import { ulid } from './ids.ts';
+import { bodyLayer, planes, samePlane } from './layers.ts';
 import { buildPath, PathCurve, PathError, pathOwner } from './path.ts';
 
 export class JointError extends Error {
@@ -307,15 +308,46 @@ function wheel(
   return { id: c.ownerBodyId, r: c.radius, centre: bodyPointToWorld(o.pose, c.center.x, c.center.y) };
 }
 
-/** Is a part pinned to the ground by a mechanism pin? */
+/**
+ * Is a part pinned to the ground by a mechanism pin, itself or through parts welded to it (a
+ * gear welded on another gear's shaft turns on that gear's axle)?
+ */
 function pinnedToGround(doc: ProjectDocument, id: string): boolean {
   const g = doc.model.groundBodyId;
+  const group = new Set([id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const j of doc.model.joints) {
+      if (j.kind !== 'fixed' || j.purpose !== 'mechanism' || [j.bodyA, j.bodyB].includes(g)) continue;
+      const [a, b] = [j.bodyA, j.bodyB];
+      if (group.has(a) !== group.has(b)) {
+        group.add(a);
+        group.add(b);
+        grew = true;
+      }
+    }
+  }
   return doc.model.joints.some(
     (j) =>
       j.kind === 'revolute' &&
       j.purpose === 'mechanism' &&
       [j.bodyA, j.bodyB].includes(g) &&
-      [j.bodyA, j.bodyB].includes(id),
+      [j.bodyA, j.bodyB].some((x) => group.has(x)),
+  );
+}
+
+/** Wheels, racks and pulleys must share a plane to mesh (layers with depth, ADR-016). */
+function onePlane(doc: ProjectDocument, a: string, b: string, what: string): void {
+  if (samePlane(doc, a, b)) return;
+  const at = (id: string) => {
+    const l = bodyLayer(doc, id);
+    const p = l ? planes(doc).get(l.id) : undefined;
+    return l && p
+      ? `${l.name} at ${(p.z0 * 1000).toFixed(1)}–${(p.z1 * 1000).toFixed(1)} mm`
+      : 'another plane';
+  };
+  throw new JointError(
+    `These ${what} are on planes that don't meet (${at(a)}; ${at(b)}). Put them on one layer, or weld a ${what === 'gears' ? 'gear' : 'wheel'} on the same shaft on the other layer.`,
   );
 }
 
@@ -356,6 +388,7 @@ export function beltJointCommand(
   const a = wheel(doc, spec.circleA, 'pulley');
   const b = wheel(doc, spec.circleB, 'pulley');
   distinct(a.id, b.id);
+  onePlane(doc, a.id, b.id, 'pulleys');
   const d = Math.hypot(b.centre.x - a.centre.x, b.centre.y - a.centre.y);
   const need = spec.crossed ? a.r + b.r : Math.abs(a.r - b.r);
   if (d <= need)
@@ -398,6 +431,7 @@ export function rackJointCommand(
   if (!line.ownerBodyId) throw new JointError('Make the rack a part first (Make part), so it can slide.');
   const rack = line.ownerBodyId;
   distinct(p.id, rack);
+  onePlane(doc, p.id, rack, 'rack and pinion');
   const { a, b } = segmentWorld(doc, line);
   const foot = project(p.centre, a, b).at;
   const gap = Math.hypot(foot.x - p.centre.x, foot.y - p.centre.y);
@@ -488,6 +522,7 @@ export function gearJointCommand(
   const ga = wheel(doc, spec.circleA, "gear's pitch circle");
   const gb = wheel(doc, spec.circleB, "gear's pitch circle");
   distinct(ga.id, gb.id);
+  onePlane(doc, ga.id, gb.id, 'gears');
   const d = Math.hypot(gb.centre.x - ga.centre.x, gb.centre.y - ga.centre.y);
   // Hand-drawn circles rarely touch exactly: within GEAR_SNAP of touching, the pitch radii are
   // scaled to the centre distance, keeping the drawn ratio (the ratio is what the gears do).

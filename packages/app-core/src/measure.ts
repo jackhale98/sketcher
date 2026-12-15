@@ -6,6 +6,7 @@
 import type { LineRef, Measurement, PointRef, ProjectDocument } from '@mechsketch/schema';
 import { bodyById, worldEntity } from './bodies.ts';
 import { clearance, type ClearanceResult } from './clearance.ts';
+import { samePlane } from './layers.ts';
 import { bodyPointToWorld, type Point } from './coords.ts';
 import { primitiveKeyPoints } from './document.ts';
 
@@ -163,6 +164,8 @@ function compute(doc: ProjectDocument, m: Measurement): MeasureValue | string {
     case 'clearance': {
       if (m.bodyA === m.bodyB) return 'both sides are the same part';
       if (!bodyById(doc, m.bodyA) || !bodyById(doc, m.bodyB)) return 'a part it measures was deleted';
+      // Parts on planes that don't overlap in depth pass over each other: no clearance to keep.
+      if (!samePlane(doc, m.bodyA, m.bodyB)) return 'on different planes: they pass over each other';
       const r = clearance(doc, m.bodyA, m.bodyB, m.strokeTolerance);
       if (!r) return 'a part it measures has no geometry';
       return { kind: 'clearance', value: r.distance, result: r };
@@ -193,7 +196,7 @@ export function targetStatus(m: Measurement, scalar: number | null): 'pass' | 'f
 export function evaluateMeasurement(doc: ProjectDocument, m: Measurement): Evaluated {
   const v = compute(doc, m);
   if (typeof v === 'string') {
-    const broken = !v.startsWith('both') && !v.includes('no geometry');
+    const broken = !v.startsWith('both') && !v.includes('no geometry') && !v.includes('different planes');
     return { id: m.id, broken, reason: v, scalar: null, status: null };
   }
   const scalar = scalarOf(v);

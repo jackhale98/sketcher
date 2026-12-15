@@ -16,6 +16,14 @@ Deliverables: the §10 pipeline (`recognize.ts`), suggestion overlay, and accept
 
 Named layers with colours, show/hide, lock and "in the mechanism", plus options to compare (one in use at a time; the others are drawn faint and kept out of the mechanism). They live in the Layers tab of the side panel, and the status bar shows the layer you are drawing on. Tested by `packages/app-core/test/layers.test.ts`, the layer export tests and `apps/web/e2e/layers.spec.ts` at three sizes.
 
+## Added after M6: planes, owner fixes
+
+- **Planes:** layer thickness and stacking, plane-aware clearance and meshes, compound gear trains on welded shafts, side view (ADR-016).
+- **Racks** mesh where drawn; **gears** drawn within 25% of touching mesh at the drawn ratio; **pen-drawn** wheels and racks work with the Joint tool (ADR-014 owner feedback). Two opposing racks on one pinion are tested end to end.
+- **Pins anywhere inside a closed part** (a disc, a cam, a plate), not only on its outline.
+- **Suggest** offers gears and belts (ADR-015).
+- **Pictures** can be pasted (Ctrl/⌘+V, or Paste image in the Images tab) or dropped onto the sheet.
+
 ## Owner decisions taken during M6
 
 - Supernote: hybrid native wrapper (ADR-010).

@@ -651,6 +651,10 @@ export interface Layer {
   locked: boolean;
   inMechanism: boolean;
   alternative?: boolean;
+  /**
+   * Thickness of the layer's plane (m). Layers stack bottom-up in list order; options to compare share one slot. Absent: 3 mm.
+   */
+  thickness?: number;
 }
 /**
  * This interface was referenced by `ProjectDocument`'s JSON-Schema
