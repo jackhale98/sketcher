@@ -4,15 +4,27 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.content.pm.PackageInfo;
+import android.graphics.Color;
+import android.view.Gravity;
 import android.widget.FrameLayout;
+import android.widget.TextView;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 
 /**
  * Spike for ADR-010 option 2: the deployed web app in a WebView, with {@link InkView} on top.
@@ -26,10 +38,35 @@ public class MainActivity extends Activity {
     private WebView web;
     private InkView ink;
     private ValueCallback<Uri[]> pendingFiles;
+    /** Status over the page until it loads: what is happening, or what went wrong. */
+    private TextView status;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        final File crash = new File(getFilesDir(), "last-crash.txt");
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            public void uncaughtException(Thread t, Throwable e) {
+                try (FileOutputStream out = new FileOutputStream(crash)) {
+                    StringWriter w = new StringWriter();
+                    e.printStackTrace(new PrintWriter(w));
+                    out.write(w.toString().getBytes("UTF-8"));
+                } catch (Exception ignored) {
+                    // nothing more to do while crashing
+                }
+                if (previous != null) previous.uncaughtException(t, e);
+            }
+        });
+        status = new TextView(this);
+        status.setTextColor(Color.BLACK);
+        status.setBackgroundColor(Color.WHITE);
+        status.setTextSize(18);
+        status.setPadding(48, 48, 48, 48);
+        status.setGravity(Gravity.CENTER);
+        String last = readAndDelete(crash);
+        status.setText((last != null ? "The app crashed last time:\n\n" + last + "\n\n" : "")
+                + "Loading " + APP_URL + "\n" + webViewVersion());
         WebView.setWebContentsDebuggingEnabled(true);
         web = new WebView(this);
         WebSettings s = web.getSettings();
@@ -38,6 +75,20 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);
         s.setMediaPlaybackRequiresUserGesture(true);
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                if (status.getTag() == null) status.setVisibility(View.GONE);
+            }
+
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (!r.isForMainFrame()) return;
+                status.setTag("error");
+                status.setVisibility(View.VISIBLE);
+                status.setText("Could not load " + r.getUrl() + "\n\n" + e.getDescription() + " (" + e.getErrorCode()
+                        + ")\n\nThe first start needs Wi-Fi; after that the app works offline.\n" + webViewVersion());
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
@@ -73,11 +124,30 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         root.addView(web, fill);
         root.addView(ink, fill);
+        root.addView(status, fill);
         setContentView(root);
 
         Uri asked = getIntent().getData();
         if (state != null) web.restoreState(state);
         else web.loadUrl(asked != null && asked.toString().startsWith(APP_URL) ? asked.toString() : APP_URL);
+    }
+
+    private static String readAndDelete(File f) {
+        if (!f.exists()) return null;
+        try (FileInputStream in = new FileInputStream(f)) {
+            byte[] b = new byte[(int) Math.min(f.length(), 4000)];
+            int n = in.read(b);
+            return n > 0 ? new String(b, 0, n, "UTF-8") : null;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            f.delete();
+        }
+    }
+
+    private static String webViewVersion() {
+        PackageInfo p = WebView.getCurrentWebViewPackage();
+        return p == null ? "No WebView found on this device" : "WebView: " + p.packageName + " " + p.versionName;
     }
 
     @Override

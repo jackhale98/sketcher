@@ -41,18 +41,20 @@ publishes the APK to the `supernote-spike` pre-release. Locally, with the Androi
 
 ## Install on the Supernote
 
-1. Settings → Security & Privacy → turn on **Sideloading**.
-2. In the Supernote's browser, open
-   https://github.com/jackhale98/sketcher/releases/download/supernote-spike/sketcher-supernote-spike.apk
-   (or copy the APK to the Supernote's `EXPORT` folder over USB and open it in the file manager).
-3. Open **Sketcher (Supernote spike)**. It needs Wi-Fi the first time; after that the web app is
-   cached and works offline.
+Supernote has no home-screen launcher, and opening a downloaded APK on the device may do
+nothing. The dependable route is from a computer with Android platform tools (`adb`):
 
-Signing: every build uses one key, kept in the repository's Actions cache, so a new build
-installs over the last one and keeps your sketches. GitHub drops a cache entry unused for 7
-days; if that happens the next build makes a new key and its log says so: then uninstall the
-old build first (which deletes the sketches saved in it). A `SPIKE_KEYSTORE` secret (base64
-PKCS12, passwords `spikepass`, alias `spike`) overrides the cache if one is ever added.
+1. Supernote: Settings → Security & Privacy → turn on **Sideloading** (accept the notice).
+2. Download
+   https://github.com/jackhale98/sketcher/releases/download/supernote-spike/sketcher-supernote-spike.apk
+   on the computer, connect the Supernote by USB, and run
+   `adb install -r sketcher-supernote-spike.apk` (`adb devices` should list the Supernote first).
+3. Supernote: Settings → Apps → Supernote App Store → **Sketcher (Supernote spike)** → Open.
+   After the first open it stays in the sidebar.
+4. It needs Wi-Fi the first time; after that the web app is cached and works offline.
+
+If the page does not load, the app says why on screen (and shows the device's WebView version).
+If it crashed, the next start shows the crash.
 
 ## What to try
 
