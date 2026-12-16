@@ -304,7 +304,7 @@
       {/if}
     </div>
     <p class="note">Ink width is at the current zoom.</p>
-    {#if native}<p class="note" data-testid="native-ink-stats">{inkStats}</p>{/if}
+    {#if native}<p class="note stats" data-testid="native-ink-stats">{inkStats}</p>{/if}
 
     <div class="ui-label">About</div>
     <div class="ui-group">
@@ -407,6 +407,10 @@
     font-size: var(--text-sm);
     line-height: 1.4;
     color: var(--ink-3);
+  }
+  .stats {
+    overflow-wrap: anywhere;
+    font-size: 12px;
   }
   .plain {
     min-height: 44px;

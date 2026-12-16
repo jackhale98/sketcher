@@ -47,7 +47,15 @@ final class FirmwarePen {
     String diag = "";
     /** Callbacks the firmware made, by name. */
     private final Map<String, Integer> callbacks = new TreeMap<>();
-    int drawEnds, forwardedStrokes, ownStrokes;
+    int drawEnds, forwardedStrokes;
+    /** Pen-downs at which the firmware said it was already writing (build 9: stuck after one stroke). */
+    int writingAtDown;
+    /** sendBackEvent results by action (down/move/up): what the firmware made of the events handed to it. */
+    private final Map<String, Integer> sendBack = new TreeMap<>();
+    /** The argument types of each callback's first call. */
+    private final Map<String, String> signatures = new TreeMap<>();
+    /** Methods of the controller and the listener interfaces, for finding the right calls. */
+    private String api = "";
 
     FirmwarePen(View host, TouchSink sink) {
         this.host = host;
@@ -59,8 +67,15 @@ final class FirmwarePen {
         synchronized (callbacks) {
             names = callbacks.isEmpty() ? "none" : callbacks.toString();
         }
-        return "firmware drew " + drawEnds + " strokes (" + ownStrokes + " read by the firmware itself, "
-                + forwardedStrokes + " handed to it); callbacks " + names + (diag.isEmpty() ? "" : "; setup " + diag);
+        String sb, sig;
+        synchronized (callbacks) {
+            sb = sendBack.isEmpty() ? "none" : sendBack.toString();
+            sig = signatures.isEmpty() ? "none" : signatures.toString();
+        }
+        return "firmware drew " + drawEnds + " strokes (" + forwardedStrokes + " handed to it; it said it was"
+                + " already writing at " + writingAtDown + " pen-downs); callbacks " + names + " " + sig
+                + "; handed events " + sb + (diag.isEmpty() ? "" : "; setup " + diag)
+                + (api.isEmpty() ? "" : ". API " + api);
     }
 
     /**
@@ -152,11 +167,17 @@ final class FirmwarePen {
         }
     }
 
-    /** Hands a pen event to the firmware renderer (when it is not taking input itself). */
+    /** Hands a pen event to the firmware renderer, and notes what it answered. */
     void forward(MotionEvent e) {
         if (!enabled) return;
         try {
-            call("sendBackEvent", new Class<?>[]{MotionEvent.class, boolean.class}, e, false);
+            Object r = call("sendBackEvent", new Class<?>[]{MotionEvent.class, boolean.class}, e, false);
+            int a = e.getActionMasked();
+            String key = (a == MotionEvent.ACTION_DOWN ? "down" : a == MotionEvent.ACTION_UP ? "up" : "move") + "=" + r;
+            synchronized (callbacks) {
+                Integer n = sendBack.get(key);
+                sendBack.put(key, n == null ? 1 : n + 1);
+            }
         } catch (Throwable t) {
             fail("sendBackEvent", t);
         }
@@ -195,11 +216,37 @@ final class FirmwarePen {
         return Class.forName("android.view.EinkPWInterface$PWDrawEventWithPoint");
     }
 
-    private void count(String name) {
+    private void count(String name, Object[] args) {
         synchronized (callbacks) {
             Integer n = callbacks.get(name);
             callbacks.put(name, n == null ? 1 : n + 1);
+            if (!signatures.containsKey(name)) {
+                StringBuilder b = new StringBuilder("(");
+                if (args != null)
+                    for (int i = 0; i < args.length; i++)
+                        b.append(i > 0 ? "," : "").append(args[i] == null ? "null" : args[i].getClass().getSimpleName());
+                signatures.put(name, b.append(')').toString());
+            }
         }
+    }
+
+    /** Public method names (with argument counts) of a class, sorted, without Object's. */
+    private static String methods(Class<?> c) {
+        java.util.TreeSet<String> out = new java.util.TreeSet<>();
+        for (Method m : c.getMethods())
+            if (m.getDeclaringClass() != Object.class) out.add(m.getName() + "/" + m.getParameterTypes().length);
+        return c.getSimpleName() + out.toString();
+    }
+
+    private void describeApi() {
+        StringBuilder b = new StringBuilder(methods(controller.getClass()));
+        try {
+            Class<?> pw = Class.forName("android.view.EinkPWInterface");
+            for (Class<?> inner : pw.getClasses()) if (inner.isInterface()) b.append(' ').append(methods(inner));
+        } catch (Throwable e) {
+            b.append(" (EinkPWInterface: ").append(e.getClass().getSimpleName()).append(')');
+        }
+        api = b.toString();
     }
 
     private void connect() throws Exception {
@@ -208,11 +255,12 @@ final class FirmwarePen {
         Object c = get.invoke(host);
         if (c == null) throw new IllegalStateException("no PW controller for this view");
         controller = c;
+        describeApi();
         drawListener = Proxy.newProxyInstance(host.getClass().getClassLoader(), new Class<?>[]{listenerType()},
                 new InvocationHandler() {
                     public Object invoke(Object proxy, Method m, Object[] args) {
                         if (m.getDeclaringClass() == Object.class) return objectMethod(proxy, m, args, "SketcherPW");
-                        count(m.getName());
+                        count(m.getName(), args);
                         // Stroke end: remember where the firmware drew, to clear just that later.
                         if ("onTouchDrawEnd".equals(m.getName()) && args != null && args.length >= 2
                                 && args[1] instanceof Rect) {
@@ -231,7 +279,7 @@ final class FirmwarePen {
                     new InvocationHandler() {
                         public Object invoke(Object proxy, Method m, Object[] args) {
                             if (m.getDeclaringClass() == Object.class) return objectMethod(proxy, m, args, "SketcherPWTouch");
-                            count(m.getName());
+                            count(m.getName(), args);
                             if ("onPwTouchEvent".equals(m.getName()) && args != null && args.length > 0
                                     && args[0] instanceof MotionEvent) {
                                 sink.firmwareTouch(MotionEvent.obtain((MotionEvent) args[0]));

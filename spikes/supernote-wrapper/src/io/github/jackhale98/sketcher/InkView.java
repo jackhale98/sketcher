@@ -145,13 +145,12 @@ final class InkView extends View implements FirmwarePen.TouchSink {
             downX = e.getX();
             downY = e.getY();
             if (useFirmware) {
-                forwarding = !firmware.writing();
-                if (forwarding) {
-                    firmware.forwardedStrokes++;
-                    firmware.forward(e);
-                } else {
-                    firmware.ownStrokes++;
-                }
+                // Build 9: the firmware said "already writing" at nearly every pen-down yet drew
+                // nothing, so every stroke is now handed to it; the flag is only counted.
+                if (firmware.writing()) firmware.writingAtDown++;
+                forwarding = true;
+                firmware.forwardedStrokes++;
+                firmware.forward(e);
             } else {
                 shown.put(strokeId, path);
                 invalidate();
