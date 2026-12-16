@@ -10,6 +10,7 @@
   } from '../render/sketch-renderer.ts';
   import { inputDiag } from '../input-diag.svelte.ts';
   import { inkSyncer, installNativeInk, nativeBridge } from '../native-ink.ts';
+  import { applyEink, EINK_FRAME_MS } from '../eink.ts';
 
   let { editor }: { editor: Editor } = $props();
 
@@ -20,7 +21,10 @@
   let palette: Palette | null = null;
   let sceneDirty = true;
   let overlayDirty = true;
-  let frame = 0;
+  let pending = false;
+  /** When the last redraw ran (E Ink: redraws are at least EINK_FRAME_MS apart). */
+  let lastDraw = -Infinity;
+  let destroyed = false;
 
   /** Rotate handle of the single selected part, when the select tool is active and nothing is moving. */
   function handles() {
@@ -36,11 +40,19 @@
   function request(sceneToo: boolean) {
     if (sceneToo) sceneDirty = true;
     overlayDirty = true;
-    if (!frame) frame = requestAnimationFrame(render);
+    if (pending) return;
+    pending = true;
+    // E Ink: each redraw is a panel refresh, so a drag or pan redraws about ten times a second
+    // rather than every frame; the last state is always drawn.
+    const wait = editor.eink ? lastDraw + EINK_FRAME_MS - performance.now() : 0;
+    if (wait > 0) setTimeout(() => requestAnimationFrame(render), wait);
+    else requestAnimationFrame(render);
   }
 
   function render() {
-    frame = 0;
+    pending = false;
+    if (destroyed) return;
+    lastDraw = performance.now();
     const v = editor.view;
     if (!v.width || !palette) return;
     if (sceneDirty) {
@@ -56,6 +68,7 @@
           selection: editor.selection,
           hidden: editor.hidden,
           palette,
+          eink: editor.eink,
           images: editor.images,
           evaluated: editor.evaluated,
           handles: handles(),
@@ -77,6 +90,7 @@
           preview: editor.tool.preview,
           snap: editor.tool.snap,
           palette,
+          eink: editor.eink,
           units: editor.doc.units,
           doc: editor.doc,
         });
@@ -119,6 +133,12 @@
     void editor.view; // the drawing's area changes with the layout
     syncInk?.(inkMode(), editor.prefs.inkWidthPx, host.getBoundingClientRect());
   });
+  // E Ink on or off: the page's colours change, so read them again and redraw.
+  $effect(() => {
+    applyEink(editor.eink);
+    palette = readPalette(host);
+    request(true);
+  });
   // Redraw the overlay on every tool update.
   $effect(() => {
     void editor.overlayTick;
@@ -149,7 +169,7 @@
       host.removeEventListener('wheel', onWheel);
       ro.disconnect();
       mq.removeEventListener('change', onScheme);
-      cancelAnimationFrame(frame);
+      destroyed = true;
     };
   });
 

@@ -1,0 +1,22 @@
+# M7 — Supernote: tasks
+
+Plan §15 M7, §13, ADR-010 (option 2: hybrid Android wrapper). Deliverables: the wrapper with a native ink path, the E Ink display profile, install/update instructions. Exit: real-device drawing, measuring and step mode meet the owner's criteria; projects are interchangeable with the web build. Gate G4: the owner uses it in their daily workflow.
+
+| #   | Task                                                                                                                                                                                                                   | Status                     |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| 1   | Wrapper spike: WebView, firmware pen path, strokes into the input router (`spikes/supernote-wrapper`, builds 1–10)                                                                                                     | Done (pen works, build 10) |
+| 2   | Palm rejection while the pen is down (browser pen and wrapper pen)                                                                                                                                                     | Done                       |
+| 3   | E Ink display profile (§13.4): black on white, outlines for shadows, no animation, step-only motion, readouts on stroke end, 10 Hz redraws, clean-screen flash; automatic in the wrapper and on `update: slow` screens | Done                       |
+| 4   | Owner device check of the E Ink profile: legibility, ghosting, whether the automatic clean is welcome                                                                                                                  |                            |
+| 5   | Offline on the device: service worker cache inside the wrapper's WebView                                                                                                                                               |                            |
+| 6   | Wrapper out of /spikes: production build, signing, update path; install/update instructions                                                                                                                            |                            |
+| 7   | Projects interchangeable with the web build (export/import round trip on the device)                                                                                                                                   |                            |
+| 8   | E2E at three sizes; M7 report; Gate G4                                                                                                                                                                                 |                            |
+
+## E Ink profile notes
+
+- Greys: a slow panel shows them poorly, and its fast two-level mode not at all, so the profile draws black on white only. What is faint on a normal screen is drawn at full black in another form: study ghosts and parked layers as hollow ink and dotted geometry, traces and the path highlight dotted, suggestion halos as bold or dotted traces of the ink they rest on, the grid as dots at major crossings. Selection is shown by weight. Disabled buttons keep one light grey so they stay readable.
+- Floating cards keep their edges through a box-shadow with no blur (a crisp outline), so every card, chip and sheet gets a border without per-component changes. Dialogs have no scrim.
+- Redraws of the drawing are at least 100 ms apart (`EINK_FRAME_MS`); the last state is always drawn.
+- Clean screen: the whole page flashes black, then white (160 ms each), as readers do on a page turn. The firmware does not let sideloaded apps pick a refresh waveform (spike README), so this is done from the page. It runs from the header button, from Settings, and (on by default) when another sketch opens or a full sheet closes.
+- Detection: the wrapper's bridge, or `@media (update: slow)`. The Supernote's browser also reports `prefers-reduced-motion` (ADR-010 evidence), which the app already honours.

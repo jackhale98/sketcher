@@ -4,11 +4,9 @@
 
   let { editor }: { editor: Editor } = $props();
 
-  const shown = $derived(
-    editor.prefs.readoutTiming === 'live' ? (editor.readout ?? editor.lastReadout) : editor.lastReadout,
-  );
+  const shown = $derived(editor.readoutLive ? (editor.readout ?? editor.lastReadout) : editor.lastReadout);
   const fields = $derived(shown ? readoutFields(shown, editor.doc.units, isApproximate(editor.doc)) : []);
-  const live = $derived(editor.readout !== null && editor.prefs.readoutTiming === 'live');
+  const live = $derived(editor.readout !== null && editor.readoutLive);
 </script>
 
 {#if fields.length}

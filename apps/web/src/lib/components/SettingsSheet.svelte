@@ -7,6 +7,7 @@
   import { build } from '../version.ts';
   import Icon from './Icon.svelte';
   import { NATIVE_INK_LABELS, nativeBridge, type NativeInkMode } from '../native-ink.ts';
+  import { EINK_LABELS, cleanScreen, type EinkPref } from '../eink.ts';
 
   let { editor, open, onclose }: { editor: Editor; open: boolean; onclose: () => void } = $props();
 
@@ -240,6 +241,56 @@
       </label>
     </div>
 
+    <div class="ui-label">Screen</div>
+    <div class="ui-group">
+      <div class="ui-row">
+        <span class="ui-grow">E Ink mode</span>
+        <select
+          value={editor.prefs.eink}
+          onchange={(e) => {
+            editor.prefs.eink = (e.currentTarget as HTMLSelectElement).value as EinkPref;
+            editor.savePrefs();
+          }}
+          aria-label="E Ink mode"
+          data-testid="eink-mode"
+        >
+          {#each Object.entries(EINK_LABELS) as [value, label] (value)}
+            <option {value}>
+              {label}{value === 'auto' ? (editor.einkDetected ? ' (on here)' : ' (off here)') : ''}
+            </option>
+          {/each}
+        </select>
+      </div>
+      {#if editor.eink}
+        <label class="ui-row">
+          <span class="ui-grow">Clean the screen after big changes</span>
+          <input
+            type="checkbox"
+            class="ui-switch"
+            checked={editor.prefs.einkClean}
+            onchange={(e) => {
+              editor.prefs.einkClean = (e.currentTarget as HTMLInputElement).checked;
+              editor.savePrefs();
+            }}
+            data-testid="eink-auto-clean"
+          />
+        </label>
+        <div class="ui-row">
+          <button class="ui-grow plain" onclick={() => void cleanScreen()} data-testid="eink-clean-now">
+            Clean the screen now
+          </button>
+          <Icon name="refresh" size={18} />
+        </div>
+      {/if}
+    </div>
+    <p class="note">
+      {#if editor.eink}
+        Black on white, no animation, motion in steps, readouts when a stroke ends.
+      {:else}
+        Automatic turns it on in the Supernote app and on screens that report slow updates.
+      {/if}
+    </p>
+
     <div class="ui-label">Pen and touch</div>
     <div class="ui-group">
       <div class="ui-row">
@@ -274,12 +325,13 @@
       <div class="ui-row">
         <span class="ui-grow">Readouts</span>
         <select
-          value={editor.prefs.readoutTiming}
+          value={editor.eink ? 'strokeEnd' : editor.prefs.readoutTiming}
           onchange={(e) => {
             editor.prefs.readoutTiming = (e.currentTarget as HTMLSelectElement).value as 'live';
             editor.savePrefs();
           }}
           aria-label="Readout timing"
+          disabled={editor.eink}
         >
           <option value="live">Live while drawing</option>
           <option value="strokeEnd">When a stroke ends (E Ink)</option>

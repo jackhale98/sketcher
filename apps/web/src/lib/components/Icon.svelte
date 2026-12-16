@@ -43,6 +43,7 @@
     grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
     origin: 'M12 3v5M12 16v5M3 12h5M16 12h5M12 9.5a2.5 2.5 0 1 0 0.01 0z',
     chevron: 'M6 9l6 6 6-6',
+    refresh: 'M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5',
     right: 'M9 6l6 6-6 6',
     back: 'M15 6l-6 6 6 6',
     search: 'M11 5a6 6 0 1 0 0.01 0zM20 20l-4.5-4.5',

@@ -18,6 +18,7 @@
   import ToolRail from './components/ToolRail.svelte';
   import { Editor } from './editor.svelte.ts';
   import { viewport } from './viewport.svelte.ts';
+  import { applyEink, cleanScreen, einkDetected } from './eink.ts';
   import type { PathRef } from '@mechsketch/schema';
 
   const editor = new Editor();
@@ -31,6 +32,31 @@
     sweepFor = null;
     sweepPreset = preset;
     queueMicrotask(() => (sweepFor = bodyId));
+  }
+
+  // E Ink profile (plan §13.4): mark the page, follow the screen's own report, and clear the
+  // ghosts after big changes (another sketch, a full sheet closing).
+  $effect(() => applyEink(editor.eink));
+  $effect(() => {
+    const mq = matchMedia('(update: slow)');
+    const on = () => (editor.einkDetected = einkDetected());
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  });
+  const autoClean = () => {
+    if (editor.eink && editor.prefs.einkClean) void cleanScreen();
+  };
+  let shownDoc: string | null = null;
+  $effect(() => {
+    const id = editor.doc.id;
+    if (!editor.ready) return;
+    if (shownDoc !== null && shownDoc !== id) autoClean();
+    shownDoc = id;
+  });
+  function closeSheet(which: 'settings' | 'sketches') {
+    if (which === 'settings') settingsOpen = false;
+    else sketchesOpen = false;
+    autoClean();
   }
 
   const KEYS: Record<string, ToolName> = {
@@ -190,6 +216,17 @@
       </span>
     </button>
     <span class="spacer"></span>
+    {#if editor.eink}
+      <button
+        class="icon"
+        onclick={() => void cleanScreen()}
+        aria-label="Clean the screen"
+        title="Clean the screen: flash black and white to clear E Ink ghosts"
+        data-testid="eink-clean-screen"
+      >
+        <Icon name="refresh" />
+      </button>
+    {/if}
     {#if viewport.wide}<ZoomControls {editor} flat /><span class="vsep" aria-hidden="true"></span>{/if}
     <button
       class="icon"
@@ -289,8 +326,8 @@
     sweepPreset = null;
   }}
 />
-<SettingsSheet {editor} open={settingsOpen} onclose={() => (settingsOpen = false)} />
-<SketchesSheet {editor} open={sketchesOpen} onclose={() => (sketchesOpen = false)} />
+<SettingsSheet {editor} open={settingsOpen} onclose={() => closeSheet('settings')} />
+<SketchesSheet {editor} open={sketchesOpen} onclose={() => closeSheet('sketches')} />
 
 <style>
   .shell {

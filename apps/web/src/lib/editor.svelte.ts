@@ -137,6 +137,7 @@ import { startSolver } from './solver/index.ts';
 import { download, fileName } from './download.ts';
 import { build } from './version.ts';
 import { MechanismSession } from './mechanism-session.svelte.ts';
+import { einkDetected as detectEink, einkOn, type EinkPref } from './eink.ts';
 
 export interface Prefs {
   snap: SnapSettings;
@@ -148,6 +149,10 @@ export interface Prefs {
   show: Show;
   /** Android wrapper only: who shows pen ink while drawing (ADR-010). */
   nativeInk: NativeInkMode;
+  /** E Ink display profile (plan §13.4): automatic, on or off. */
+  eink: EinkPref;
+  /** E Ink: flash the screen clean when a sketch opens and when a full sheet closes. */
+  einkClean: boolean;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -157,6 +162,8 @@ export const DEFAULT_PREFS: Prefs = {
   readoutTiming: 'live',
   inkWidthPx: 2,
   nativeInk: 'firmware',
+  eink: 'auto',
+  einkClean: true,
 };
 
 export const TOOL_HINTS: Record<ToolName, string> = {
@@ -233,6 +240,12 @@ export class Editor {
   pendingCalibration = $state.raw<CalibrationRequest | null>(null);
   pendingImageCalibration = $state.raw<ImageCalibration | null>(null);
   prefs = $state<Prefs>(structuredClone(DEFAULT_PREFS));
+  /** The Supernote app, or a screen that reports slow updates (what "Automatic" picks). */
+  einkDetected = $state(detectEink());
+  /** The E Ink display profile is on. */
+  readonly eink = $derived(einkOn(this.prefs.eink, this.einkDetected));
+  /** Readouts follow the pointer, or (E Ink, or by choice) show when a stroke ends (plan §13.1). */
+  readonly readoutLive = $derived(this.prefs.readoutTiming === 'live' && !this.eink);
   ready = $state(false);
   /** Ids hidden while a tool runs (eraser preview). */
   hidden = $state.raw<ReadonlySet<string>>(EMPTY);

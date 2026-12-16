@@ -359,3 +359,78 @@ dialog.ui-dialog::backdrop {
     animation: none !important;
   }
 }
+
+/*
+ * E Ink display profile (plan §13.4; lib/eink.ts). Slow panels show greys poorly (not at all in
+ * their fast two-level mode) and keep ghosts of moving things, so: pure black on white, shadows
+ * become crisp outlines (a box-shadow with no blur draws a border on every floating card), no
+ * scrim, no animation, slightly larger and heavier text. Hierarchy comes from size and weight.
+ */
+:root[data-eink] {
+  --paper: #fff;
+  --paper-raised: #fff;
+  --paper-sunk: #fff;
+  --sheet: #fff;
+  --card: #fff;
+  --rule: #000;
+  --rule-soft: #000;
+  --rule-strong: #000;
+  --ink: #000;
+  --ink-2: #000;
+  --ink-3: #000;
+  --ink-stroke: #000;
+  --accent: #000;
+  --accent-ink: #fff;
+  --warn: #000;
+  --warn-bg: #fff;
+  --ok: #000;
+  --ok-bg: #fff;
+  --dim: #000;
+  --grid-minor: #000;
+  --grid-major: #000;
+  --scrim: transparent;
+  --shadow-1: 0 0 0 1.5px #000;
+  --shadow-2: 0 0 0 2px #000;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-md: 16px;
+  --text-lg: 18px;
+  --text-xl: 21px;
+}
+:root[data-eink] body {
+  font-weight: 500;
+}
+:root[data-eink] *,
+:root[data-eink] *::before,
+:root[data-eink] *::after {
+  transition: none !important;
+  animation: none !important;
+  scroll-behavior: auto !important;
+}
+/* Warnings keep their weight without a tint: a heavy outline. */
+:root[data-eink] .ui-chip.warn {
+  border: 2px solid #000;
+}
+/* Switches: off is an outlined track, on is solid black. */
+:root[data-eink] input.ui-switch {
+  background: #fff;
+  box-shadow: inset 0 0 0 2px #000;
+}
+:root[data-eink] input.ui-switch::after {
+  top: 5px;
+  left: 5px;
+  width: 18px;
+  height: 18px;
+  background: #000;
+  box-shadow: none;
+}
+:root[data-eink] input.ui-switch:checked {
+  background: #000;
+}
+:root[data-eink] input.ui-switch:checked::after {
+  background: #fff;
+}
+/* Unavailable stays readable but plainly lighter: the one grey the profile keeps. */
+:root[data-eink] button:disabled {
+  opacity: 0.35;
+}

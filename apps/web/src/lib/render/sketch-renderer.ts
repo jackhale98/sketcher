@@ -73,6 +73,13 @@ export function readPalette(el: Element): Palette {
 
 const pathCache = new WeakMap<object, Path2D>();
 
+/**
+ * E Ink display profile (plan §13.4): no greys. Set at the start of each draw. What is faint on
+ * a normal screen (ghosts, parked layers, traces, halos) is drawn at full black as thin, dotted or
+ * hollow lines instead, and selection is shown by weight.
+ */
+let EINK = false;
+
 function outlinePath(flat: number[]): Path2D {
   const p = new Path2D();
   if (flat.length < 4) return p;
@@ -152,6 +159,20 @@ function drawGrid(ctx: CanvasRenderingContext2D, v: ViewTransform, dpr: number, 
   const y0 = Math.floor((v.centerY - halfH) / step);
   const y1 = Math.ceil((v.centerY + halfH) / step);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (EINK) {
+    // Dot-grid paper: a small black dot at each major crossing, no grey lines.
+    ctx.fillStyle = pal.geom;
+    for (let i = x0; i <= x1; i++) {
+      if (i % 5 !== 0) continue;
+      const sx = worldToScreen(v, i * step, 0).x;
+      for (let j = y0; j <= y1; j++) {
+        if (j % 5 !== 0) continue;
+        const sy = worldToScreen(v, 0, j * step).y;
+        ctx.fillRect(Math.round(sx) - 1, Math.round(sy) - 1, 2, 2);
+      }
+    }
+    return;
+  }
   ctx.lineWidth = 1;
   for (const major of [false, true]) {
     ctx.strokeStyle = major ? pal.gridMajor : pal.gridMinor;
@@ -189,7 +210,8 @@ function drawPointTraces(
   ctx.lineWidth = 1.5;
   for (const series of st.result.probes.values()) {
     if (!series.some((e) => e.value?.kind === 'position')) continue;
-    ctx.globalAlpha = 0.6;
+    if (EINK) ctx.setLineDash([3, 3]);
+    else ctx.globalAlpha = 0.6;
     ctx.beginPath();
     let pen = false;
     series.forEach((e) => {
@@ -204,6 +226,7 @@ function drawPointTraces(
       pen = true;
     });
     ctx.stroke();
+    ctx.setLineDash([]);
     ctx.globalAlpha = 1;
     const cur = series[st.index]?.value;
     if (cur?.kind === 'position') {
@@ -526,13 +549,15 @@ function drawStudyPath(
   const pts = curve.polyline().map(at);
   ctx.save();
   ctx.strokeStyle = pal.accent;
-  ctx.globalAlpha = 0.35;
-  ctx.lineWidth = 6;
+  if (EINK) ctx.setLineDash([6, 4]);
+  else ctx.globalAlpha = 0.35;
+  ctx.lineWidth = EINK ? 2.5 : 6;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.beginPath();
   pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
   ctx.stroke();
+  ctx.setLineDash([]);
   ctx.globalAlpha = 1;
   // Start: a ring. End (open paths): an arrowhead along the path direction.
   const a = pts[0]!;
@@ -565,6 +590,8 @@ function drawStudyPath(
 }
 
 export interface SceneState {
+  /** E Ink display profile: black and white only (plan §13.4). */
+  eink?: boolean;
   /** Committed document (the index is synced to it). */
   doc: ProjectDocument;
   /** Document as displayed (drag and study poses applied). */
@@ -601,8 +628,12 @@ function drawEntity(
 ): void {
   // A layer's colour replaces the ink and geometry colours (the stroke's own colour is kept in
   // the document); a parked layer is drawn faint.
-  const pal = look?.color ? { ...pal0, ink: look.color, geom: look.color } : pal0;
+  const pal = look?.color && !EINK ? { ...pal0, ink: look.color, geom: look.color } : pal0;
   const alpha = look?.alpha ?? 1;
+  if (EINK && (alpha < 1 || ctx.globalAlpha < 0.99)) {
+    drawFaint(ctx, e, k, pal0, sel);
+    return;
+  }
   if (alpha !== 1) {
     ctx.save();
     ctx.globalAlpha *= alpha;
@@ -614,19 +645,25 @@ function drawEntity(
     const path = strokePath(e.value);
     if (sel) {
       ctx.strokeStyle = pal.accent;
-      ctx.lineWidth = 3 / k;
-      ctx.globalAlpha *= 0.35;
-      ctx.stroke(path);
-      ctx.globalAlpha /= 0.35;
+      if (EINK) {
+        // Selected ink is drawn bold.
+        ctx.lineWidth = 2.5 / k;
+        ctx.stroke(path);
+      } else {
+        ctx.lineWidth = 3 / k;
+        ctx.globalAlpha *= 0.35;
+        ctx.stroke(path);
+        ctx.globalAlpha /= 0.35;
+      }
     }
-    ctx.fillStyle = sel ? pal.accent : pal !== pal0 ? pal.ink : e.value.style.color || pal.ink;
+    ctx.fillStyle = sel ? pal.accent : EINK || pal !== pal0 ? pal.ink : e.value.style.color || pal.ink;
     ctx.fill(path);
     return;
   }
   const p = e.value;
   ctx.strokeStyle = sel ? pal.accent : pal.geom;
   ctx.fillStyle = sel ? pal.accent : pal.geom;
-  const width = (sel ? 2.5 : 1.5) / k;
+  const width = (EINK ? (sel ? 4 : 2) : sel ? 2.5 : 1.5) / k;
   if (p.kind === 'circle' || p.kind === 'arc') {
     ctx.lineWidth = width;
     ctx.stroke(primitivePath(p));
@@ -677,6 +714,65 @@ function drawEntity(
       { x: c.x, y: c.y - cs },
       { x: c.x, y: c.y + cs },
     ]);
+  }
+  ctx.restore();
+}
+
+/**
+ * E Ink: a faint entity (a study ghost, a parked layer) at full black without grey. Ink is drawn
+ * hollow (its outline only); geometry thin and dotted.
+ */
+function drawFaint(
+  ctx: CanvasRenderingContext2D,
+  e: { kind: 'stroke'; value: Stroke } | { kind: 'primitive'; value: Primitive },
+  k: number,
+  pal: Palette,
+  sel: boolean,
+): void {
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = sel ? pal.accent : pal.geom;
+  ctx.fillStyle = ctx.strokeStyle;
+  if (e.kind === 'stroke') {
+    ctx.lineWidth = 0.75 / k;
+    ctx.stroke(strokePath(e.value));
+    ctx.restore();
+    return;
+  }
+  const p = e.value;
+  ctx.lineWidth = 1 / k;
+  ctx.setLineDash([3 / k, 3 / k]);
+  if (p.kind === 'circle' || p.kind === 'arc') ctx.stroke(primitivePath(p));
+  else {
+    // Straight pieces in device pixels, as drawEntity does (WebKit, see there).
+    const M = ctx.getTransform();
+    const scale = Math.hypot(M.a, M.b);
+    const dev = (q: Point) => ({ x: M.a * q.x + M.c * q.y + M.e, y: M.b * q.x + M.d * q.y + M.f });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.lineWidth = scale / k;
+    ctx.setLineDash([(3 * scale) / k, (3 * scale) / k]);
+    const pts =
+      p.kind === 'segment'
+        ? [p.start, p.end]
+        : p.kind === 'polyline'
+          ? p.closed
+            ? [...p.points, p.points[0]!]
+            : p.points
+          : [];
+    if (p.kind === 'point') {
+      const d = dev(p.at);
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, (1.5 * scale) / k, 0, 2 * Math.PI);
+      ctx.fill();
+    } else if (pts.length > 1) {
+      ctx.beginPath();
+      pts.forEach((q, i) => {
+        const d = dev(q);
+        if (i) ctx.lineTo(d.x, d.y);
+        else ctx.moveTo(d.x, d.y);
+      });
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
@@ -734,6 +830,7 @@ function drawPartAt(
 
 export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number {
   placed = [];
+  EINK = !!s.eink;
   const { view: v, dpr, palette: pal, display } = s;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
@@ -859,7 +956,8 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
         pal,
       );
       ctx.save();
-      ctx.globalAlpha = PARKED_ALPHA;
+      if (EINK) ctx.setLineDash([2, 3]);
+      else ctx.globalAlpha = PARKED_ALPHA;
       drawJoints(
         ctx,
         with_((ss) => ss.every((x) => x !== 'hidden') && ss.some((x) => x === 'parked')),
@@ -1216,9 +1314,15 @@ function drawSuggestions(
     ctx.strokeStyle = pal.accent;
     ctx.fillStyle = pal.accent;
     if (x.kind === 'part') {
-      ctx.setLineDash([]);
-      ctx.globalAlpha = on ? 0.4 : 0.16;
-      ctx.lineWidth = on ? 12 : 9;
+      if (EINK) {
+        // No grey halo: the ink it rests on is traced bold (chosen) or dotted.
+        ctx.setLineDash(on ? [] : [2, 4]);
+        ctx.lineWidth = on ? 4 : 2;
+      } else {
+        ctx.setLineDash([]);
+        ctx.globalAlpha = on ? 0.4 : 0.16;
+        ctx.lineWidth = on ? 12 : 9;
+      }
       for (const id of x.itemIds) {
         trace(inkPoints(id));
         ctx.stroke();
@@ -1231,9 +1335,15 @@ function drawSuggestions(
       x.kind === 'slide'
     ) {
       // The ink it rests on with a halo, and a lettered badge where it acts.
-      ctx.setLineDash([]);
-      ctx.globalAlpha = on ? 0.4 : 0.16;
-      ctx.lineWidth = on ? 12 : 9;
+      if (EINK) {
+        // No grey halo: the ink it rests on is traced bold (chosen) or dotted.
+        ctx.setLineDash(on ? [] : [2, 4]);
+        ctx.lineWidth = on ? 4 : 2;
+      } else {
+        ctx.setLineDash([]);
+        ctx.globalAlpha = on ? 0.4 : 0.16;
+        ctx.lineWidth = on ? 12 : 9;
+      }
       const ids =
         x.kind === 'gear' || x.kind === 'belt'
           ? [...x.wheels, ...(x.kind === 'belt' ? x.lines : [])]
@@ -1246,7 +1356,7 @@ function drawSuggestions(
         trace(inkPoints(id));
         ctx.stroke();
       }
-      ctx.globalAlpha = on ? 1 : 0.8;
+      ctx.globalAlpha = on || EINK ? 1 : 0.8;
       ctx.lineWidth = on ? 2 : 1.5;
       ctx.setLineDash([4, 4]);
       const c = scr(x.at);
@@ -1275,7 +1385,7 @@ function drawSuggestions(
       ctx.fillText(letter, c.x, c.y + 0.5);
       ctx.textAlign = 'start';
     } else if (x.kind === 'shape') {
-      ctx.globalAlpha = on ? 1 : 0.75;
+      ctx.globalAlpha = on || EINK ? 1 : 0.75;
       ctx.lineWidth = on ? 2.5 : 1.5;
       ctx.setLineDash(on ? [] : [6, 4]);
       const p = x.primitive;
@@ -1364,6 +1474,8 @@ function drawNotes(ctx: CanvasRenderingContext2D, s: SceneState): void {
 const rank = (x: Suggestion) => (x.kind === 'part' ? 0 : x.kind === 'shape' ? 1 : x.kind === 'pin' ? 3 : 2);
 
 export interface OverlayState {
+  /** E Ink display profile: black and white only (plan §13.4). */
+  eink?: boolean;
   view: ViewTransform;
   dpr: number;
   preview: ToolPreview | null;
@@ -1374,6 +1486,7 @@ export interface OverlayState {
 }
 
 export function drawOverlay(ctx: CanvasRenderingContext2D, o: OverlayState): void {
+  EINK = !!o.eink;
   const { view: v, dpr, palette: pal } = o;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -1456,8 +1569,10 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: OverlayState): voi
         });
         ctx.closePath();
         ctx.stroke();
-        ctx.globalAlpha = 0.06;
-        ctx.fill();
+        if (!EINK) {
+          ctx.globalAlpha = 0.06;
+          ctx.fill();
+        }
         ctx.restore();
       } else if (p.kind === 'marquee') {
         // CAD convention: a solid window (left to right) selects what it encloses; a dashed
@@ -1477,9 +1592,11 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, o: OverlayState): voi
           Math.abs(b.y - a.y),
         );
         ctx.setLineDash([]);
-        ctx.globalAlpha = 0.08;
-        ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
-        ctx.globalAlpha = 1;
+        if (!EINK) {
+          ctx.globalAlpha = 0.08;
+          ctx.fillRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+          ctx.globalAlpha = 1;
+        }
         ctx.restore();
         label(ctx, p.crossing ? 'Touches' : 'Encloses', b.x + 10, b.y + 16, colour, pal);
       } else if (p.kind === 'picks') {

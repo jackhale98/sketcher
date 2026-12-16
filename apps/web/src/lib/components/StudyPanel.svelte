@@ -48,7 +48,7 @@
     return () => clearInterval(id);
   });
   $effect(() => {
-    if (!editor.activeStudyId) playing = false;
+    if (!editor.activeStudyId || editor.eink) playing = false;
   });
 
   // Motion range: the driver's law in display units (degrees or the length unit).
@@ -284,15 +284,18 @@
         >
           <Icon name="next" size={18} />
         </button>
-        <button
-          class="icon"
-          onclick={() => (playing = !playing)}
-          aria-label={playing ? 'Pause' : 'Play'}
-          aria-pressed={playing}
-          data-testid="study-play"
-        >
-          <Icon name={playing ? 'pause' : 'play'} size={18} />
-        </button>
+        {#if !editor.eink}
+          <!-- E Ink: motion is stepped, never played (plan §5.5). -->
+          <button
+            class="icon"
+            onclick={() => (playing = !playing)}
+            aria-label={playing ? 'Pause' : 'Play'}
+            aria-pressed={playing}
+            data-testid="study-play"
+          >
+            <Icon name={playing ? 'pause' : 'play'} size={18} />
+          </button>
+        {/if}
         <span class="num pos" data-testid="study-position">
           {editor.studyIndex + 1}/{n} · {coordText(r.coords[editor.studyIndex] ?? 0)}
         </span>
@@ -541,6 +544,12 @@
     flex: 1;
     min-width: 60px;
     accent-color: var(--ink);
+  }
+  /* E Ink: stepping is the only motion, so the step buttons are large and outlined. */
+  :global(:root[data-eink]) .step .icon {
+    min-width: 48px;
+    min-height: 48px;
+    border: 2px solid #000;
   }
   .pos {
     white-space: nowrap;
