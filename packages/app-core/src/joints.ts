@@ -23,7 +23,18 @@ export class JointError extends Error {
 }
 
 export type JointMode =
-  'pin' | 'weld' | 'ground' | 'slider' | 'slot' | 'curved' | 'gear' | 'belt' | 'crossed' | 'rack' | 'rope';
+  | 'pin'
+  | 'weld'
+  | 'ground'
+  | 'slider'
+  | 'slot'
+  | 'curved'
+  | 'cam'
+  | 'gear'
+  | 'belt'
+  | 'crossed'
+  | 'rack'
+  | 'rope';
 
 export const JOINT_MODES: readonly { mode: JointMode; label: string; steps: string[] }[] = [
   { mode: 'pin', label: 'Pin', steps: ['Tap where two parts pin together (or a part and the ground)'] },
@@ -58,6 +69,14 @@ export const JOINT_MODES: readonly { mode: JointMode; label: string; steps: stri
     ],
   },
   {
+    mode: 'cam',
+    label: 'Cam',
+    steps: [
+      'Tap the follower where it touches the cam (its tip or roller centre)',
+      "Tap the cam's edge: a closed curve, circle or stroke on the turning part",
+    ],
+  },
+  {
     mode: 'gear',
     label: 'Gears',
     steps: ["Tap the first gear's pitch circle", "Tap the second gear's pitch circle"],
@@ -86,6 +105,54 @@ export const JOINT_MODES: readonly { mode: JointMode; label: string; steps: stri
     ],
   },
 ];
+
+export type JointFamily = 'pin' | 'ground' | 'slide' | 'cam' | 'drive' | 'rope';
+
+/** The joint picker's six families; each family's first mode is the one picked with it. */
+export const JOINT_FAMILIES: readonly {
+  family: JointFamily;
+  label: string;
+  blurb: string;
+  modes: readonly JointMode[];
+}[] = [
+  {
+    family: 'pin',
+    label: 'Pin',
+    blurb: 'Two parts turn about one point, or weld them rigidly.',
+    modes: ['pin', 'weld'],
+  },
+  { family: 'ground', label: 'Ground', blurb: 'Fix a part so it never moves: the frame.', modes: ['ground'] },
+  {
+    family: 'slide',
+    label: 'Slide',
+    blurb: 'Along a line, a straight slot or a drawn curve.',
+    modes: ['slider', 'slot', 'curved'],
+  },
+  {
+    family: 'cam',
+    label: 'Cam',
+    blurb: 'Tap the follower, then the cam. Offers a straight guide.',
+    modes: ['cam'],
+  },
+  {
+    family: 'drive',
+    label: 'Drive',
+    blurb: 'Gears, belts and racks: tap two circles, or a circle and a line.',
+    modes: ['gear', 'belt', 'crossed', 'rack'],
+  },
+  { family: 'rope', label: 'Rope', blurb: 'Over pulleys: block and tackle, cable drives.', modes: ['rope'] },
+];
+
+export function jointFamilyOf(mode: JointMode): (typeof JOINT_FAMILIES)[number] {
+  return JOINT_FAMILIES.find((f) => f.modes.includes(mode))!;
+}
+
+/** Which step of the mode's taps a prompt is (1-based), or null when it is not one of them. */
+export function jointStep(mode: JointMode, prompt: string): { step: number; of: number } | null {
+  const steps = JOINT_MODES.find((m) => m.mode === mode)?.steps ?? [];
+  const i = steps.indexOf(prompt);
+  return i < 0 ? null : { step: i + 1, of: steps.length };
+}
 
 export interface JointResult {
   command: Command;

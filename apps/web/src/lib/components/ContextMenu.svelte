@@ -45,33 +45,43 @@
   const groups = $derived.by((): Group[] => {
     if (!m) return [];
     const t = m.target;
+    // Items run after the menu closes: keep what they need from it now.
+    const at = m.at;
     const sheet: Group = {
       items: [
         {
           label: 'Set origin here',
           hint: 'positions read from this point',
-          run: () => editor.setOriginAt(m.at),
+          run: () => editor.setOriginAt(at),
         },
         { label: 'Fit drawing', hint: 'F', run: () => editor.fit() },
       ],
     };
     if (t.kind === 'part') {
       const b = editor.doc.model.bodies.find((x) => x.id === t.id);
+      // The menu closes before an item runs: keep where it was opened.
+      const { x, y } = m;
       return [
         {
           title: b?.name ?? 'Part',
           items: [
-            { label: 'Sweep…', run: () => onsweep(t.id) },
-            { label: 'Set pivot', run: () => editor.pickPivot(t.id) },
-            { label: 'Fix to ground', run: () => editor.groundPart(t.id) },
+            { label: 'Pin here', hint: 'to what meets it', run: () => editor.jointHere('pin', x, y) },
+            { label: 'Weld here', run: () => editor.jointHere('weld', x, y) },
+            { label: 'Fix to the ground', run: () => editor.groundPart(t.id) },
+            { label: 'Make it move…', run: () => onsweep(t.id) },
             ...mechanismJointsOf(editor.doc, t.id)
               .filter((j) => isDrivable(j) && !editor.doc.model.drivers.some((d) => d.jointId === j.id))
               .map((j) => ({
                 label: `Drive: ${jointLabel(editor.doc, j, t.id)}`,
                 run: () => editor.driveJoint(j.id),
               })),
+          ],
+        },
+        {
+          items: [
+            { label: 'Set pivot', run: () => editor.pickPivot(t.id) },
             { label: 'Ungroup', run: () => editor.dissolvePart(t.id) },
-            { label: 'Delete part', danger: true, run: () => editor.deleteSelection() },
+            { label: 'Delete part', hint: 'Del', danger: true, run: () => editor.deleteSelection() },
           ],
         },
         sheet,
@@ -202,20 +212,20 @@
   }
   .menu {
     position: absolute;
-    min-width: 200px;
+    min-width: 240px;
     max-height: calc(100% - 8px);
     overflow: auto;
-    padding: 4px;
-    background: var(--paper-raised);
-    border: 1px solid var(--ink);
-    border-radius: 8px;
-    box-shadow: 0 6px 24px rgb(0 0 0 / 0.12);
+    padding: 6px;
+    background: var(--sheet);
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    box-shadow: var(--shadow-2);
     pointer-events: auto;
     font-size: var(--text-sm);
   }
   .title {
-    padding: 6px 10px 2px;
-    font-size: var(--text-xs);
+    padding: 6px 10px 4px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--ink-3);
   }
@@ -229,10 +239,11 @@
     width: 100%;
     justify-content: space-between;
     gap: 16px;
-    min-height: 32px;
+    min-height: 36px;
+    align-items: center;
     padding: 4px 10px;
     border: none;
-    border-radius: 5px;
+    border-radius: 8px;
     background: transparent;
     text-align: left;
     font: inherit;
@@ -247,11 +258,10 @@
     font-weight: 600;
   }
   .danger {
-    color: var(--accent);
+    color: var(--warn);
   }
   .hint {
     color: var(--ink-3);
-    font-family: var(--font-num);
-    font-size: var(--text-xs);
+    font-size: 12px;
   }
 </style>

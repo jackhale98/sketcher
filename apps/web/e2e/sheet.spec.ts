@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gesture, line, savedDoc, tap, tool, details } from './helpers';
+import { gesture, line, savedDoc, tap, tool, details, moreItem } from './helpers';
 
 /** Owner feedback on M2 (Gate G2): scale dimension, origin, angles, right-click menus. */
 
@@ -63,7 +63,7 @@ test('set origin: positions read from the chosen point; the drawing does not mov
 }) => {
   await tool(page, 'line');
   await gesture(page, line([100, 300], [300, 300]), { kind: 'mouse', id: 1 });
-  await page.getByTestId('set-origin').click();
+  await moreItem(page, 'set-origin');
   await tap(page, 102, 301); // snaps to the line's start
   await expect.poll(async () => (await doc(page)).sketch.primitives[0]!.start).toEqual({ x: 0, y: 0 });
   // Same screen place still hits the line: the view followed.

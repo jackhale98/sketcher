@@ -451,8 +451,9 @@
     overflow: auto;
     padding: 6px 10px 10px;
     background: var(--paper-raised);
-    border: 1px solid var(--ink);
-    border-radius: 10px;
+    border: 1px solid var(--rule);
+    border-radius: 20px;
+    box-shadow: var(--shadow-2);
     font-size: var(--text-sm);
   }
   header {
@@ -494,7 +495,7 @@
     margin: 4px 0;
   }
   .bad {
-    color: var(--accent);
+    color: var(--warn);
   }
   .link {
     min-height: 28px;
@@ -536,7 +537,7 @@
     color: var(--ok);
   }
   .fail {
-    color: var(--accent);
+    color: var(--warn);
   }
   .msg {
     color: var(--ink-2);

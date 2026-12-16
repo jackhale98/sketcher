@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { details, gesture, savedDoc, tool } from './helpers';
+import { details, gesture, savedDoc, tool, jointMode, moreItem } from './helpers';
 
 /**
  * Recordings for the landing page (public/about). Not a test: run with LANDING_SHOTS=1 on the
@@ -58,8 +58,8 @@ class Recorder {
 async function start(page: Page, title: string) {
   await page.goto('/');
   await expect(page.getByTestId('save-status')).toHaveText('Saved', { timeout: 10_000 });
-  await page.getByTestId('open-settings').click();
-  await page.getByLabel('Scale for the new sketch').selectOption({ label: 'Drawn at 1:1' });
+  await page.getByTestId('doc-title').click();
+  await page.getByLabel('Scale for the new sketch').selectOption({ label: 'New: drawn at 1:1' });
   await page.getByTestId('new-sketch').click();
   await page.getByTestId('open-settings').click();
   const t = page.getByTestId('settings').getByRole('textbox', { name: 'Title' });
@@ -67,7 +67,7 @@ async function start(page: Page, title: string) {
   await t.press('Tab');
   await page.getByRole('button', { name: 'Close' }).click();
   // Put the sheet's origin marker outside the recorded window.
-  await page.getByTestId('set-origin').click();
+  await moreItem(page, 'set-origin');
   await gesture(page, [[120, 520]], { kind: 'mouse', id: 1 });
   await page.keyboard.press('Escape');
 }
@@ -90,7 +90,7 @@ async function part(page: Page, ...at: Pt[]) {
 }
 async function joint(page: Page, mode: string, ...taps: Pt[]) {
   await tool(page, 'joint');
-  await page.locator(`[data-joint-mode="${mode}"]`).click();
+  await jointMode(page, mode);
   for (const p of taps) await gesture(page, [p], { kind: 'mouse', id: 1 });
 }
 async function trace(page: Page, at: Pt) {
@@ -187,7 +187,7 @@ test.describe('recordings', () => {
       await rec.shot(220);
     }
     await tool(page, 'joint');
-    await page.locator('[data-joint-mode="pin"]').click();
+    await jointMode(page, 'pin');
     for (const p of [A, C1, C2, B, S]) {
       await gesture(page, [p], { kind: 'mouse', id: 1 });
       await rec.shot(220);

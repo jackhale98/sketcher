@@ -166,8 +166,12 @@
           ? `L ${L(Math.hypot(one.p.end.x - one.p.start.x, one.p.end.y - one.p.start.y))}`
           : '';
       case 'part': {
-        const n = mechanismJointsOf(editor.doc, one.b.id).length;
-        return n ? `${n} joint${n > 1 ? 's' : ''}` : 'No joints';
+        const js = mechanismJointsOf(editor.doc, one.b.id);
+        const n = js.length;
+        const g = editor.doc.model.groundBodyId;
+        const grounded = js.some((j) => j.bodyA === g || j.bodyB === g);
+        const count = n ? `${n} joint${n > 1 ? 's' : ''}` : 'No joints yet';
+        return grounded ? `Held by the ground · ${count}` : count;
       }
       case 'measurement': {
         const v = editor.evaluated.get(one.m.id);
@@ -221,8 +225,10 @@
     </button>
     <!-- svelte-ignore a11y_no_static_element_interactions (the handle button above is the accessible control) -->
     <header onpointerdown={handleDown} onpointerup={handleUp} onpointercancel={() => (swipeY = null)}>
-      <h2>{title}</h2>
-      {#if summary !== title}<span class="summary num">{summary}</span>{/if}
+      <div class="titles">
+        <h2>{title}</h2>
+        {#if summary && summary !== title}<span class="summary">{summary}</span>{/if}
+      </div>
       {#if looseCount > 0 && !expanded}
         <!-- Phones, collapsed sheet: the main action without expanding it. -->
         <button class="quick primary" onclick={() => editor.makePart()} data-testid="quick-make-part">
@@ -324,6 +330,9 @@
         </dl>
       {:else if one?.kind === 'part'}
         {@const b = one.b}
+        <button class="primary move" onclick={() => onsweep(b.id)} data-testid="sweep">
+          <Icon name="play" size={18} />Make it move…
+        </button>
         <label class="row">
           <span>Name</span>
           {#key b.name}<input
@@ -338,7 +347,7 @@
         )}
         {#if exact.length}
           <details class="dims" open={exact.length <= 4}>
-            <summary>Dimensions</summary>
+            <summary class="label">Size</summary>
             {#each exact as g, i (g.id)}
               <label class="row">
                 <span>
@@ -375,7 +384,7 @@
         {@const shafts = sharedShafts(d, b.id)}
         {#if shafts.length}
           <div class="shafts" data-testid="shared-shafts">
-            <span class="label">Same shaft</span>
+            <span class="label">On the same shaft</span>
             {#each shafts as sh (sh.other)}
               {@const o = d.model.bodies.find((x) => x.id === sh.other)}
               <div class="shaft">
@@ -402,6 +411,7 @@
             {/each}
           </div>
         {/if}
+        <span class="label">Position</span>
         <dl class="num">
           <dt>Origin</dt>
           <dd>{L(b.pose.x)}, {L(b.pose.y)}</dd>
@@ -466,7 +476,7 @@
         <div class="joints" data-testid="part-joints">
           <span class="label">Joints</span>
           {#if joints.length}
-            <ul>
+            <ul class="group">
               {#each joints as j (j.id)}
                 {@const driver = editor.doc.model.drivers.find((x) => x.jointId === j.id)}
                 {@const motion = driver && editor.doc.studies.find((st) => st.driverIds.includes(driver.id))}
@@ -519,11 +529,20 @@
             <span class="hint">None. Use the Joint tool (J), or fix the part to the ground.</span>
           {/if}
         </div>
-        <div class="actions">
-          <button onclick={() => editor.groundPart(b.id)} data-testid="fix-to-ground">Fix to ground</button>
-          <button onclick={() => editor.pickPivot(b.id)}>Set pivot</button>
-          <button class="primary" onclick={() => onsweep(b.id)} data-testid="sweep">Sweep…</button>
-          <button onclick={() => editor.dissolvePart(b.id)}>Ungroup</button>
+        <span class="label">Actions</span>
+        <div class="group list">
+          <button onclick={() => editor.groundPart(b.id)} data-testid="fix-to-ground">
+            <Icon name="ground" size={18} /><span>Fix to the ground</span>
+          </button>
+          <button onclick={() => editor.pickPivot(b.id)}>
+            <Icon name="pick" size={18} /><span>Set pivot</span>
+          </button>
+          <button onclick={() => editor.dissolvePart(b.id)}>
+            <Icon name="part" size={18} /><span>Ungroup</span>
+          </button>
+          <button class="danger" onclick={() => editor.deleteSelection()}>
+            <Icon name="trash" size={18} /><span>Delete part</span>
+          </button>
         </div>
       {:else if one?.kind === 'note'}
         {@const a = one.a}
@@ -732,19 +751,19 @@
 
 <style>
   .handle,
-  .summary,
   .quick {
     display: none;
   }
   .inspector {
-    width: 300px;
+    width: 320px;
     max-width: calc(100vw - 16px);
-    max-height: 60dvh;
+    max-height: 100%;
     overflow: auto;
-    padding: 8px 10px 10px;
+    padding: 12px 14px 14px;
     background: var(--paper-raised);
-    border: var(--hairline);
-    border-radius: 10px;
+    border: 1px solid var(--rule);
+    border-radius: 20px;
+    box-shadow: var(--shadow-2);
     font-size: var(--text-sm);
   }
   header {
@@ -752,14 +771,26 @@
     align-items: center;
     gap: 2px;
   }
-  h2 {
+  .titles {
     flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  h2 {
     margin: 0;
-    font-size: var(--text-md);
-    font-weight: 600;
+    font-size: var(--text-lg);
+    font-weight: 700;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .summary {
+    color: var(--ink-3);
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .icon {
     min-width: 40px;
@@ -768,39 +799,72 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    border: 0;
+    border-radius: 50%;
     background: transparent;
-    border-color: transparent;
+  }
+  .icon:hover {
+    background: var(--paper-sunk);
   }
   .icon.on {
-    color: var(--accent);
-    border-color: var(--accent);
-    background: var(--paper-raised);
+    color: var(--sheet);
+    background: var(--ink);
+  }
+  .move {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 46px;
+    margin: 10px 0 4px;
+    font-size: var(--text-md);
+    font-weight: 600;
+  }
+  .label {
+    display: block;
+    margin: 14px 2px 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ink-3);
   }
   .row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     margin: 6px 0;
   }
   .row > span:first-child {
-    width: 70px;
+    width: 74px;
     flex: none;
     color: var(--ink-3);
   }
   input[type='text'],
-  select {
+  select,
+  textarea {
     flex: 1;
     min-width: 0;
     min-height: 40px;
-    padding: 0 8px;
+    padding: 0 10px;
     font-size: 16px;
-    border: 1px solid var(--rule-strong);
-    border-radius: 6px;
-    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-sm);
+    background: var(--card);
     color: var(--ink);
   }
+  textarea {
+    padding: 8px 10px;
+  }
+  input[type='text']:focus,
+  select:focus,
+  textarea:focus {
+    border-color: var(--ink);
+    outline: none;
+  }
   input.short {
-    flex: 0 1 72px;
+    flex: 0 1 76px;
   }
   input[type='range'] {
     flex: 1;
@@ -811,13 +875,16 @@
   }
   .row button {
     min-height: 40px;
-    padding: 0 10px;
+    padding: 0 12px;
   }
   dl {
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: 2px 12px;
+    gap: 4px 12px;
     margin: 4px 0 0;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--paper);
   }
   dt {
     color: var(--ink-3);
@@ -826,48 +893,73 @@
     margin: 0;
     text-align: right;
   }
-  .joints {
-    margin: 6px 0;
-    font-size: var(--text-sm);
-  }
-  .joints .label {
-    color: var(--ink-3);
-  }
-  .joints ul {
+  .group {
     list-style: none;
-    margin: 2px 0 0;
+    margin: 0;
     padding: 0;
+    background: var(--card);
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    overflow: hidden;
   }
-  .joints li {
+  .joints .group li {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    min-height: 36px;
+    min-height: 46px;
+    padding: 4px 6px 4px 12px;
+    border-top: 1px solid var(--rule-soft);
+  }
+  .joints .group li:first-child {
+    border-top: 0;
   }
   .joints li > span {
     flex: 1;
   }
+  .list button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 46px;
+    padding: 0 12px;
+    border: 0;
+    border-top: 1px solid var(--rule-soft);
+    border-radius: 0;
+    background: transparent;
+    text-align: left;
+    font-size: var(--text-md);
+  }
+  .list button:first-child {
+    border-top: 0;
+  }
+  .list button:hover {
+    background: var(--paper-raised);
+  }
+  .list .danger {
+    color: var(--warn);
+  }
   .mini {
-    min-height: 32px;
+    min-height: 34px;
     padding: 0 10px;
-    font-size: var(--text-sm);
+    font-size: 12.5px;
+  }
+  .mini.on {
+    background: var(--paper-sunk);
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    margin-top: 8px;
+    margin-top: 10px;
   }
   .actions button {
-    min-height: 40px;
+    min-height: 42px;
   }
   .shafts {
     display: grid;
-    gap: 4px;
-    margin: 6px 0;
-  }
-  .shafts .label {
-    color: var(--ink-2);
+    gap: 6px;
   }
   .shaft {
     display: flex;
@@ -880,16 +972,15 @@
   }
   .dims summary {
     cursor: pointer;
-    color: var(--ink-2);
-    margin: 4px 0;
   }
   .hint {
-    margin: 4px 0;
+    margin: 6px 2px;
     color: var(--ink-3);
-    font-size: var(--text-xs);
+    font-size: 12px;
+    line-height: 1.4;
   }
   .value {
-    margin: 6px 0;
+    margin: 8px 0;
     font-size: var(--text-lg);
     font-weight: 600;
     color: var(--ink);
@@ -898,7 +989,7 @@
     color: var(--ok);
   }
   .value.fail {
-    color: var(--accent);
+    color: var(--warn);
   }
   .badge {
     display: block;
@@ -907,17 +998,17 @@
   }
   .broken {
     margin: 6px 0;
-    color: var(--accent);
+    color: var(--warn);
   }
   .check {
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 34px;
+    min-height: 40px;
   }
   .check input {
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
     accent-color: var(--ink);
   }
   /* Phones: a bottom sheet with a grab handle; collapsed it is one row. */
@@ -925,10 +1016,9 @@
     .inspector {
       width: 100%;
       max-width: none;
-      max-height: 55dvh;
+      max-height: 60dvh;
       padding-top: 0;
-      border-radius: 14px 14px 10px 10px;
-      box-shadow: 0 -2px 12px rgba(31, 29, 26, 0.12);
+      border-radius: 22px;
     }
     .handle {
       display: flex;
@@ -944,15 +1034,9 @@
     }
     .grip {
       width: 40px;
-      height: 4px;
-      border-radius: 2px;
+      height: 5px;
+      border-radius: 3px;
       background: var(--rule-strong);
-    }
-    .summary {
-      display: inline;
-      color: var(--ink-2);
-      font-size: var(--text-sm);
-      white-space: nowrap;
     }
     .collapsed .body {
       display: none;
@@ -975,8 +1059,5 @@
     .dragging {
       visibility: hidden;
     }
-  }
-  .mini.on {
-    background: var(--paper-sunk);
   }
 </style>

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { details, gesture, savedDoc, tap, tool } from './helpers';
+import { details, gesture, savedDoc, tap, tool, jointMode } from './helpers';
 
 /**
  * Owner case: a pen-drawn pinion with two opposing pen-drawn racks; a link on each rack drives a
@@ -101,7 +101,7 @@ test('two opposing racks on a pen-drawn pinion, each pushing a link and rocker; 
     await part(page, x, y);
 
   await tool(page, 'joint');
-  await page.locator('[data-joint-mode="rack"]').click();
+  await jointMode(page, 'rack');
   await tap(page, 170, 250); // the pinion's ink (left side)
   await tap(page, 250, 218); // the upper rack
   await tap(page, 230, 250); // the pinion again (right side)
@@ -115,7 +115,7 @@ test('two opposing racks on a pen-drawn pinion, each pushing a link and rocker; 
     .toBe(2);
 
   // Links pinned to the racks and the rockers; rockers to the ground.
-  await page.locator('[data-joint-mode="pin"]').click();
+  await jointMode(page, 'pin');
   for (const [x, y] of [
     [290, 283],
     [330, 340],

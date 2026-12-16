@@ -12,13 +12,17 @@
   import ReadoutChip from './components/ReadoutChip.svelte';
   import SettingsSheet from './components/SettingsSheet.svelte';
   import SketchCanvas from './components/SketchCanvas.svelte';
-  import StatusBar from './components/StatusBar.svelte';
+  import StatusChips from './components/StatusChips.svelte';
+  import SketchesSheet from './components/SketchesSheet.svelte';
+  import ZoomControls from './components/ZoomControls.svelte';
   import ToolRail from './components/ToolRail.svelte';
   import { Editor } from './editor.svelte.ts';
+  import { viewport } from './viewport.svelte.ts';
   import type { PathRef } from '@mechsketch/schema';
 
   const editor = new Editor();
   let settingsOpen = $state(false);
+  let sketchesOpen = $state(false);
   let sweepFor = $state<string | null>(null);
   let sweepPreset = $state.raw<{ path: PathRef } | null>(null);
 
@@ -125,6 +129,21 @@
     if (e.key === ' ') editor.router.spaceHeld = false;
   }
 
+  const save = $derived.by(() => {
+    if (!editor.ready) return { text: 'Opening…', warn: false };
+    switch (editor.saveStatus) {
+      case 'saved':
+        return { text: 'Saved', warn: false };
+      case 'pending':
+      case 'saving':
+        return { text: 'Saving…', warn: false };
+      case 'error':
+        return { text: `Not saved: ${editor.saveError ?? 'error'}`, warn: true };
+      case 'unavailable':
+        return { text: 'Not saved: storage unavailable here', warn: true };
+    }
+  });
+
   /** On the canvas, not only in the panel: the shown step is out of range or not solved (§5.4). */
   const stepWarning = $derived.by((): string | null => {
     const r = editor.studyResult;
@@ -150,16 +169,21 @@
 
 <div class="shell">
   <header class="top">
-    <img class="logo" src="{import.meta.env.BASE_URL}icons/icon.svg" alt="" width="22" height="22" />
     <button
       class="title"
-      onclick={() => (settingsOpen = true)}
-      title="Sketch and settings"
+      onclick={() => (sketchesOpen = true)}
+      title="All sketches"
+      aria-label="{editor.doc.title}: all sketches"
       data-testid="doc-title"
     >
-      {editor.doc.title}
+      <span class="name">{editor.doc.title}<Icon name="chevron" size={14} /></span>
+      <span class="sub" class:warn={save.warn}>
+        <span data-testid="save-status">{save.text}</span>
+        · {editor.doc.units.length}
+      </span>
     </button>
     <span class="spacer"></span>
+    {#if viewport.wide}<ZoomControls {editor} flat /><span class="vsep" aria-hidden="true"></span>{/if}
     <button
       class="icon"
       onclick={() => editor.undo()}
@@ -188,44 +212,64 @@
       title="Layers, measurements, studies and images"
       data-testid="open-panel"
     >
-      <Icon name="list" />
+      <Icon name="layers" />
     </button>
     <button
       class="icon"
       onclick={() => (settingsOpen = true)}
-      aria-label="Sketch and settings"
+      aria-label="Settings and export"
+      title="Settings and export"
       data-testid="open-settings"
     >
-      <Icon name="menu" />
+      <Icon name="more" />
     </button>
   </header>
 
-  <main class="stage" class:studying={!!editor.activeStudyId} class:dialing={!!editor.rangeDial}>
-    {#if editor.ready}<SketchCanvas {editor} />{/if}
-    <div class="readout">
-      <ReadoutChip {editor} />
-      <ToolOptions {editor} />
-    </div>
-    <div class="rail"><ToolRail {editor} /></div>
-    <div class="inspector"><Inspector {editor} onsweep={openSweep} /></div>
-    <div class="drawer"><Drawer {editor} /></div>
-    <div class="study"><StudyPanel {editor} /></div>
-    <div class="range-dial"><RangeDial {editor} /></div>
-    {#if stepWarning}
-      <div class="step-warning" role="status" data-testid="canvas-step-warning">⚠ {stepWarning}</div>
-    {/if}
-    <ContextMenu {editor} onsweep={openSweep} />
-    {#if editor.notice}
-      <div class="notice" role="alert">
-        <span>{editor.notice}</span>
-        <button onclick={() => (editor.notice = null)} aria-label="Dismiss">
-          <Icon name="close" size={16} />
-        </button>
+  <div class="body">
+    {#if viewport.wide}<div class="rail">
+        <ToolRail {editor} onsketches={() => (sketchesOpen = true)} />
+      </div>{/if}
+    <main
+      class="stage"
+      class:studying={!!editor.activeStudyId}
+      class:dialing={!!editor.rangeDial}
+      class:paneled={editor.panel !== null}
+    >
+      {#if editor.ready}<SketchCanvas {editor} />{/if}
+      <div class="topleft">
+        <StatusChips {editor} />
+        <ReadoutChip {editor} />
       </div>
-    {/if}
-  </main>
+      <div class="bottom">
+        {#if !viewport.wide}
+          {#if editor.selection.size === 0}<div class="zoomrow"><ZoomControls {editor} /></div>{/if}
+          <!-- Phones: the details sit above the tool card, so the tool's options stay in reach. -->
+          <div class="sheetslot"><Inspector {editor} onsweep={openSweep} /></div>
+        {/if}
+        <div class="toolcard"><ToolOptions {editor} /></div>
+      </div>
+      {#if viewport.wide}<div class="inspector"><Inspector {editor} onsweep={openSweep} /></div>{/if}
+      <div class="drawer"><Drawer {editor} /></div>
+      <div class="study"><StudyPanel {editor} /></div>
+      <div class="range-dial"><RangeDial {editor} /></div>
+      {#if stepWarning}
+        <div class="step-warning" role="status" data-testid="canvas-step-warning">⚠ {stepWarning}</div>
+      {/if}
+      <ContextMenu {editor} onsweep={openSweep} />
+      {#if editor.notice}
+        <div class="notice" role="alert">
+          <span>{editor.notice}</span>
+          <button onclick={() => (editor.notice = null)} aria-label="Dismiss">
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+      {/if}
+    </main>
+  </div>
 
-  <StatusBar {editor} />
+  {#if !viewport.wide}<div class="bar">
+      <ToolRail {editor} onsketches={() => (sketchesOpen = true)} />
+    </div>{/if}
 </div>
 
 <CalibrationDialog {editor} />
@@ -239,6 +283,7 @@
   }}
 />
 <SettingsSheet {editor} open={settingsOpen} onclose={() => (settingsOpen = false)} />
+<SketchesSheet {editor} open={sketchesOpen} onclose={() => (sketchesOpen = false)} />
 
 <style>
   .shell {
@@ -246,33 +291,60 @@
     grid-template-rows: auto 1fr auto;
     height: 100%;
     padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--paper);
   }
   .top {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
     height: var(--bar-h);
-    padding: 0 4px 0 10px;
-    border-bottom: var(--hairline);
-    background: var(--paper);
-  }
-  .logo {
-    flex: none;
+    padding: 0 6px 0 8px;
+    background: var(--sheet);
+    border-bottom: 1px solid var(--rule);
   }
   .title {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
     min-width: 0;
-    max-width: 50vw;
+    max-width: 60vw;
+    padding: 0 8px;
+    border-color: transparent;
+    background: transparent;
+    text-align: left;
+  }
+  .title .name {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    border-color: transparent;
-    background: transparent;
+    font-size: var(--text-md);
+    font-weight: 650;
+  }
+  .title .sub {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .title .sub.warn {
+    color: var(--warn);
     font-weight: 600;
-    padding: 0 6px;
   }
   .spacer {
     flex: 1;
+  }
+  .vsep {
+    width: 1px;
+    height: 24px;
+    margin: 0 6px;
+    background: var(--rule);
   }
   .icon {
     display: inline-flex;
@@ -284,14 +356,30 @@
   }
   .icon:disabled {
     opacity: 0.3;
-    cursor: default;
+  }
+  .icon.on {
+    background: var(--paper-sunk);
+  }
+  .body {
+    position: relative;
+    display: flex;
+    min-height: 0;
+  }
+  .rail {
+    flex: none;
+    display: flex;
+    align-items: center;
+    padding: 8px 0 8px 8px;
+    z-index: 2;
   }
   .stage {
     position: relative;
+    flex: 1;
+    min-width: 0;
     min-height: 0;
     overflow: hidden;
   }
-  .readout {
+  .topleft {
     position: absolute;
     top: 8px;
     left: 8px;
@@ -302,15 +390,44 @@
     gap: 6px;
     pointer-events: none;
   }
+  .bottom {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .zoomrow {
+    align-self: flex-end;
+  }
+  .toolcard {
+    max-width: 100%;
+  }
+  .sheetslot {
+    width: 100%;
+    pointer-events: auto;
+  }
+  .sheetslot:empty {
+    display: none;
+  }
+  .bar {
+    padding: 4px 8px calc(8px + env(safe-area-inset-bottom));
+    background: var(--paper);
+  }
   .drawer {
     position: absolute;
     top: 8px;
     right: 8px;
-    bottom: 76px;
+    bottom: 8px;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
     pointer-events: none;
+    z-index: 3;
   }
   .drawer > :global(*) {
     pointer-events: auto;
@@ -318,47 +435,55 @@
   .study {
     position: absolute;
     left: 8px;
-    bottom: 76px;
+    bottom: 8px;
+    z-index: 3;
   }
-  .icon.on {
-    background: var(--paper-sunk);
+  .inspector,
+  .range-dial {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    z-index: 4;
   }
-  /* Phones: the sweep panel takes the bottom; the inspector waits. */
+  /* The range dial takes the inspector's and the motion panel's place while it is open. */
+  .dialing .inspector,
+  .dialing .study {
+    display: none;
+  }
+  /* Phones: sheets take the bottom; the tool card waits under them. */
   @media (max-width: 719px) {
-    .studying .inspector {
-      display: none;
-    }
-    /* The inspector is a full-width bottom sheet above the tool rail. */
-    .inspector,
     .range-dial {
       left: 8px;
     }
     .study {
       right: 8px;
     }
+    .studying .bottom,
+    .dialing .bottom {
+      display: none;
+    }
+    /* The panel opened from the header goes over the details. */
+    .drawer {
+      z-index: 5;
+    }
   }
-  .rail {
-    position: absolute;
-    left: 50%;
-    bottom: 8px;
-    transform: translateX(-50%);
-    max-width: calc(100% - 8px);
-    overflow-x: auto;
-  }
-  .inspector {
-    position: absolute;
-    right: 8px;
-    bottom: 76px;
-  }
-  .range-dial {
-    position: absolute;
-    right: 8px;
-    bottom: 76px;
-  }
-  /* The range dial takes the inspector's and the motion panel's place while it is open. */
-  .dialing .inspector,
-  .dialing .study {
-    display: none;
+  /* Wide screens: the details float as a docked panel on the right, full height. */
+  @media (min-width: 720px) {
+    .inspector {
+      top: 8px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      pointer-events: none;
+    }
+    .inspector > :global(*) {
+      pointer-events: auto;
+    }
+    /* With the panel open, the details dock beside it. */
+    .paneled .inspector,
+    .paneled .range-dial {
+      right: 356px;
+    }
   }
   .notice {
     position: absolute;
@@ -369,11 +494,14 @@
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    padding: 8px 4px 8px 12px;
-    background: var(--paper-raised);
-    border: 1px solid var(--accent);
-    border-radius: 8px;
+    padding: 8px 4px 8px 14px;
+    background: var(--sheet);
+    border: 1px solid var(--rule);
+    border-left: 4px solid var(--warn);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-2);
     font-size: var(--text-sm);
+    z-index: 6;
   }
   .notice span {
     flex: 1;
@@ -389,37 +517,15 @@
     background: transparent;
     border-color: transparent;
   }
-  @media (min-width: 720px) {
-    .rail {
-      left: 8px;
-      top: 50%;
-      bottom: auto;
-      transform: translateY(-50%);
-    }
-    .readout {
-      left: 80px;
-    }
-    .inspector {
-      bottom: 8px;
-    }
-    .study {
-      left: 80px;
-      bottom: 8px;
-    }
-    .drawer {
-      bottom: 8px;
-    }
-  }
   .step-warning {
     position: absolute;
     top: 8px;
     right: 8px;
     max-width: min(60%, 360px);
-    padding: 6px 10px;
-    border: 1px solid var(--accent);
-    border-radius: 8px;
-    background: var(--paper-raised);
-    color: var(--accent);
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--warn-bg);
+    color: var(--warn);
     font-size: var(--text-sm);
     font-weight: 600;
     pointer-events: none;

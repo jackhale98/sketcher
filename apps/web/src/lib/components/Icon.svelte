@@ -36,6 +36,22 @@
     up: 'M6 15l6-6 6 6',
     down: 'M6 9l6 6 6-6',
     more: 'M5 12h0.01M12 12h0.01M19 12h0.01',
+    shapes: 'M3 19L11 5M15 19a4.5 4.5 0 1 0 0.01 0z',
+    grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+    origin: 'M12 3v5M12 16v5M3 12h5M16 12h5M12 9.5a2.5 2.5 0 1 0 0.01 0z',
+    chevron: 'M6 9l6 6 6-6',
+    right: 'M9 6l6 6-6 6',
+    back: 'M15 6l-6 6 6 6',
+    search: 'M11 5a6 6 0 1 0 0.01 0zM20 20l-4.5-4.5',
+    upload: 'M12 15V4M7 9l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4',
+    folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+    gear: 'M12 9a3 3 0 1 0 0.01 0zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2',
+    ground: 'M12 4v9M6 13l6 7 6-7M3 21h18',
+    slide: 'M3 15h18M8 8h8v5H8z',
+    cam: 'M12 21c-5 0-8-3.5-8-7.5S7.5 5 12 5s8 3.5 8 8.5S17 21 12 21zM12 13h0.01M12 1v4',
+    drive: 'M8 7a5 5 0 1 0 0.01 0zM18 9.5a3 3 0 1 0 0.01 0z',
+    rope: 'M15.5 3a3.5 3.5 0 1 0 0.01 0zM5 3v18M19 6.5v8.5M16.5 15h5v5h-5z',
+    pin: 'M3 21l6-6M15 9l6-6M12 9.5a2.5 2.5 0 1 0 0.01 0z',
   } as const;
   export type IconName = keyof typeof ICONS;
 </script>

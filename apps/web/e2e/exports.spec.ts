@@ -23,6 +23,11 @@ async function settings(page: Page) {
   return page.getByTestId('settings');
 }
 
+async function sketches(page: Page) {
+  await page.getByTestId('doc-title').click();
+  return page.getByTestId('sketches');
+}
+
 async function save(page: Page, testId: string, path: string) {
   const s = await settings(page);
   const [file] = await Promise.all([page.waitForEvent('download'), s.getByTestId(testId).click()]);
@@ -33,9 +38,11 @@ async function save(page: Page, testId: string, path: string) {
 
 /** A sketch drawn at 1:1 (true scale): a bar, a circle, freehand ink, a distance with a target. */
 async function drawing(page: Page) {
-  const s = await settings(page);
-  await s.getByRole('combobox', { name: 'Scale for the new sketch' }).selectOption({ label: 'Drawn at 1:1' });
-  await s.getByTestId('new-sketch').click();
+  const lib = await sketches(page);
+  await lib
+    .getByRole('combobox', { name: 'Scale for the new sketch' })
+    .selectOption({ label: 'New: drawn at 1:1' });
+  await lib.getByTestId('new-sketch').click();
   const t = (await settings(page)).getByRole('textbox', { name: 'Title' });
   await t.fill('Bracket & pin');
   await t.press('Tab');
@@ -110,9 +117,9 @@ test('project file: images embedded, opened back as a copy with its picture', as
     data: PNG.toString('base64'),
   });
 
-  const s = await settings(page);
+  const s = await sketches(page);
   await s.getByTestId('import-project').setInputFiles(path);
-  await expect(page.getByTestId('settings')).toBeHidden();
+  await expect(page.getByTestId('sketches')).toBeHidden();
   await expect(page.getByTestId('save-status')).toHaveText('Saved');
   const d = (await savedDoc(page)) as unknown as {
     title: string;
@@ -141,7 +148,7 @@ test('project file: images embedded, opened back as a copy with its picture', as
   // Not a project file: said plainly, nothing changes.
   const bad = info.outputPath('notes.json');
   execFileSync('python3', ['-c', `open(${JSON.stringify(bad)},'w').write('{"hello": 1}')`]);
-  const s2 = await settings(page);
+  const s2 = await sketches(page);
   await s2.getByTestId('import-project').setInputFiles(bad);
   await expect(page.getByText(/cannot be opened/)).toBeVisible();
 });

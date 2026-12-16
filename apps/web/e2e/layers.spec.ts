@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { details, gesture, savedDoc, tap, tool } from './helpers';
+import { details, gesture, savedDoc, tap, tool, jointMode } from './helpers';
 
 /** Drawing layers (ADR-016): organise, colour, hide, lock, and compare options in the mechanism. */
 
@@ -50,7 +50,7 @@ async function crank(page: Page, x: number) {
   await page.getByTestId('make-part').click();
   await page.keyboard.press('Escape');
   await tool(page, 'joint');
-  await page.locator('[data-joint-mode="pin"]').click();
+  await jointMode(page, 'pin');
   await tap(page, x, 300);
 }
 
@@ -139,7 +139,7 @@ test('planes: a gear train across two layers (weld on a shared shaft), the side 
   };
   const gears = async (a: [number, number], b: [number, number]) => {
     await tool(page, 'joint');
-    await page.locator('[data-joint-mode="gear"]').click();
+    await jointMode(page, 'gear');
     await tap(page, ...a);
     await tap(page, ...b);
   };
@@ -158,7 +158,7 @@ test('planes: a gear train across two layers (weld on a shared shaft), the side 
   await makePart(200, 180);
   await makePart(280, 220);
   await tool(page, 'joint');
-  await page.locator('[data-joint-mode="weld"]').click();
+  await jointMode(page, 'weld');
   await tap(page, 200, 220);
   await gears([200, 260], [280, 220]);
   type D = { model: { joints: { kind: string }[] } };
@@ -203,7 +203,7 @@ test('stacked gears on one shaft: the part offers to join them; welding keeps on
   };
   const gears = async (a: [number, number], b: [number, number]) => {
     await tool(page, 'joint');
-    await page.locator('[data-joint-mode="gear"]').click();
+    await jointMode(page, 'gear');
     await tap(page, ...a);
     await tap(page, ...b);
   };

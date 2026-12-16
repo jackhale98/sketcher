@@ -288,8 +288,9 @@
     max-width: calc(100vw - 16px);
     padding: 8px 12px 12px;
     background: var(--paper-raised);
-    border: var(--hairline);
-    border-radius: 10px;
+    border: 1px solid var(--rule);
+    border-radius: 20px;
+    box-shadow: var(--shadow-2);
     font-size: var(--text-sm);
   }
   header {

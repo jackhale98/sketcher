@@ -162,8 +162,9 @@
     max-height: 100%;
     overflow: auto;
     background: var(--paper-raised);
-    border: var(--hairline);
-    border-radius: 10px;
+    border: 1px solid var(--rule);
+    border-radius: 20px;
+    box-shadow: var(--shadow-2);
     font-size: var(--text-sm);
   }
   header {
@@ -242,7 +243,7 @@
     color: var(--ok);
   }
   .val.fail {
-    color: var(--accent);
+    color: var(--warn);
   }
   .empty {
     margin: 12px;

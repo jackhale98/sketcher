@@ -411,8 +411,8 @@
     gap: 2px;
   }
   .danger {
-    color: var(--accent);
-    border-color: var(--accent);
+    color: var(--warn);
+    border-color: var(--warn);
   }
   .add {
     margin-top: 6px;
@@ -429,8 +429,8 @@
   .conflicts {
     margin: 8px 0 0;
     padding: 6px 8px;
-    color: var(--accent);
-    border: 1px solid var(--accent);
+    color: var(--warn);
+    border: 1px solid var(--warn);
     border-radius: 6px;
     font-size: var(--text-xs);
   }

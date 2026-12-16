@@ -104,6 +104,8 @@ export interface ToolContext {
   requestNote?(at: Point, bodyId: string | null): void;
   /** A rope was just made (the UI offers to guide any part on it that is free to swing). */
   ropeMade?(jointId: string): void;
+  /** A cam joint was made: the editor may offer to guide a free follower. */
+  camMade?(jointId: string): void;
 }
 
 /**
@@ -1348,7 +1350,7 @@ export class JointTool extends BaseTool {
     this.snap =
       this.mode === 'pin' ||
       this.mode === 'weld' ||
-      ((this.mode === 'slot' || this.mode === 'curved') && this.picks.length === 0)
+      ((this.mode === 'slot' || this.mode === 'curved' || this.mode === 'cam') && this.picks.length === 0)
         ? (snapPoint(wp(p), ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view)).target ?? null)
         : null;
   }
@@ -1407,7 +1409,8 @@ export class JointTool extends BaseTool {
         }
         case 'slider':
         case 'slot':
-        case 'curved': {
+        case 'curved':
+        case 'cam': {
           if (this.picks.length === 0) {
             const snapped =
               this.mode !== 'slider'
@@ -1426,15 +1429,22 @@ export class JointTool extends BaseTool {
           }
           const first = this.picks[0]!;
           const hit = hitTest(ctx.index, wp(p), tol);
-          if (this.mode === 'curved') {
-            const ref = hit ? pathRefFor(ctx.doc, hit) : 'Tap the slot: a line, arc, circle or stroke.';
+          if (this.mode === 'curved' || this.mode === 'cam') {
+            const cam = this.mode === 'cam';
+            const ref = hit
+              ? pathRefFor(ctx.doc, hit)
+              : cam
+                ? "Tap the cam's edge: a closed curve, circle or stroke."
+                : 'Tap the slot: a line, arc, circle or stroke.';
             if (typeof ref === 'string') return fail(`${ref} Start again.`);
             if (pathOwner(ctx.doc, ref) === first.body)
               return fail(
-                'The slot must be on the ground or on another part, not on the moving part. Start again.',
+                cam
+                  ? 'The cam must be another part, not the follower. Start again.'
+                  : 'The slot must be on the ground or on another part, not on the moving part. Start again.',
               );
             result = curvedSlotJointCommand(ctx.doc, { pinBody: first.body!, at: first.at, path: ref });
-            label = 'Add curved slot';
+            label = cam ? 'Add cam' : 'Add curved slot';
             break;
           }
           const prim = hit ? ctx.doc.sketch.primitives.find((x) => x.id === hit) : undefined;
@@ -1514,6 +1524,7 @@ export class JointTool extends BaseTool {
       if (result) {
         ctx.commit(result.command, label);
         if (this.mode === 'rope') ctx.ropeMade?.(result.jointId);
+        if (this.mode === 'cam') ctx.camMade?.(result.jointId);
       }
     } catch (e) {
       if (e instanceof JointError) {

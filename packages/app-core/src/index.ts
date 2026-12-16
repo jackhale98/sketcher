@@ -40,3 +40,5 @@ export * from './notes.ts';
 export * from './dimensions.ts';
 export * from './shafts.ts';
 export * from './rope.ts';
+export * from './cam.ts';
+export * from './thumbnail.ts';

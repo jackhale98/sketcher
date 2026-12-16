@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { details, gesture, line, savedDoc, tap, tool } from './helpers';
+import { details, gesture, line, savedDoc, tap, tool, jointMode } from './helpers';
 
 /** Owner feedback (G3): the range dial, and Move/Rotate buttons that move the whole mechanism. */
 
@@ -21,7 +21,7 @@ async function crank(page: Page) {
   await details(page);
   await page.getByTestId('make-part').click();
   await tool(page, 'joint');
-  await page.locator('[data-joint-mode="pin"]').click();
+  await jointMode(page, 'pin');
   await tap(page, 100, 300);
   await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
   await tool(page, 'select');

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { details, gesture, line, savedDoc, tap, tool } from './helpers';
+import { details, gesture, line, savedDoc, tap, tool, jointMode } from './helpers';
 
 /** Ropes (owner request): Joint → Rope, tapping pulleys on the side the rope passes. */
 
@@ -31,11 +31,11 @@ test.beforeEach(async ({ page }) => {
   await makePart(page, 380, 400);
   await makePart(page, 460, 540);
   await tool(page, 'joint');
-  await page.locator('[data-joint-mode="slider"]').click();
+  await jointMode(page, 'slider');
   await tap(page, 460, 540);
   await tap(page, 520, 600);
   await expect.poll(async () => (await joints(page)).map((j) => j.kind)).toEqual(['prismatic']);
-  await page.locator('[data-joint-mode="rope"]').click();
+  await jointMode(page, 'rope');
 });
 
 test('a 2:1 tackle: anchor, under the block, over the ceiling pulley, tied to the hand; then guide the block', async ({

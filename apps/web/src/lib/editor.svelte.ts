@@ -89,6 +89,10 @@ import {
   resizeCommand,
   joinShaftCommand,
   freeRopeBodies,
+  freeFollower,
+  sketchThumbnail,
+  type Thumbnail,
+  guideFollowerCommand,
   guideAlongRopeCommand,
   addNoteCommand,
   addLayerCommand,
@@ -410,6 +414,7 @@ export class Editor {
 
   setTool(name: ToolName): void {
     this.ropeOffer = null;
+    this.camOffer = null;
     if (name === 'pick') return;
     // The Joint and Suggest tools work on taps, not the selection; an open inspector would hide the parts.
     if (name === 'joint' || name === 'suggest') this.selection = EMPTY;
@@ -564,12 +569,28 @@ export class Editor {
     if (!o) return;
     if (bodyId === null) {
       this.ropeOffer = null;
+      this.camOffer = null;
       return;
     }
     try {
       this.execute(guideAlongRopeCommand(this.doc, o.jointId, bodyId).command, 'Guide along the rope');
       const rest = freeRopeBodies(this.doc, o.jointId);
       this.ropeOffer = rest.length ? { jointId: o.jointId, bodies: rest } : null;
+    } catch (e) {
+      this.notice = describeError(e);
+    }
+  }
+
+  /** A cam whose follower nothing else holds: offer a straight guide toward the cam. */
+  camOffer = $state<{ jointId: string; follower: string } | null>(null);
+
+  /** Guide the cam's follower in a straight line toward the cam (one undo step), or leave it. */
+  guideFollower(guide: boolean): void {
+    const o = this.camOffer;
+    this.camOffer = null;
+    if (!o || !guide) return;
+    try {
+      this.execute(guideFollowerCommand(this.doc, o.jointId).command, 'Guide the follower');
     } catch (e) {
       this.notice = describeError(e);
     }
@@ -654,6 +675,17 @@ export class Editor {
       this.tool.setMode(mode);
       this.syncTool();
     } else this.setTool('joint');
+  }
+
+  /**
+   * Right-click "Pin here" / "Weld here": the Joint tool's one tap at that spot (the parts that
+   * meet there, or the part and the ground). The Joint tool stays on, so its card shows the result.
+   */
+  jointHere(mode: 'pin' | 'weld', x: number, y: number): void {
+    this.setJointMode(mode);
+    const sample = this.world({ id: 0, kind: 'mouse', x, y, t: performance.now(), pressure: 0, button: 0 });
+    this.tool.up(this.ctx(), sample, 'up');
+    this.syncTool();
   }
 
   /** Fix a part to the ground where it is (a weld at its pivot). */
@@ -867,6 +899,10 @@ export class Editor {
       notesHidden: !this.prefs.show.measurements,
       requestNote: (at, bodyId) => (this.pendingNote = { at, bodyId }),
       ropeMade: (jointId) => this.offerRopeGuides(jointId),
+      camMade: (jointId) => {
+        const follower = freeFollower(this.doc, jointId);
+        this.camOffer = follower ? { jointId, follower } : null;
+      },
       requestCalibration: (req) => (this.pendingCalibration = req),
       pivotFor: (id) => this.pivotFor(id),
       setPivot: (id, p) => this.setPivot(id, p),
@@ -911,6 +947,7 @@ export class Editor {
 
   undo(): void {
     this.ropeOffer = null;
+    this.camOffer = null;
     if (this.router.toolActive) return;
     this.tool.escape(this.ctx());
     const c = this.history.undo();
@@ -919,6 +956,7 @@ export class Editor {
 
   redo(): void {
     this.ropeOffer = null;
+    this.camOffer = null;
     if (this.router.toolActive) return;
     const c = this.history.redo();
     if (c) this.applyChange(c);
@@ -1763,6 +1801,18 @@ export class Editor {
       return await this.store.listTrash();
     } catch {
       return [];
+    }
+  }
+
+  /** A small picture of a stored sketch for the library (null when empty or unreadable). */
+  async thumbnail(id: string): Promise<Thumbnail | null> {
+    if (id === this.doc.id) return sketchThumbnail(this.doc);
+    if (this.saveStatus === 'unavailable') return null;
+    try {
+      const d = await this.store.peek(id);
+      return d ? sketchThumbnail(d) : null;
+    } catch {
+      return null;
     }
   }
 

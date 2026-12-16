@@ -1,0 +1,413 @@
+<script lang="ts">
+  import { DECLARED_SCALES, type Thumbnail } from '@mechsketch/app-core';
+  import type { Editor } from '../editor.svelte.ts';
+  import { TRASH_DAYS, type DocSummary, type TrashSummary } from '../persist/db.ts';
+  import Icon from './Icon.svelte';
+
+  let { editor, open, onclose }: { editor: Editor; open: boolean; onclose: () => void } = $props();
+
+  let dialog: HTMLDialogElement;
+  let docs = $state<DocSummary[]>([]);
+  let trash = $state<TrashSummary[]>([]);
+  let thumbs = $state<Record<string, Thumbnail | null>>({});
+  let query = $state('');
+  let newScale = $state('later');
+  /** "Delete forever" asks for a second tap on the same row. */
+  let confirmPurge = $state<string | null>(null);
+  /** The card whose ⋯ menu is open. */
+  let menuFor = $state<string | null>(null);
+
+  async function refresh() {
+    docs = await editor.listDocuments();
+    trash = await editor.listTrash();
+    const t: Record<string, Thumbnail | null> = {};
+    for (const d of docs) t[d.id] = await editor.thumbnail(d.id);
+    thumbs = t;
+  }
+
+  $effect(() => {
+    if (open && !dialog.open) {
+      dialog.showModal();
+      query = '';
+      menuFor = null;
+      void refresh();
+    }
+    if (!open && dialog.open) dialog.close();
+  });
+
+  const shown = $derived(
+    query.trim() ? docs.filter((d) => d.title.toLowerCase().includes(query.trim().toLowerCase())) : docs,
+  );
+
+  function when(iso: string): string {
+    const t = new Date(iso);
+    const today = new Date();
+    const days = Math.floor((today.setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / 864e5);
+    const time = t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (days <= 0) return `Today, ${time}`;
+    if (days === 1) return 'Yesterday';
+    return t.toLocaleDateString();
+  }
+
+  async function startNew() {
+    const ratio = newScale === 'later' ? undefined : Number(newScale);
+    const u = editor.doc.units;
+    await editor.newDocument(ratio === undefined ? { units: u } : { units: u, declaredRatio: ratio });
+    onclose();
+  }
+
+  async function openDoc(id: string) {
+    if (id !== editor.doc.id) await editor.openDocument(id);
+    onclose();
+  }
+</script>
+
+<svelte:window
+  onpointerdown={(e) => menuFor && !(e.target as Element).closest('.card-menu, .more') && (menuFor = null)}
+/>
+
+<dialog
+  bind:this={dialog}
+  class="ui-dialog library"
+  {onclose}
+  aria-labelledby="sketches-title"
+  data-testid="sketches"
+>
+  <div class="ui-dialog-head">
+    <h2 id="sketches-title">Sketches</h2>
+    <button class="new primary" onclick={startNew} data-testid="new-sketch">
+      <Icon name="plus" size={18} />New
+    </button>
+    <button class="ui-round" onclick={onclose} aria-label="Close"><Icon name="close" size={18} /></button>
+  </div>
+
+  <div class="pad">
+    <div class="tools">
+      <label class="search">
+        <Icon name="search" size={18} />
+        <span class="visually-hidden">Find a sketch</span>
+        <input
+          type="search"
+          placeholder="Find a sketch"
+          bind:value={query}
+          onkeydown={(e) => e.stopPropagation()}
+          data-testid="find-sketch"
+        />
+      </label>
+      <label class="scale">
+        <span class="visually-hidden">Scale for new sketches</span>
+        <select bind:value={newScale} aria-label="Scale for the new sketch">
+          <option value="later">New: set the scale later</option>
+          {#each DECLARED_SCALES as s (s.label)}<option value={String(s.ratio)}>
+              New: drawn at {s.label}
+            </option>{/each}
+        </select>
+      </label>
+    </div>
+
+    {#if shown.length}
+      <ul class="cards" data-testid="sketch-list">
+        {#each shown as d (d.id)}
+          {@const t = thumbs[d.id]}
+          {@const current = d.id === editor.doc.id}
+          <li class="card" class:current>
+            <button
+              class="open"
+              onclick={() => openDoc(d.id)}
+              aria-label="{current ? 'Back to' : 'Open'} {d.title}"
+              data-testid="open-sketch"
+            >
+              <span class="thumb" aria-hidden="true">
+                {#if t}
+                  <svg viewBox="0 0 160 104" width="100%" height="100%">
+                    {#if t.ink}<path d={t.ink} fill="var(--ink)" />{/if}
+                    <path
+                      d={t.lines}
+                      fill="none"
+                      stroke="var(--ink)"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                {/if}
+              </span>
+              <span class="meta">
+                <b>{d.title}</b>
+                <span>{current ? 'Open now' : when(d.modifiedAt)}</span>
+              </span>
+            </button>
+            <button
+              class="more"
+              aria-label="More for {d.title}"
+              aria-haspopup="menu"
+              aria-expanded={menuFor === d.id}
+              onclick={() => (menuFor = menuFor === d.id ? null : d.id)}
+            >
+              <Icon name="more" size={20} />
+            </button>
+            {#if menuFor === d.id}
+              <div class="card-menu" role="menu">
+                <button
+                  role="menuitem"
+                  class="danger"
+                  onclick={async () => {
+                    menuFor = null;
+                    await editor.deleteDocument(d.id);
+                    await refresh();
+                  }}
+                  title="Kept in Recently deleted for {TRASH_DAYS} days"
+                  data-testid="delete-sketch"
+                >
+                  <Icon name="trash" size={18} />Delete
+                </button>
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {:else if query}
+      <p class="empty">No sketch is called that.</p>
+    {/if}
+
+    <div class="ui-group import">
+      <label class="ui-row file">
+        <Icon name="upload" size={20} />
+        <span class="ui-grow">Open a project file…</span>
+        <input
+          type="file"
+          accept=".json,application/json"
+          class="visually-hidden"
+          onchange={async (e) => {
+            const el = e.currentTarget as HTMLInputElement;
+            const f = el.files?.[0];
+            el.value = '';
+            if (f && (await editor.importProject(f))) onclose();
+          }}
+          data-testid="import-project"
+        />
+      </label>
+    </div>
+    <p class="note">Sketches stay on this device and work offline. Export a project file to keep a copy.</p>
+
+    {#if trash.length}
+      <div class="ui-label">Recently deleted</div>
+      <div class="ui-group" role="list" data-testid="trash-list">
+        {#each trash as d (d.id)}
+          <div class="ui-row" role="listitem">
+            <span class="ui-grow gone">
+              {d.title}
+              <span class="ui-value">deleted {new Date(d.deletedAt).toLocaleDateString()}</span>
+            </span>
+            <button
+              onclick={async () => {
+                await editor.restoreDocument(d.id);
+                await refresh();
+              }}
+              data-testid="restore-sketch"
+            >
+              Restore
+            </button>
+            <button
+              class:danger={confirmPurge === d.id}
+              onclick={async () => {
+                if (confirmPurge !== d.id) {
+                  confirmPurge = d.id;
+                  return;
+                }
+                confirmPurge = null;
+                await editor.purgeDocument(d.id);
+                await refresh();
+              }}
+              data-testid="purge-sketch"
+            >
+              {confirmPurge === d.id ? 'Tap again to delete' : 'Delete forever'}
+            </button>
+          </div>
+        {/each}
+      </div>
+      <p class="note">Kept for {TRASH_DAYS} days after deleting, then removed for good.</p>
+    {/if}
+  </div>
+</dialog>
+
+<style>
+  .library {
+    min-height: 70dvh;
+  }
+  @media (min-width: 720px) {
+    .library {
+      width: min(760px, calc(100vw - 48px));
+      min-height: 0;
+    }
+  }
+  .new {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 14px;
+    font-weight: 600;
+  }
+  .pad {
+    padding: 0 16px 24px;
+  }
+  .tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .search {
+    flex: 1 1 200px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 12px;
+    border-radius: var(--radius);
+    background: var(--paper-sunk);
+    color: var(--ink-3);
+  }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    font-size: 16px;
+    outline: none;
+  }
+  .scale select {
+    height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius);
+    background: var(--sheet);
+    font-size: var(--text-sm);
+  }
+  .cards {
+    list-style: none;
+    margin: 16px 0 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 12px;
+  }
+  .card {
+    position: relative;
+    background: var(--card);
+    border: 1px solid var(--rule);
+    border-radius: 14px;
+  }
+  .card.current {
+    outline: 2px solid var(--ink);
+    outline-offset: -1px;
+  }
+  .open {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+    text-align: left;
+  }
+  .thumb {
+    display: block;
+    height: 104px;
+    border-bottom: 1px solid var(--rule-soft);
+    border-radius: 14px 14px 0 0;
+    background-color: var(--paper-raised);
+    background-image:
+      linear-gradient(var(--grid-minor) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-minor) 1px, transparent 1px);
+    background-size: 12px 12px;
+  }
+  .meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 44px 10px 12px;
+    min-width: 0;
+  }
+  .meta b {
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .meta span {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .more {
+    position: absolute;
+    right: 2px;
+    bottom: 4px;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: transparent;
+    color: var(--ink-2);
+  }
+  .card-menu {
+    position: absolute;
+    right: 6px;
+    bottom: 46px;
+    z-index: 2;
+    min-width: 150px;
+    padding: 6px;
+    background: var(--sheet);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-2);
+  }
+  .card-menu button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    border: 0;
+    background: transparent;
+  }
+  .danger {
+    color: var(--warn);
+  }
+  button.danger {
+    border-color: var(--warn);
+  }
+  .card-menu button.danger {
+    border: 0;
+  }
+  .import {
+    margin-top: 16px;
+  }
+  .file {
+    cursor: pointer;
+  }
+  .file:focus-within {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .note,
+  .empty {
+    margin: 10px 4px 0;
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    color: var(--ink-3);
+  }
+  .gone {
+    display: flex;
+    flex-direction: column;
+  }
+  .gone .ui-value {
+    font-size: 12px;
+  }
+  .ui-row button {
+    min-height: 40px;
+    font-size: var(--text-sm);
+  }
+</style>

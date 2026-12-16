@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { details, gesture, line, tap, tool } from './helpers';
+import { details, gesture, line, tap, tool, jointMode } from './helpers';
 
 /**
  * M4 exit: the reference mechanisms (plan §9.10, fixtures/mechanisms) built and driven through
@@ -28,7 +28,7 @@ async function makePart(page: Page, x: number, y: number) {
 
 async function joint(page: Page, mode: string, taps: [number, number][]) {
   await tool(page, 'joint');
-  await page.locator(`[data-joint-mode="${mode}"]`).click();
+  await jointMode(page, mode);
   for (const [x, y] of taps) await tap(page, x, y);
 }
 

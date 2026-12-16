@@ -155,6 +155,14 @@ export class Store {
     return { doc: createDocument(), recovered: { reason, from: 'new' } };
   }
 
+  /** A stored sketch if it reads cleanly, else null; no recovery and no quarantine (previews). */
+  async peek(id: string): Promise<ProjectDocument | null> {
+    const row = await this.d.documents.get(id);
+    if (!row) return null;
+    const r = validateDocument(row.doc);
+    return r.ok && r.document ? r.document : null;
+  }
+
   async list(): Promise<DocSummary[]> {
     const rows = await this.d.documents.orderBy('modifiedAt').reverse().toArray();
     return rows.map((r) => ({ id: r.id, title: r.title, modifiedAt: r.modifiedAt }));

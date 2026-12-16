@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gesture, line, savedDoc, tap, tool, details } from './helpers';
+import { gesture, line, savedDoc, tap, tool, details, jointMode } from './helpers';
 
 /** Joint tool (M4): pins, weld to ground, slider. Coordinates are canvas CSS px. */
 
@@ -32,12 +32,12 @@ test('pin a crank to ground and a rod to the crank; slide the rod end on a guide
   await makePartAt(page, 300, 276);
 
   await tool(page, 'joint');
-  await page.locator('[data-joint-mode="pin"]').click();
+  await jointMode(page, 'pin');
   await expect(page.getByTestId('status-hint')).toContainText('Tap where two parts pin together');
   await tap(page, 100, 300); // crank end alone: pinned to ground
   await tap(page, 160, 260); // crank–rod
   await tap(page, 300, 300); // rod–block (centre snaps)
-  await page.locator('[data-joint-mode="slider"]').click();
+  await jointMode(page, 'slider');
   await tap(page, 324, 300); // the block
   await expect(page.getByTestId('status-hint')).toContainText('straight line it slides along');
   await tap(page, 340, 320); // the guide
@@ -101,7 +101,7 @@ test('four-bar with a drawn base: floating is flagged, Joint → Ground fixes th
     await tap(page, x, y);
   const status = page.getByTestId('mechanism-status');
   await expect(status).toHaveAttribute('title', /Nothing ties .* to the ground.*Joint → Ground/);
-  await page.locator('[data-joint-mode="ground"]').click();
+  await jointMode(page, 'ground');
   await expect(page.getByTestId('status-hint')).toContainText('Tap the part that stays still');
   await page.screenshot({ path: `test-results/screenshots/${info.project.name}-joint-ground-mode.png` });
   await tap(page, 200, 340);
@@ -130,7 +130,7 @@ test('a triangle of links is locked: the status says so and Drive explains inste
     [300, 340],
   ] as const)
     await tap(page, x, y);
-  await page.locator('[data-joint-mode="ground"]').click();
+  await jointMode(page, 'ground');
   await tap(page, 200, 340);
   const status = page.getByTestId('mechanism-status');
   await expect(status).toHaveText('0 DOF · locked');
@@ -159,7 +159,7 @@ async function triangleThenFourBar(page: Page) {
     [300, 340],
   ] as const)
     await tap(page, x, y);
-  await page.locator('[data-joint-mode="ground"]').click();
+  await jointMode(page, 'ground');
   await tap(page, 200, 340);
   await expect(page.getByTestId('mechanism-status')).toHaveText('0 DOF · locked');
 }
@@ -177,7 +177,7 @@ test('erasing a part’s last ink takes the part and its joints: the four-bar th
   await makePartAt(page, 185, 250);
   await makePartAt(page, 270, 290);
   await tool(page, 'joint');
-  await page.locator('[data-joint-mode="pin"]').click();
+  await jointMode(page, 'pin');
   await tap(page, 130, 260);
   await tap(page, 240, 240);
   await tap(page, 300, 340);

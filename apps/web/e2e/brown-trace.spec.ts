@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { canvasSize, details, gesture, line, tap, tool } from './helpers';
+import { canvasSize, details, gesture, line, tap, tool, jointMode } from './helpers';
 
 /**
  * Owner request (G3): trace one of Brown's plates the way a user would — the 1868 drawing of
@@ -51,10 +51,10 @@ test('trace plate 100, join it and drive it', async ({ page }, info) => {
     await page.getByTestId('make-part').click();
   }
   await tool(page, 'joint');
-  await page.locator('[data-joint-mode="pin"]').click();
+  await jointMode(page, 'pin');
   await tap(page, ...at(...crankCentre));
   await tap(page, ...at(...pivot));
-  await page.locator('[data-joint-mode="slot"]').click();
+  await jointMode(page, 'slot');
   await tap(page, ...at(...crankPin));
   await tap(page, ...at(...onLever(150)));
   await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');

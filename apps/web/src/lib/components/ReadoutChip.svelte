@@ -11,16 +11,14 @@
   const live = $derived(editor.readout !== null && editor.prefs.readoutTiming === 'live');
 </script>
 
-<div class="chip num" class:live data-testid="readout" aria-live="off">
-  {#if fields.length}
+{#if fields.length}
+  <div class="chip num" class:live data-testid="readout" aria-live="off">
     {#each fields as f, i (f.label)}
       {#if i > 0}<span class="sep" aria-hidden="true">·</span>{/if}
       <span class="f"><span class="k">{f.label}</span>&nbsp;{f.value}</span>
     {/each}
-  {:else}
-    <span class="hint">{editor.hint}</span>
-  {/if}
-</div>
+  </div>
+{/if}
 
 <style>
   .chip {
@@ -29,10 +27,11 @@
     align-items: baseline;
     gap: 2px 6px;
     max-width: 100%;
-    padding: 6px 10px;
-    background: var(--paper-raised);
+    padding: 6px 12px;
+    background: var(--sheet);
     border: var(--hairline);
-    border-radius: 8px;
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-1);
     font-size: var(--text-sm);
     color: var(--ink);
     pointer-events: none;
@@ -45,10 +44,6 @@
   }
   .sep {
     color: var(--rule-strong);
-  }
-  .hint {
-    font-family: var(--font-ui);
-    color: var(--ink-2);
   }
   .f {
     white-space: nowrap;

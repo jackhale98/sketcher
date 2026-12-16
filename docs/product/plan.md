@@ -238,7 +238,8 @@ Available on every platform; the only motion mode on E Ink:
 - Consistent visual grammar: ink, primitives, bodies, ground hatching, joints, drivers, measurements, ghosts, traces.
 - Raw ink clearly distinct from fitted/solved geometry.
 - Typography tuned for dimensions and dense numbers (tabular figures).
-- Large touch targets on mobile and E Ink.
+- Large touch targets on mobile and E Ink; tool slots never shrink below 44 px (phones: a six-slot bottom bar, the rest behind Shapes and More).
+- Panels and dialogs are sheets and cards on soft shadows, with grouped rows and one filled primary action each; secondary and warning text keep ≥4.5:1 contrast.
 - Dark theme only if it preserves contrast for every element.
 - No decorative animation.
 

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { expect, test, type Page } from '@playwright/test';
-import { details, gesture, line, savedDoc, tap, tool } from './helpers';
+import { details, gesture, line, savedDoc, tap, tool, jointMode } from './helpers';
 
 /** Mechanism session (M4): status, drag-to-explore, undo. Coordinates are canvas CSS px. */
 
@@ -27,7 +27,7 @@ async function fourBar(page: Page) {
   await makePartAt(page, 165, 220);
   await makePartAt(page, 245, 250);
   await tool(page, 'joint');
-  await page.locator('[data-joint-mode="pin"]').click();
+  await jointMode(page, 'pin');
   for (const [x, y] of [
     [100, 300],
     [100, 240],
@@ -117,7 +117,7 @@ test('a four-bar sketched freehand with the pen, ends not quite meeting: pinned,
   await makePartAt(page, 165, 220);
   await makePartAt(page, 245, 250);
   await tool(page, 'joint');
-  await page.locator('[data-joint-mode="pin"]').click();
+  await jointMode(page, 'pin');
   // Taps a little off the ends: each pin goes where the two ends meet.
   for (const [x, y] of [
     [101, 302],

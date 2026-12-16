@@ -59,8 +59,55 @@ export function line(a: [number, number], b: [number, number], n = 12): [number,
   ]);
 }
 
+/** Tools behind a slot of the phone's bottom bar (design pass); wide screens show every tool. */
+const TOOL_GROUP: Record<string, string> = {
+  line: 'shapes',
+  circle: 'shapes',
+  arc: 'shapes',
+  erase: 'more',
+  suggest: 'more',
+  calibrate: 'more',
+};
+
 export async function tool(page: Page, name: string): Promise<void> {
-  await page.locator(`[data-tool="${name}"]`).click();
+  const t = page.locator(`[data-tool="${name}"]`);
+  if (!(await t.isVisible()) && TOOL_GROUP[name])
+    await page.locator(`[data-group="${TOOL_GROUP[name]}"]`).click();
+  await t.click();
+}
+
+/** Opens the phone's More menu when needed, then clicks the item (Set origin, All sketches). */
+export async function moreItem(page: Page, testId: string): Promise<void> {
+  const t = page.getByTestId(testId);
+  if (!(await t.isVisible())) await page.locator('[data-group="more"]').click();
+  await t.click();
+}
+
+const JOINT_FAMILY: Record<string, string> = {
+  pin: 'pin',
+  weld: 'pin',
+  ground: 'ground',
+  slider: 'slide',
+  slot: 'slide',
+  curved: 'slide',
+  cam: 'cam',
+  gear: 'drive',
+  belt: 'drive',
+  crossed: 'drive',
+  rack: 'drive',
+  rope: 'rope',
+};
+
+/** Choose a kind of joint (the Joint tool must be on): family in the picker, then the variant. */
+export async function jointMode(page: Page, mode: string): Promise<void> {
+  const variant = page.locator(`[data-joint-mode="${mode}"]`);
+  if (await variant.isVisible()) {
+    await variant.click();
+    return;
+  }
+  await page.getByTestId('joint-family').click();
+  await page.locator(`[data-joint-family="${JOINT_FAMILY[mode]}"]`).click();
+  if (await variant.isVisible()) await variant.click();
 }
 
 export async function canvasSize(page: Page): Promise<{ w: number; h: number }> {

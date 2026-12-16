@@ -32,6 +32,8 @@ import {
   addLayerCommand,
   moveToLayerCommand,
   freeRopeBodies,
+  freeFollower,
+  guideFollowerCommand,
   guideAlongRopeCommand,
   ropeCommand,
   sideFromTap,
@@ -735,6 +737,31 @@ describe('hand-drawn cams (owner report): a full turn wherever the loop was star
   }
   // Knife edge on the vertical through the pivot of an eccentric round cam (e = 8, R = 25).
   const tip = (t: number) => 8 * Math.cos(t) + Math.sqrt(25 ** 2 - (8 * Math.sin(t)) ** 2);
+
+  it('Cam mode: the offered guide (toward the pivot) gives the same motion as a drawn guide', async () => {
+    const b = new Bench();
+    const cam = drawnCam(0, 1, 363);
+    const camPart = b.part([], [cam]);
+    const follower = b.part(
+      [],
+      [
+        strokeOf([
+          [0, 33],
+          [0, 45],
+          [0, 60],
+        ]),
+      ],
+    );
+    const drive = b.pin(b.ground, camPart, [0, 0]);
+    const jointId = b.curvedSlot(follower, [0, 33], cam);
+    expect(freeFollower(b.doc, jointId)).toBe(follower);
+    b.run(guideFollowerCommand(b.doc, jointId).command);
+    expect(freeFollower(b.doc, jointId)).toBeNull();
+    const r = await b.drive(drive, 0, 2 * Math.PI, 72);
+    allSolved(r);
+    const y = b.track(r, follower, [0, 33]);
+    for (const i of range(73)) expect(Math.abs(y(i).y - tip(r.coords[i]!))).toBeLessThan(0.25);
+  });
 
   for (const [startDeg, dir, end, what] of [
     [0, 1, 363, 'from under the follower, overshooting'],

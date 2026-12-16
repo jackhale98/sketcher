@@ -93,13 +93,15 @@
   dialog {
     width: min(380px, calc(100vw - 24px));
     padding: 16px;
-    border: 1px solid var(--ink);
-    border-radius: 10px;
+    border: 0;
+    border-radius: var(--radius-sheet);
     background: var(--paper-raised);
     color: var(--ink);
+    box-shadow: var(--shadow-2);
+    pointer-events: auto;
   }
   dialog::backdrop {
-    background: rgba(31, 29, 26, 0.25);
+    background: var(--scrim);
   }
   h2 {
     margin: 0 0 8px;
@@ -133,7 +135,7 @@
   }
   .error {
     margin-top: 8px;
-    color: var(--accent);
+    color: var(--warn);
   }
   .actions {
     display: flex;
