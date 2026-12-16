@@ -10,10 +10,11 @@ VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
 OUT=build
 rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/dex"
 
+# API 29: shared folders (EXPORT, Document, INBOX) through legacy storage, see DeviceFiles.java.
 # The launcher icon (res/: the PWA's icons at each density, made from apps/web/public/icons).
 "$BT/aapt2" compile --dir res -o "$OUT/res.zip"
 "$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -R "$OUT/res.zip" --auto-add-overlay \
-  --min-sdk-version 30 --target-sdk-version 30 \
+  --min-sdk-version 29 --target-sdk-version 29 \
   --version-code "$VERSION_CODE" --version-name "M7 build $VERSION_CODE" -o "$OUT/base.apk"
 javac -source 8 -target 8 -Xlint:-options -bootclasspath "$JAR" -d "$OUT/classes" $(find src -name '*.java')
 # The launcher activity must be a class we compiled (a wrong name crashes before any code runs).
@@ -28,7 +29,7 @@ echo "launcher activity: $ACT"
   echo "the app has no launcher icon" >&2
   exit 1
 }
-"$BT/d8" --release --min-api 30 --lib "$JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
+"$BT/d8" --release --min-api 29 --lib "$JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
 (cd "$OUT/dex" && zip -q ../unsigned.apk classes.dex)
 "$BT/zipalign" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"

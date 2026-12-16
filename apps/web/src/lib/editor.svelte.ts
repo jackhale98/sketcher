@@ -135,6 +135,7 @@ import type {
 import { requestPersistence, Store, TRASH_DAYS, type DocSummary, type TrashSummary } from './persist/db.ts';
 import { startSolver } from './solver/index.ts';
 import { download, fileName } from './download.ts';
+import { nativeFiles, saveNative } from './native-files.ts';
 import { build } from './version.ts';
 import { MechanismSession } from './mechanism-session.svelte.ts';
 import { einkDetected as detectEink, einkOn, type EinkPref } from './eink.ts';
@@ -1661,7 +1662,7 @@ export class Editor {
   exportSvg(o: StudyShapeOptions = { traces: false, positions: 0 }): void {
     const shapes = this.exportShapes(o);
     const svg = drawingSvg(this.displayDoc, this.exportInfo(), { box: this.exportBox(shapes), shapes });
-    download(fileName(this.doc.title, 'svg'), svg, 'image/svg+xml');
+    this.saveOut(fileName(this.doc.title, 'svg'), svg, 'image/svg+xml');
   }
 
   /** PDF snapshot of the current view with the measurement table. */
@@ -1672,7 +1673,21 @@ export class Editor {
       subtitle: this.snapshotSubtitle(o),
       shapes,
     });
-    download(fileName(this.doc.title, 'pdf'), pdf as Uint8Array<ArrayBuffer>, 'application/pdf');
+    this.saveOut(fileName(this.doc.title, 'pdf'), pdf as Uint8Array<ArrayBuffer>, 'application/pdf');
+  }
+
+  /**
+   * Hands an exported file over: a download in a browser; in the Supernote app (which has no
+   * downloads) a file in the folder Supernote Cloud syncs, with a notice saying where.
+   */
+  private saveOut(name: string, content: string | Uint8Array<ArrayBuffer>, type: string): void {
+    const files = nativeFiles();
+    if (!files) {
+      download(name, content, type);
+      return;
+    }
+    const r = saveNative(files, name, content);
+    this.notice = r.ok ? `Saved ${name} in ${r.path}.` : r.message;
   }
 
   /** The sketch as one `*.mechsketch.json` file, images embedded. */
@@ -1685,14 +1700,19 @@ export class Editor {
       if (blob) images.set(u.source.blobId, await toBase64(blob));
     }
     const { text, missing } = projectFileText(this.doc, images, this.exportInfo());
-    download(fileName(this.doc.title, 'mechsketch.json'), text, 'application/json');
+    this.saveOut(fileName(this.doc.title, 'mechsketch.json'), text, 'application/json');
     if (missing.length)
       this.notice = `Saved without ${missing.length === 1 ? 'the image' : 'the images'} ${missing.join(', ')}: ${missing.length === 1 ? 'its' : 'their'} picture could not be read.`;
   }
 
   /** Open a project file as a sketch of its own (a copy when that sketch is already here). */
   async importProject(file: File): Promise<boolean> {
-    const r = readProjectFile(await file.text());
+    return this.importProjectText(await file.text());
+  }
+
+  /** Open a project file's text (the Supernote app reads it from the device's folders). */
+  async importProjectText(text: string): Promise<boolean> {
+    const r = readProjectFile(text);
     if (!r.ok) {
       this.notice = r.message;
       return false;

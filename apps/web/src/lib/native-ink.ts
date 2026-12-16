@@ -33,8 +33,6 @@ export interface NativeBridge {
   ): void;
   /** The web drawing now shows stroke `id`: the wrapper can drop its own copy. */
   inkDone(id: number): void;
-  /** Mode, firmware status and latency figures for the settings, as text. */
-  stats(): string;
 }
 
 export interface NativeStroke {

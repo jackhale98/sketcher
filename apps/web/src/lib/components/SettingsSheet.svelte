@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { inputDiag } from '../input-diag.svelte.ts';
   import { SHOW_LABELS, metresToUnit, unitToMetres } from '@mechsketch/app-core';
   import type { UnitSettings } from '@mechsketch/schema';
   import type { Editor } from '../editor.svelte.ts';
@@ -8,16 +7,13 @@
   import Icon from './Icon.svelte';
   import { NATIVE_INK_LABELS, nativeBridge, type NativeInkMode } from '../native-ink.ts';
   import { EINK_LABELS, cleanScreen, type EinkPref } from '../eink.ts';
+  import { nativeFiles } from '../native-files.ts';
 
   let { editor, open, onclose }: { editor: Editor; open: boolean; onclose: () => void } = $props();
 
   let dialog: HTMLDialogElement;
   /** Android wrapper only (ADR-010). */
   const native = nativeBridge();
-  let inkStats = $state('');
-  $effect(() => {
-    if (open && native) inkStats = native.stats();
-  });
   // Exports: the open study's point paths and the moving parts at a few steps.
   const POSITIONS = 8;
   let withTraces = $state(true);
@@ -81,6 +77,10 @@
           <button onclick={() => editor.exportPdf(overlay)} data-testid="export-pdf">Snapshot (PDF)</button>
         </span>
       </div>
+      {#if nativeFiles() && editor.notice}
+        <!-- Supernote app: where the export went (the notice itself is behind this sheet). -->
+        <p class="ui-row note export-result" role="status" data-testid="export-result">{editor.notice}</p>
+      {/if}
       <label class="ui-row">
         <span class="ui-grow">With point paths</span>
         <input
@@ -345,7 +345,6 @@
             onchange={(e) => {
               editor.prefs.nativeInk = (e.currentTarget as HTMLSelectElement).value as NativeInkMode;
               editor.savePrefs();
-              setTimeout(() => (inkStats = native.stats()), 100);
             }}
             aria-label="Who draws pen ink while you draw"
             data-testid="native-ink"
@@ -358,10 +357,6 @@
       {/if}
     </div>
     <p class="note">Ink width is at the current zoom.</p>
-    {#if native}
-      <p class="note stats" data-testid="native-ink-stats">{inkStats}</p>
-      <p class="note stats" data-testid="input-diag">{inputDiag.text()}</p>
-    {/if}
 
     <div class="ui-label">About</div>
     <div class="ui-group">
@@ -465,9 +460,11 @@
     line-height: 1.4;
     color: var(--ink-3);
   }
-  .stats {
-    overflow-wrap: anywhere;
-    font-size: 12px;
+  .export-result {
+    margin: 0;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    color: var(--ink);
   }
   .plain {
     min-height: 44px;

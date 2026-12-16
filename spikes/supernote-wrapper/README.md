@@ -33,6 +33,12 @@ The status line under it shows the mode, whether the firmware pen is on (or the 
 - Direct `/dev/ebc` region updates (fasteink, MIT) also work but depend on per-device buffer
   layouts and firmware-specific planes. Not tried here.
 
+## Project files
+
+Export writes into EXPORT/Sketcher (Supernote Cloud syncs it), and the sketch list opens
+project files from EXPORT/Sketcher, Document and INBOX (`DeviceFiles.java`). The first export
+asks for storage access; the app targets API 29 with legacy storage for those folders.
+
 ## Icon
 
 `res/` holds the launcher icon: the PWA's icon (`apps/web/public/icons/icon.svg`) at each

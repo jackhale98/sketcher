@@ -3,6 +3,7 @@
   import type { Editor } from '../editor.svelte.ts';
   import { TRASH_DAYS, type DocSummary, type TrashSummary } from '../persist/db.ts';
   import Icon from './Icon.svelte';
+  import { listNative, nativeFiles, readNative, type NativeFile } from '../native-files.ts';
 
   let { editor, open, onclose }: { editor: Editor; open: boolean; onclose: () => void } = $props();
 
@@ -18,6 +19,41 @@
   let menuFor = $state<string | null>(null);
   /** The card whose title is being edited. */
   let renaming = $state<string | null>(null);
+
+  // Supernote app (ADR-010): no file picker there, so project files are listed from the
+  // device's folders (native-files.ts).
+  const files = nativeFiles();
+  let deviceFiles = $state<NativeFile[] | null>(null);
+  let filesError = $state<string | null>(null);
+  function showDeviceFiles() {
+    if (!files) return;
+    if (deviceFiles) {
+      deviceFiles = null;
+      return;
+    }
+    const r = listNative(files);
+    filesError = r.ok ? null : r.message;
+    deviceFiles = r.ok ? r.files : null;
+  }
+  async function openDeviceFile(f: NativeFile) {
+    if (!files) return;
+    const r = readNative(files, f.path);
+    if (!r.ok) {
+      filesError = r.message;
+      return;
+    }
+    if (await editor.importProjectText(r.text)) {
+      deviceFiles = null;
+      filesError = null;
+      onclose();
+    } else {
+      // Not a project file, or a broken one: say so here (the notice is behind this sheet).
+      filesError = editor.notice;
+      editor.notice = null;
+    }
+  }
+  const fileTime = (ms: number) =>
+    new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
   async function commitRename(id: string, value: string) {
     if (renaming !== id) return;
@@ -215,25 +251,60 @@
       <p class="empty">No sketch is called that.</p>
     {/if}
 
-    <div class="ui-group import">
-      <label class="ui-row file">
-        <Icon name="upload" size={20} />
-        <span class="ui-grow">Open a project file…</span>
-        <input
-          type="file"
-          accept=".json,application/json"
-          class="visually-hidden"
-          onchange={async (e) => {
-            const el = e.currentTarget as HTMLInputElement;
-            const f = el.files?.[0];
-            el.value = '';
-            if (f && (await editor.importProject(f))) onclose();
-          }}
-          data-testid="import-project"
-        />
-      </label>
-    </div>
-    <p class="note">Sketches stay on this device and work offline. Export a project file to keep a copy.</p>
+    {#if files}
+      <div class="ui-group import">
+        <div class="ui-row">
+          <Icon name="upload" size={20} />
+          <button
+            class="ui-grow plain"
+            onclick={showDeviceFiles}
+            aria-expanded={deviceFiles !== null}
+            data-testid="import-project"
+          >
+            Open a project file…
+          </button>
+        </div>
+        {#if deviceFiles}
+          {#each deviceFiles as f (f.path)}
+            <div class="ui-row">
+              <button class="ui-grow plain gone" onclick={() => openDeviceFile(f)} data-testid="device-file">
+                {f.name}
+                <span class="ui-value">{f.folder} · {fileTime(f.modified)}</span>
+              </button>
+            </div>
+          {:else}
+            <p class="ui-row empty-row" data-testid="device-files-empty">
+              No project files in EXPORT/Sketcher, Document or INBOX yet.
+            </p>
+          {/each}
+        {/if}
+      </div>
+      {#if filesError}<p class="note warn" role="alert" data-testid="device-files-error">{filesError}</p>{/if}
+      <p class="note">
+        Exports go to EXPORT/Sketcher, which Supernote Cloud syncs. Project files sent to the Supernote show
+        here from Document and INBOX too.
+      </p>
+    {:else}
+      <div class="ui-group import">
+        <label class="ui-row file">
+          <Icon name="upload" size={20} />
+          <span class="ui-grow">Open a project file…</span>
+          <input
+            type="file"
+            accept=".json,application/json"
+            class="visually-hidden"
+            onchange={async (e) => {
+              const el = e.currentTarget as HTMLInputElement;
+              const f = el.files?.[0];
+              el.value = '';
+              if (f && (await editor.importProject(f))) onclose();
+            }}
+            data-testid="import-project"
+          />
+        </label>
+      </div>
+      <p class="note">Sketches stay on this device and work offline. Export a project file to keep a copy.</p>
+    {/if}
 
     {#if trash.length}
       <div class="ui-label">Recently deleted</div>
@@ -458,6 +529,26 @@
   .gone {
     display: flex;
     flex-direction: column;
+  }
+  .plain {
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    font-weight: 600;
+  }
+  .plain.gone {
+    padding: 6px 0;
+    font-weight: 500;
+  }
+  .empty-row {
+    margin: 0;
+    color: var(--ink-3);
+    font-size: var(--text-sm);
+  }
+  .warn {
+    color: var(--warn);
   }
   .gone .ui-value {
     font-size: 12px;

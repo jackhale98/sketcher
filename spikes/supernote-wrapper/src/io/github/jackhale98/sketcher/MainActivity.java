@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private InkView ink;
+    private final DeviceFiles files = new DeviceFiles(this);
     private ValueCallback<Uri[]> pendingFiles;
     /** Status over the page until it loads: what is happening, or what went wrong. */
     private TextView status;
@@ -218,6 +219,22 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String stats() {
             return ink.stats();
+        }
+
+        /** Project files (apps/web/src/lib/native-files.ts): answers are JSON text. */
+        @JavascriptInterface
+        public String saveFile(String name, String base64) {
+            return files.save(name, base64);
+        }
+
+        @JavascriptInterface
+        public String listFiles() {
+            return files.list();
+        }
+
+        @JavascriptInterface
+        public String readFile(String path) {
+            return files.read(path);
         }
     }
 }

@@ -11,7 +11,6 @@ test.beforeEach(async ({ page }) => {
     w.SketcherNative = {
       setInk: (...a: unknown[]) => w.__inkCalls.push(a),
       inkDone: (id: number) => w.__inkDone.push(id),
-      stats: () => 'Mode: firmware (firmware drawing). Firmware pen: on.',
     };
   });
   await page.goto('/');
@@ -97,9 +96,9 @@ test('settings offer the three pen ink modes only inside the wrapper', async ({ 
     'Wrapper draws',
     'Browser draws',
   ]);
-  await expect(page.getByTestId('native-ink-stats')).toContainText('Firmware pen: on');
-  // What reached the page (for taps that do not act on the device).
-  await expect(page.getByTestId('input-diag')).toContainText('Page input:');
+  // The spike's long diagnostic lines are gone (owner, 2026-12-16).
+  await expect(page.getByTestId('native-ink-stats')).toHaveCount(0);
+  await expect(page.getByTestId('input-diag')).toHaveCount(0);
   await select.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `test-results/screenshots/${info.project.name}-native-ink-settings.png` });
   await select.selectOption('app');

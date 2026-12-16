@@ -24,3 +24,13 @@ Plan §15 M7, §13, ADR-010 (option 2: hybrid Android wrapper). Deliverables: th
 ## Logo
 
 The owner chose option D of the logo mockups (2026-12-16): the four-bar on its ground line, heavier, with open pins, no hatching and no red, so it is the same in black and white on the Supernote. `apps/web/public/icons/icon.svg` is the source; the PNGs, the maskable icon (mark at 80 %, full-bleed paper) and the APK's launcher icons are rendered from it with `rsvg-convert`.
+
+## Project files in the Supernote app (task 7)
+
+Owner, 2026-12-16: files move through Supernote Cloud, and only on Export. A bare WebView ignores downloads and the Supernote has no system file browser, so the wrapper offers the web app three calls (`saveFile`, `listFiles`, `readFile`; `apps/web/src/lib/native-files.ts`, `DeviceFiles.java`):
+
+- Export (project file, SVG, PDF) writes into **EXPORT/Sketcher**, which Supernote Cloud syncs; Settings says where it went.
+- "Open a project file…" lists `*.json` files from EXPORT/Sketcher, Document/Sketcher, Document, INBOX, EXPORT and Download, newest first, and opens the one tapped (a copy when that sketch is already here). Failures show in the list.
+- Shared folders need the storage permission (asked the first time) and legacy storage, so the APK now targets API 29.
+
+The spike's diagnostic lines (pen status, page input) are gone from Settings (owner).

@@ -386,8 +386,9 @@ dialog.ui-dialog::backdrop {
   --ok: #000;
   --ok-bg: #fff;
   --dim: #000;
-  --grid-minor: #000;
-  --grid-major: #000;
+  /* No grey grid lines: the drawing shows dots instead (sketch-renderer); thumbnails none. */
+  --grid-minor: transparent;
+  --grid-major: transparent;
   --scrim: transparent;
   --shadow-1: 0 0 0 1.5px #000;
   --shadow-2: 0 0 0 2px #000;

@@ -10,7 +10,7 @@ function setup(active = true) {
   const calls: string[] = [];
   const done: number[] = [];
   const moves: PointerSample[][] = [];
-  const bridge: NativeBridge = { setInk: () => {}, inkDone: (id) => done.push(id), stats: () => '' };
+  const bridge: NativeBridge = { setInk: () => {}, inkDone: (id) => done.push(id) };
   const inside = { id: 'canvas' };
   const host = {
     getBoundingClientRect: () => ({ left: 10, top: 50 }),
@@ -90,7 +90,7 @@ describe('native ink bridge', () => {
 
   it('tells the wrapper the mode and drawing area only when they change', () => {
     const sent: unknown[][] = [];
-    const sync = inkSyncer({ setInk: (...a) => sent.push(a), inkDone: () => {}, stats: () => '' });
+    const sync = inkSyncer({ setInk: (...a) => sent.push(a), inkDone: () => {} });
     const r = { left: 72.4, top: 48, right: 1200, bottom: 760 } as DOMRectReadOnly;
     sync('firmware', 2, r);
     sync('firmware', 2, r);
