@@ -145,6 +145,8 @@ test('Select: no card; hold the button for box or lasso, and a tap keeps the las
   await tool(page, 'select');
   await expect(page.getByTestId('tool-card')).toHaveCount(0);
   const sel = page.locator('[data-tool="select"]');
+  // Holding it must not select text (iOS would start a text selection).
+  expect(await sel.evaluate((e) => getComputedStyle(e).userSelect)).toBe('none');
   // Hold (a long press) offers the choice.
   const b = (await sel.boundingBox())!;
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);

@@ -99,6 +99,18 @@ button:hover {
   border-color: var(--rule-strong);
 }
 
+/*
+ * A held button is a gesture, not a text selection: no selection, no iOS callout. Only on
+ * buttons and button-only bars, never on ancestors of text fields (Safari would block typing).
+ */
+button,
+[role='toolbar'],
+nav[aria-label='Tools'] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 button:disabled {
   cursor: default;
 }

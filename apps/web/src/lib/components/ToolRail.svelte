@@ -330,6 +330,7 @@
   }
   .tool {
     position: relative;
+    touch-action: manipulation;
   }
   /* A small corner mark: the Select button has more behind a hold. */
   .more-mark {
