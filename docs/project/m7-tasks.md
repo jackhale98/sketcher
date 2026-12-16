@@ -20,3 +20,7 @@ Plan §15 M7, §13, ADR-010 (option 2: hybrid Android wrapper). Deliverables: th
 - Redraws of the drawing are at least 100 ms apart (`EINK_FRAME_MS`); the last state is always drawn.
 - Clean screen: the whole page flashes black, then white (160 ms each), as readers do on a page turn. The firmware does not let sideloaded apps pick a refresh waveform (spike README), so this is done from the page. It runs from the header button, from Settings, and (on by default) when another sketch opens or a full sheet closes.
 - Detection: the wrapper's bridge, or `@media (update: slow)`. The Supernote's browser also reports `prefers-reduced-motion` (ADR-010 evidence), which the app already honours.
+
+## Logo
+
+The owner chose option D of the logo mockups (2026-12-16): the four-bar on its ground line, heavier, with open pins, no hatching and no red, so it is the same in black and white on the Supernote. `apps/web/public/icons/icon.svg` is the source; the PNGs, the maskable icon (mark at 80 %, full-bleed paper) and the APK's launcher icons are rendered from it with `rsvg-convert`.

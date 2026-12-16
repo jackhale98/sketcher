@@ -1,20 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#f3f0e8"/>
-  <g stroke="#1f1d1a" stroke-width="22" stroke-linecap="round" fill="none">
-    <line x1="88" y1="380" x2="424" y2="380"/>
-    <line x1="143" y1="358" x2="113" y2="232"/>
-    <line x1="113" y1="232" x2="358" y2="158"/>
-    <line x1="358" y1="158" x2="369" y2="358"/>
+  <!-- Sketcher logo (option D, 2026-12-16): a four-bar on its ground line, black on paper. -->
+  <rect width="512" height="512" rx="112" fill="#f3f0e8"/>
+  <g transform="translate(0 -16)">
+    <path d="M160 352 L128 226 L352 160 L364 352" fill="none" stroke="#1f1d1a" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M96 400 H416" stroke="#1f1d1a" stroke-width="22" stroke-linecap="round"/>
+    <g fill="#f3f0e8" stroke="#1f1d1a" stroke-width="16">
+      <circle cx="160" cy="352" r="26"/><circle cx="364" cy="352" r="26"/>
+      <circle cx="128" cy="226" r="26"/><circle cx="352" cy="160" r="26"/>
+    </g>
   </g>
-  <g stroke="#1f1d1a" stroke-width="10">
-    <line x1="112" y1="392" x2="92" y2="420"/><line x1="152" y1="392" x2="132" y2="420"/><line x1="192" y1="392" x2="172" y2="420"/>
-    <line x1="232" y1="392" x2="212" y2="420"/><line x1="272" y1="392" x2="252" y2="420"/><line x1="312" y1="392" x2="292" y2="420"/>
-    <line x1="352" y1="392" x2="332" y2="420"/><line x1="392" y1="392" x2="372" y2="420"/><line x1="432" y1="392" x2="412" y2="420"/>
-  </g>
-  <g fill="#f3f0e8" stroke="#1f1d1a" stroke-width="14">
-    <circle cx="143" cy="358" r="22"/><circle cx="369" cy="358" r="22"/>
-    <circle cx="113" cy="232" r="22"/><circle cx="358" cy="158" r="22"/>
-  </g>
-  <circle cx="250" cy="122" r="20" fill="#c8452c"/>
-  <line x1="236" y1="194" x2="250" y2="122" stroke="#c8452c" stroke-width="10" stroke-linecap="round"/>
 </svg>
