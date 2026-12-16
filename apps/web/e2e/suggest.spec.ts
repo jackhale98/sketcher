@@ -111,6 +111,7 @@ test('Lasso: a loop drawn round two strokes selects them (and not a third it cli
   await gesture(page, wobble([120, 240], [180, 250]), { kind: 'pen', id: 3 });
   await gesture(page, wobble([170, 290], [300, 290]), { kind: 'pen', id: 3 });
   await tool(page, 'select');
+  await page.locator('[data-tool="select"]').click({ button: 'right' });
   await page.locator('[data-select-area="lasso"]').click();
   const loop: [number, number][] = Array.from({ length: 25 }, (_, k) => {
     const t = (2 * Math.PI * k) / 24;

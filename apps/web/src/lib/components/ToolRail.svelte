@@ -30,7 +30,42 @@
   ];
 
   /** Phones: six fixed slots; shapes and the rarer tools open a small menu. */
-  let menu = $state<'shapes' | 'more' | null>(null);
+  let menu = $state<'shapes' | 'more' | 'select' | null>(null);
+
+  /**
+   * Select: a tap picks it with the last way of dragging (box or lasso); holding the button, or a
+   * right-click, offers the choice.
+   */
+  const AREAS = [
+    { a: 'box', label: 'Box select', icon: 'select' },
+    { a: 'lasso', label: 'Lasso select', icon: 'lasso' },
+  ] as const;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let held = false;
+  function holdStart(e: PointerEvent) {
+    if (e.button !== 0) return;
+    held = false;
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => {
+      held = true;
+      menu = 'select';
+    }, 450);
+  }
+  function holdEnd() {
+    clearTimeout(holdTimer);
+  }
+  function selectClick() {
+    if (held) {
+      held = false;
+      return;
+    }
+    pick(select);
+  }
+  function chooseArea(a: 'box' | 'lasso') {
+    menu = null;
+    editor.setSelectArea(a);
+    editor.setTool('select');
+  }
   const moreTools = [erase, suggest, scale];
   let lastShape = $state<Tool>(shapes[0]!);
   $effect(() => {
@@ -45,7 +80,7 @@
     editor.setTool(t.name);
   }
   function outside(e: PointerEvent) {
-    if (menu && !(e.target as Element).closest('.slot-menu, [data-group]')) menu = null;
+    if (menu && !(e.target as Element).closest('.slot-menu, [data-group], [data-tool="select"]')) menu = null;
   }
 </script>
 
@@ -63,6 +98,48 @@
     <Icon name={t.icon} />
     <span class="lbl">{t.label}</span>
   </button>
+{/snippet}
+
+{#snippet selectButton()}
+  <button
+    class="tool"
+    aria-pressed={editor.toolName === 'select'}
+    aria-label="Select (V): {editor.selectArea === 'lasso' ? 'lasso' : 'box'}. Hold for box or lasso"
+    title="Select (V) · hold or right-click for box or lasso"
+    aria-haspopup="menu"
+    aria-expanded={menu === 'select'}
+    onclick={selectClick}
+    onpointerdown={holdStart}
+    onpointerup={holdEnd}
+    onpointerleave={holdEnd}
+    onpointercancel={holdEnd}
+    oncontextmenu={(e) => {
+      e.preventDefault();
+      clearTimeout(holdTimer);
+      menu = 'select';
+    }}
+    data-tool="select"
+  >
+    <Icon name={editor.selectArea === 'lasso' ? 'lasso' : 'select'} />
+    <span class="lbl">{editor.selectArea === 'lasso' ? 'Lasso' : 'Select'}</span>
+    <span class="more-mark" aria-hidden="true"></span>
+  </button>
+  {#if menu === 'select'}
+    <div class="slot-menu sel" role="menu" aria-label="Drag to select with">
+      {#each AREAS as o (o.a)}
+        <button
+          role="menuitemradio"
+          aria-checked={editor.selectArea === o.a}
+          class="row"
+          onclick={() => chooseArea(o.a)}
+          data-select-area={o.a}
+        >
+          <Icon name={o.icon} size={20} />
+          <span class="grow">{o.label}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet menuRow(t: Tool)}
@@ -83,7 +160,9 @@
   <div class="rail" role="toolbar" aria-label="Tools" aria-orientation="vertical">
     {#each groups as g, i (i)}
       {#if i > 0}<span class="sep" aria-hidden="true"></span>{/if}
-      {#each g as t (t.name)}{@render toolButton(t)}{/each}
+      {#each g as t (t.name)}
+        {#if t.name === 'select'}{@render selectButton()}{:else}{@render toolButton(t)}{/if}
+      {/each}
     {/each}
     <span class="sep" aria-hidden="true"></span>
     <button
@@ -99,7 +178,7 @@
   </div>
 {:else}
   <nav class="bar" aria-label="Tools">
-    {@render toolButton(select)}
+    {@render selectButton()}
     {@render toolButton(pen)}
     <button
       class="tool"
@@ -167,6 +246,7 @@
 
 <style>
   .rail {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -176,8 +256,6 @@
     border: 1px solid var(--rule);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-1);
-    max-height: 100%;
-    overflow-y: auto;
   }
   .sep {
     flex: none;
@@ -241,6 +319,28 @@
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-2);
     z-index: 5;
+  }
+  .slot-menu.sel {
+    left: 4px;
+  }
+  .rail .slot-menu.sel {
+    bottom: auto;
+    top: 6px;
+    left: calc(100% + 8px);
+  }
+  .tool {
+    position: relative;
+  }
+  /* A small corner mark: the Select button has more behind a hold. */
+  .more-mark {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    width: 0;
+    height: 0;
+    border-left: 5px solid transparent;
+    border-bottom: 5px solid currentColor;
+    opacity: 0.6;
   }
   .slot-menu.left {
     left: 22%;

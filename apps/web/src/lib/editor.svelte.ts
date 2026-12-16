@@ -522,8 +522,10 @@ export class Editor {
   /** Bumped when layers change (the canvas redraws). */
   layersTick = $state(0);
 
-  /** Dragging on empty sheet with Select: a box, or a freehand lasso. */
+  /** Dragging on empty sheet with Select: a box, or a freehand lasso (hold the Select button). */
   selectArea = $state<'box' | 'lasso'>('box');
+  /** Select needs no tool card unless it has something to say (selecting more, a prompt). */
+  quietCard = $state(false);
   setSelectArea(a: 'box' | 'lasso'): void {
     this.selectArea = a;
     if (this.tool instanceof SelectTool) this.tool.area = a;
@@ -876,6 +878,7 @@ export class Editor {
     else if (this.toolName === 'select' && this.selectArea === 'lasso')
       this.hint = 'Tap to select · drag a part to move it · draw a loop around items';
     else this.hint = TOOL_HINTS[this.toolName];
+    this.quietCard = this.toolName === 'select' && !this.multiSelect && !this.tool.prompt;
     this.overlayTick++;
   }
 

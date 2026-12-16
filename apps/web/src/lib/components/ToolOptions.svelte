@@ -50,221 +50,210 @@
   });
 </script>
 
-<div class="toolcard" data-testid="tool-card">
-  {#if editor.toolName === 'select'}
-    <div class="opts seg" role="radiogroup" aria-label="Drag to select with">
-      {#each [{ a: 'box', label: 'Box' }, { a: 'lasso', label: 'Lasso' }] as const as o (o.a)}
-        <button
-          role="radio"
-          aria-checked={editor.selectArea === o.a}
-          class:on={editor.selectArea === o.a}
-          onclick={() => editor.setSelectArea(o.a)}
-          data-select-area={o.a}
-        >
-          {o.label}
-        </button>
-      {/each}
-    </div>
-  {:else if editor.toolName === 'measure' && editor.pendingNote}
-    <form
-      class="note"
-      aria-label="New note"
-      onsubmit={(e) => {
-        e.preventDefault();
-        editor.addNote(noteText);
-        noteText = '';
-      }}
-    >
-      <!-- svelte-ignore a11y_autofocus (the form appears because the user just tapped to add a note) -->
-      <input
-        bind:value={noteText}
-        maxlength="500"
-        placeholder="Note text"
-        aria-label="Note text"
-        autofocus
-        onkeydown={(e) => {
-          e.stopPropagation();
-          if (e.key === 'Escape') editor.pendingNote = null;
+{#if !editor.quietCard}
+  <div class="toolcard" data-testid="tool-card">
+    {#if editor.toolName === 'measure' && editor.pendingNote}
+      <form
+        class="note"
+        aria-label="New note"
+        onsubmit={(e) => {
+          e.preventDefault();
+          editor.addNote(noteText);
+          noteText = '';
         }}
-        data-testid="note-input"
-      />
-      <button class="primary" type="submit" disabled={!noteText.trim()} data-testid="note-add">
-        Add note
-      </button>
-      <button type="button" onclick={() => (editor.pendingNote = null)}>Cancel</button>
-    </form>
-  {:else if editor.toolName === 'measure'}
-    <div class="opts scroll" role="radiogroup" aria-label="Measurement kind">
-      {#each MEASURE_MODES as m (m.mode)}
-        <button
-          role="radio"
-          aria-checked={editor.measureMode === m.mode}
-          class:on={editor.measureMode === m.mode}
-          onclick={() => editor.setMeasureMode(m.mode)}
-          data-measure-mode={m.mode}
-        >
-          {m.label}
-        </button>
-      {/each}
-    </div>
-  {:else if editor.toolName === 'joint'}
-    <div class="opts joint">
-      <button
-        class="family"
-        onclick={() => (pickerOpen = true)}
-        aria-haspopup="dialog"
-        aria-label="Kind of joint: {family.label}. Change"
-        data-testid="joint-family"
       >
-        <Icon name={FAMILY_ICON[family.family]} size={20} />
-        {family.label}
-        <Icon name="chevron" size={16} />
-      </button>
-      {#if variants.length > 1}
-        <div class="opts scroll" role="radiogroup" aria-label="{family.label} variant">
-          {#each variants as m (m.mode)}
-            <button
-              role="radio"
-              aria-checked={editor.jointMode === m.mode}
-              class:on={editor.jointMode === m.mode}
-              onclick={() => editor.setJointMode(m.mode)}
-              data-joint-mode={m.mode}
-            >
-              {m.label}
-            </button>
-          {/each}
+        <!-- svelte-ignore a11y_autofocus (the form appears because the user just tapped to add a note) -->
+        <input
+          bind:value={noteText}
+          maxlength="500"
+          placeholder="Note text"
+          aria-label="Note text"
+          autofocus
+          onkeydown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Escape') editor.pendingNote = null;
+          }}
+          data-testid="note-input"
+        />
+        <button class="primary" type="submit" disabled={!noteText.trim()} data-testid="note-add">
+          Add note
+        </button>
+        <button type="button" onclick={() => (editor.pendingNote = null)}>Cancel</button>
+      </form>
+    {:else if editor.toolName === 'measure'}
+      <div class="opts scroll" role="radiogroup" aria-label="Measurement kind">
+        {#each MEASURE_MODES as m (m.mode)}
+          <button
+            role="radio"
+            aria-checked={editor.measureMode === m.mode}
+            class:on={editor.measureMode === m.mode}
+            onclick={() => editor.setMeasureMode(m.mode)}
+            data-measure-mode={m.mode}
+          >
+            {m.label}
+          </button>
+        {/each}
+      </div>
+    {:else if editor.toolName === 'joint'}
+      <div class="opts joint">
+        <button
+          class="family"
+          onclick={() => (pickerOpen = true)}
+          aria-haspopup="dialog"
+          aria-label="Kind of joint: {family.label}. Change"
+          data-testid="joint-family"
+        >
+          <Icon name={FAMILY_ICON[family.family]} size={20} />
+          {family.label}
+          <Icon name="chevron" size={16} />
+        </button>
+        {#if variants.length > 1}
+          <div class="opts scroll" role="radiogroup" aria-label="{family.label} variant">
+            {#each variants as m (m.mode)}
+              <button
+                role="radio"
+                aria-checked={editor.jointMode === m.mode}
+                class:on={editor.jointMode === m.mode}
+                onclick={() => editor.setJointMode(m.mode)}
+                data-joint-mode={m.mode}
+              >
+                {m.label}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+      {#if editor.jointMode === 'rope' && editor.ropeDrumReady}
+        <div class="opts">
+          <button class="primary" onclick={() => editor.finishRopeOnDrum()} data-testid="rope-finish-drum">
+            End on this drum
+          </button>
         </div>
       {/if}
-    </div>
-    {#if editor.jointMode === 'rope' && editor.ropeDrumReady}
-      <div class="opts">
-        <button class="primary" onclick={() => editor.finishRopeOnDrum()} data-testid="rope-finish-drum">
-          End on this drum
-        </button>
-      </div>
-    {/if}
-    {#if editor.ropeOffer}
-      <div class="offer" role="group" aria-label="Free to swing" data-testid="rope-offer">
-        <p>
-          <b>{editor.ropeOffer.bodies.map(partName).join(', ')}</b>
-          <span class="why">
-            only {editor.ropeOffer.bodies.length > 1 ? 'hang' : 'hangs'} on the rope, so {editor.ropeOffer
-              .bodies.length > 1
-              ? 'they swing'
-              : 'it swings'} freely: the rope only sets how far along the pull.
-          </span>
-        </p>
-        <div class="opts">
-          {#each editor.ropeOffer.bodies as id (id)}
-            <button class="primary" onclick={() => editor.guideAlongRope(id)} data-testid="rope-guide">
-              Guide {editor.ropeOffer.bodies.length > 1 ? partName(id) : 'it'} along the rope
+      {#if editor.ropeOffer}
+        <div class="offer" role="group" aria-label="Free to swing" data-testid="rope-offer">
+          <p>
+            <b>{editor.ropeOffer.bodies.map(partName).join(', ')}</b>
+            <span class="why">
+              only {editor.ropeOffer.bodies.length > 1 ? 'hang' : 'hangs'} on the rope, so {editor.ropeOffer
+                .bodies.length > 1
+                ? 'they swing'
+                : 'it swings'} freely: the rope only sets how far along the pull.
+            </span>
+          </p>
+          <div class="opts">
+            {#each editor.ropeOffer.bodies as id (id)}
+              <button class="primary" onclick={() => editor.guideAlongRope(id)} data-testid="rope-guide">
+                Guide {editor.ropeOffer.bodies.length > 1 ? partName(id) : 'it'} along the rope
+              </button>
+            {/each}
+            <button onclick={() => editor.guideAlongRope(null)} data-testid="rope-leave">Leave free</button>
+          </div>
+        </div>
+      {/if}
+      {#if editor.camOffer}
+        <div class="offer" role="group" aria-label="Follower free to swing" data-testid="cam-offer">
+          <p>
+            <b>{partName(editor.camOffer.follower)}</b>
+            <span class="why">
+              only touches the cam, so it swings around it. Guide it in a straight line toward the cam's
+              centre?
+            </span>
+          </p>
+          <div class="opts">
+            <button class="primary" onclick={() => editor.guideFollower(true)} data-testid="cam-guide">
+              Guide it toward the cam
             </button>
-          {/each}
-          <button onclick={() => editor.guideAlongRope(null)} data-testid="rope-leave">Leave free</button>
+            <button onclick={() => editor.guideFollower(false)} data-testid="cam-leave">Leave free</button>
+          </div>
         </div>
-      </div>
-    {/if}
-    {#if editor.camOffer}
-      <div class="offer" role="group" aria-label="Follower free to swing" data-testid="cam-offer">
-        <p>
-          <b>{partName(editor.camOffer.follower)}</b>
-          <span class="why">
-            only touches the cam, so it swings around it. Guide it in a straight line toward the cam's centre?
-          </span>
-        </p>
-        <div class="opts">
-          <button class="primary" onclick={() => editor.guideFollower(true)} data-testid="cam-guide">
-            Guide it toward the cam
-          </button>
-          <button onclick={() => editor.guideFollower(false)} data-testid="cam-leave">Leave free</button>
-        </div>
-      </div>
-    {/if}
-  {:else if editor.toolName === 'suggest'}
-    {#if sel}
-      <div class="offer" role="group" aria-label="Suggestion" data-testid="suggestion-card">
-        <p><b>{title}</b> <span class="why">{sel.reason}</span></p>
-        <div class="opts">
-          <button
-            class="primary"
-            onclick={() => editor.acceptSuggestion(sel.id)}
-            data-testid="suggestion-accept"
-          >
-            Accept
-          </button>
-          {#if sel.kind === 'pin'}
+      {/if}
+    {:else if editor.toolName === 'suggest'}
+      {#if sel}
+        <div class="offer" role="group" aria-label="Suggestion" data-testid="suggestion-card">
+          <p><b>{title}</b> <span class="why">{sel.reason}</span></p>
+          <div class="opts">
             <button
-              onclick={() => editor.acceptSuggestion(sel.id, { weld: true })}
-              data-testid="suggestion-weld"
+              class="primary"
+              onclick={() => editor.acceptSuggestion(sel.id)}
+              data-testid="suggestion-accept"
             >
-              Weld instead
+              Accept
             </button>
-            {#if looseMembers >= 2}
+            {#if sel.kind === 'pin'}
               <button
-                onclick={() => editor.acceptSuggestion(sel.id, { join: true })}
-                data-testid="suggestion-join"
+                onclick={() => editor.acceptSuggestion(sel.id, { weld: true })}
+                data-testid="suggestion-weld"
               >
-                Join into one part
+                Weld instead
+              </button>
+              {#if looseMembers >= 2}
+                <button
+                  onclick={() => editor.acceptSuggestion(sel.id, { join: true })}
+                  data-testid="suggestion-join"
+                >
+                  Join into one part
+                </button>
+              {/if}
+            {/if}
+            {#if sel.kind === 'belt'}
+              <button
+                onclick={() => editor.acceptSuggestion(sel.id, { flip: true })}
+                data-testid="suggestion-flip"
+              >
+                {sel.crossed ? 'Open belt instead' : 'Crossed instead'}
               </button>
             {/if}
-          {/if}
-          {#if sel.kind === 'belt'}
-            <button
-              onclick={() => editor.acceptSuggestion(sel.id, { flip: true })}
-              data-testid="suggestion-flip"
-            >
-              {sel.crossed ? 'Open belt instead' : 'Crossed instead'}
+            {#if editor.dismissed.has(sel.id)}
+              <button onclick={() => editor.restoreSuggestion(sel.id)}>Restore</button>
+            {:else}
+              <button onclick={() => editor.dismissSuggestion(sel.id)} data-testid="suggestion-dismiss">
+                Dismiss
+              </button>
+            {/if}
+            <button onclick={() => (editor.selectedSuggestion = null)} aria-label="Back to all suggestions">
+              Back
             </button>
-          {/if}
-          {#if editor.dismissed.has(sel.id)}
-            <button onclick={() => editor.restoreSuggestion(sel.id)}>Restore</button>
-          {:else}
-            <button onclick={() => editor.dismissSuggestion(sel.id)} data-testid="suggestion-dismiss">
-              Dismiss
-            </button>
-          {/if}
-          <button onclick={() => (editor.selectedSuggestion = null)} aria-label="Back to all suggestions">
-            Back
-          </button>
+          </div>
         </div>
-      </div>
-    {:else}
+      {:else}
+        <div class="opts">
+          <span class="count" data-testid="suggestion-count">
+            {editor.suggestions.length === 0
+              ? 'Nothing to suggest: draw links whose ends meet'
+              : `${editor.suggestions.length} suggestion${editor.suggestions.length === 1 ? '' : 's'}`}
+          </span>
+          {#if editor.suggestions.length}
+            <button
+              class="primary"
+              onclick={() => editor.acceptAllSuggestions()}
+              data-testid="suggestion-accept-all"
+            >
+              Accept all
+            </button>
+          {/if}
+          {#if editor.dismissedCount}
+            <button
+              aria-pressed={editor.showDismissed}
+              class:on={editor.showDismissed}
+              onclick={() => (editor.showDismissed = !editor.showDismissed)}
+            >
+              Dismissed ({editor.dismissedCount})
+            </button>
+          {/if}
+        </div>
+      {/if}
+    {:else if editor.toolName === 'pick'}
       <div class="opts">
-        <span class="count" data-testid="suggestion-count">
-          {editor.suggestions.length === 0
-            ? 'Nothing to suggest: draw links whose ends meet'
-            : `${editor.suggestions.length} suggestion${editor.suggestions.length === 1 ? '' : 's'}`}
-        </span>
-        {#if editor.suggestions.length}
-          <button
-            class="primary"
-            onclick={() => editor.acceptAllSuggestions()}
-            data-testid="suggestion-accept-all"
-          >
-            Accept all
-          </button>
-        {/if}
-        {#if editor.dismissedCount}
-          <button
-            aria-pressed={editor.showDismissed}
-            class:on={editor.showDismissed}
-            onclick={() => (editor.showDismissed = !editor.showDismissed)}
-          >
-            Dismissed ({editor.dismissedCount})
-          </button>
-        {/if}
+        <button onclick={() => editor.escape()}>Cancel</button>
       </div>
     {/if}
-  {:else if editor.toolName === 'pick'}
-    <div class="opts">
-      <button onclick={() => editor.escape()}>Cancel</button>
-    </div>
-  {/if}
-  <p class="hint" data-testid="status-hint">
-    {#if step && step.of > 1}<span class="step">Step {step.step} of {step.of}</span>{/if}
-    <span>{editor.hint}</span>
-  </p>
-</div>
+    <p class="hint" data-testid="status-hint">
+      {#if step && step.of > 1}<span class="step">Step {step.step} of {step.of}</span>{/if}
+      <span>{editor.hint}</span>
+    </p>
+  </div>
+{/if}
 
 <JointPicker {editor} open={pickerOpen} onclose={() => (pickerOpen = false)} />
 
@@ -297,17 +286,6 @@
   .opts.joint {
     flex-wrap: nowrap;
   }
-  .seg {
-    align-self: flex-start;
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--radius);
-    background: var(--paper-sunk);
-  }
-  .seg button {
-    border-color: transparent;
-    background: transparent;
-  }
   button {
     flex: none;
     min-height: 40px;
@@ -317,8 +295,7 @@
     font-weight: 500;
     background: var(--sheet);
   }
-  button.on,
-  .seg button.on {
+  button.on {
     background: var(--ink);
     color: var(--sheet);
     border-color: var(--ink);

@@ -138,3 +138,29 @@ test('part details: Make it move first, joints and actions as rows; right-click 
   await expect(insp.getByTestId('part-joints')).toContainText('Pin to ground');
   await shot(page, 'part-details', info.project.name);
 });
+
+test('Select: no card; hold the button for box or lasso, and a tap keeps the last one', async ({
+  page,
+}, info) => {
+  await tool(page, 'select');
+  await expect(page.getByTestId('tool-card')).toHaveCount(0);
+  const sel = page.locator('[data-tool="select"]');
+  // Hold (a long press) offers the choice.
+  const b = (await sel.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(600);
+  await page.mouse.up();
+  await expect(page.locator('[data-select-area="lasso"]')).toBeVisible();
+  await shot(page, 'select-hold', info.project.name);
+  await page.locator('[data-select-area="lasso"]').click();
+  await expect(page.locator('[data-select-area]')).toHaveCount(0);
+  await expect(sel).toContainText('Lasso');
+  await tool(page, 'pen');
+  await sel.click();
+  await expect(sel).toHaveAttribute('aria-pressed', 'true');
+  await expect(sel).toContainText('Lasso');
+  await sel.click({ button: 'right' });
+  await page.locator('[data-select-area="box"]').click();
+  await expect(sel).toContainText('Select');
+});

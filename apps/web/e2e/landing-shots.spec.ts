@@ -146,6 +146,33 @@ async function play(page: Page, rec: Recorder, steps: number, cycle: 'loop' | 'p
 }
 const out = (name: string) => `test-results/landing/${name}`;
 
+/** A point on a wheel's rim, `deg` counter-clockwise from the right. */
+const rimAt = (c: Pt, r: number, deg: number): Pt => [
+  c[0] + r * Math.cos((deg * Math.PI) / 180),
+  c[1] - r * Math.sin((deg * Math.PI) / 180),
+];
+/** A small hub at a shaft (Circle tool): something to pin through, and its centre snaps. */
+async function hub(page: Page, c: Pt) {
+  await tool(page, 'circle');
+  await gesture(page, [c, [c[0] + 6, c[1]]], { kind: 'pen', id: 4, alt: true });
+}
+/**
+ * A wheel: a rim drawn with the pen, a hub, and round holes that show it turning. Returns a point
+ * on each piece, to make it one part.
+ */
+async function wheel(page: Page, c: Pt, r: number, holes: number): Promise<Pt[]> {
+  await pen(page, circlePts(c, r));
+  await hub(page, c);
+  const taps: Pt[] = [rimAt(c, r, 270), [c[0] + 6, c[1]]];
+  for (let k = 0; k < holes; k++) {
+    const a = (2 * Math.PI * k) / holes + 0.4;
+    const h: Pt = [c[0] + 0.55 * r * Math.cos(a), c[1] - 0.55 * r * Math.sin(a)];
+    await pen(page, circlePts(h, r * 0.16));
+    taps.push([h[0], h[1] - r * 0.16]);
+  }
+  return taps;
+}
+
 test.describe('recordings', () => {
   test.beforeEach(({}, info) => test.skip(info.project.name !== 'desktop', 'desktop only'));
 
@@ -370,26 +397,18 @@ test.describe('recordings', () => {
       return at(phi, heart(phi) + 0.7 * Math.sin(k * 1.9) * Math.sin((Math.PI * k) / 72));
     });
     const tip = at(0, 26);
-    await rec.shot(500);
+    const edge = at(Math.PI / 2, heart(Math.PI / 2));
     await pen(page, ring);
-    await rec.shot(300);
-    await pen(page, wobble(O, at(Math.PI, 76), 0.8)); // a spoke from the shaft
-    await rec.shot(250);
+    await hub(page, O);
     await pen(page, wobble(tip, P(170, 76), 1)); // the follower rod
-    await rec.shot(250);
     await pen(page, wobble(P(150, 76), P(190, 76), 0.8)); // its head
-    await rec.shot(300);
-    await part(page, at(Math.PI / 2, heart(Math.PI / 2)), mid(O, at(Math.PI, 76)));
-    await rec.shot(220);
+    await part(page, edge, [O[0] + 6, O[1]]);
     await part(page, P(170, 110), P(158, 76));
-    await rec.shot(220);
     await joint(page, 'pin', O);
-    await rec.shot(220);
-    await joint(page, 'cam', [tip[0], tip[1] - 3], at(Math.PI / 2, heart(Math.PI / 2)));
+    await joint(page, 'cam', [tip[0], tip[1] - 3], edge);
     await page.getByTestId('cam-guide').click();
     await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
-    await rec.shot(500);
-    await drive(page, at(Math.PI / 2, heart(Math.PI / 2)), /Pin to ground/, 0, 360, 180);
+    await drive(page, edge, /Pin to ground/, 0, 360, 180);
     await play(page, rec, 180, 'loop');
   });
 
@@ -400,36 +419,19 @@ test.describe('recordings', () => {
     const A = P(130, 148);
     const B = P(232, 148);
     const C = P(450, 148);
-    const spoke = (c: Pt, r: number, deg: number): Pt => [
-      c[0] + r * Math.cos((deg * Math.PI) / 180),
-      c[1] - r * Math.sin((deg * Math.PI) / 180),
+    const wheels: [Pt, number, number][] = [
+      [A, 68, 4],
+      [B, 34, 3],
+      [C, 34, 3],
     ];
-    await rec.shot(500);
-    for (const [c, r, deg] of [
-      [A, 68, 30],
-      [B, 34, 90],
-      [C, 34, 200],
-    ] as [Pt, number, number][]) {
-      await pen(page, circlePts(c, r));
-      await pen(page, wobble(c, spoke(c, r - 4, deg), 0.8));
-      await rec.shot(250);
-    }
-    for (const [c, r, deg] of [
-      [A, 68, 30],
-      [B, 34, 90],
-      [C, 34, 200],
-    ] as [Pt, number, number][]) {
-      await part(page, spoke(c, r, 270), mid(c, spoke(c, r - 4, deg)));
-      await rec.shot(200);
-    }
+    const pieces: Pt[][] = [];
+    for (const [c, r, n] of wheels) pieces.push(await wheel(page, c, r, n));
+    for (const taps of pieces) await part(page, ...taps);
     await joint(page, 'pin', A, B, C);
-    await rec.shot(220);
-    await joint(page, 'gear', spoke(A, 68, 180), spoke(B, 34, 0));
-    await rec.shot(250);
-    await joint(page, 'belt', spoke(A, 68, 90), spoke(C, 34, 90));
+    await joint(page, 'gear', rimAt(A, 68, 180), rimAt(B, 34, 0));
+    await joint(page, 'belt', rimAt(A, 68, 90), rimAt(C, 34, 90));
     await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
-    await rec.shot(500);
-    await drive(page, mid(A, spoke(A, 64, 30)), /Pin to ground/, 0, 360, 180);
+    await drive(page, rimAt(A, 68, 270), /Pin to ground/, 0, 360, 180);
     await play(page, rec, 180, 'loop');
   });
 
@@ -442,27 +444,20 @@ test.describe('recordings', () => {
     const blk = P(150, 158);
     const top = P(150 + 2 * r, 62);
     const hand = P(150 + 3 * r, 212);
-    await rec.shot(500);
     await straight(page, P(40, 22), P(420, 22)); // the beam
     await pen(page, wobble([top[0], P(0, 22)[1]], [top[0], top[1] - r], 0.6)); // the pulley's hanger
     // The beam's pulley is part of the ground: drawn with the Circle tool (pen rings are pulleys
     // only on parts).
     await tool(page, 'circle');
     await gesture(page, [top, [top[0] + r, top[1]]], { kind: 'pen', id: 3, alt: true });
-    await rec.shot(250);
     await pen(page, circlePts(blk, r));
-    await pen(page, wobble(blk, P(150, 222), 0.8)); // the hook
+    await pen(page, wobble([blk[0], blk[1] + r], P(150, 222), 0.8)); // the hook
     await pen(page, [P(128, 222), P(172, 222), P(176, 262), P(124, 262), P(128, 222)]); // the load
-    await rec.shot(250);
     await pen(page, wobble([hand[0] - 26, hand[1]], [hand[0] + 26, hand[1]], 0.8)); // the handle
     await straight(page, P(330, 150), P(330, 280)); // the handle's guide
-    await rec.shot(300);
-    await part(page, P(150, 158 + r), P(150, 205), P(150, 262));
-    await rec.shot(200);
+    await part(page, P(150 - r, 158), P(150, 205), P(150, 262));
     await part(page, [hand[0] + 14, hand[1]]);
-    await rec.shot(200);
     await joint(page, 'slider', [hand[0] + 20, hand[1]], P(330, 260));
-    await rec.shot(220);
     await joint(
       page,
       'rope',
@@ -473,7 +468,6 @@ test.describe('recordings', () => {
     );
     await page.getByTestId('rope-guide').click();
     await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
-    await rec.shot(500);
     const mmPerPx = await pxScale(page, 380);
     await drive(page, [hand[0] + 14, hand[1]], /Slides on/, null, (f) => +(f + 44 * mmPerPx).toFixed(2), 60);
     await play(page, rec, 60, 'pingpong');
@@ -485,32 +479,17 @@ test.describe('recordings', () => {
     const O = P(250, 118);
     const r = 44;
     const y = 118 + r;
-    await rec.shot(500);
-    await pen(page, circlePts(O, r));
-    await pen(page, wobble(O, [O[0] + r - 4, O[1] - 6], 0.6)); // a spoke
-    await pen(page, wobble([O[0] - 18, O[1] + 10], [O[0] - r * 0.9, O[1] - r * 0.25], 0.6)); // and another
-    await rec.shot(250);
+    const pinion = await wheel(page, O, r, 3);
     await pen(page, wobble(P(60, y), P(440, y), 0.8)); // the rack's pitch line
     await pen(page, wobble(P(60, y + 22), P(440, y + 22), 0.8)); // its back
-    await rec.shot(250);
     await straight(page, P(30, y + 40), P(500, y + 40)); // the guide
-    await rec.shot(300);
-    await part(
-      page,
-      [O[0], O[1] + r],
-      mid(O, [O[0] + r - 4, O[1] - 6]),
-      mid([O[0] - 18, O[1] + 10], [O[0] - r * 0.9, O[1] - r * 0.25]),
-    );
-    await rec.shot(200);
+    await part(page, ...pinion);
     await part(page, P(380, y), P(380, y + 22));
-    await rec.shot(200);
     await joint(page, 'pin', O);
     await joint(page, 'slider', P(120, y + 22), P(470, y + 40));
-    await rec.shot(220);
-    await joint(page, 'rack', [O[0] - r, O[1]], P(400, y));
+    await joint(page, 'rack', rimAt(O, r, 180), P(400, y));
     await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
-    await rec.shot(500);
-    await drive(page, mid(O, [O[0] + r - 4, O[1] - 6]), /Pin to ground/, -110, 110, 80);
+    await drive(page, rimAt(O, r, 90), /Pin to ground/, -110, 110, 80);
     await play(page, rec, 80, 'pingpong');
   });
 });
