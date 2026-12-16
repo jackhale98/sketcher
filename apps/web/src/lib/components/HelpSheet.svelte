@@ -88,7 +88,7 @@
 <dialog
   bind:this={dialog}
   class="ui-dialog"
-  {onclose}
+  onclose={() => !dialog.open && onclose()}
   onclick={(e) => e.target === dialog && onclose()}
   aria-labelledby="help-title"
   data-testid="help"

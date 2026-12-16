@@ -1763,6 +1763,8 @@ export class Editor {
     this.images = images;
     this.resetTo({ ...doc, underlays });
     this.scheduleSave();
+    // Saved at once, so it is in the sketch list straight away.
+    await this.flush();
     // A file from elsewhere may have been drawn anywhere on its sheet: show all of it.
     this.fit();
     return true;

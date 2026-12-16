@@ -46,7 +46,7 @@
 <dialog
   bind:this={dialog}
   class="ui-dialog"
-  {onclose}
+  onclose={() => !dialog.open && onclose()}
   onclick={(e) => e.target === dialog && onclose()}
   aria-labelledby="settings-title"
   data-testid="settings"

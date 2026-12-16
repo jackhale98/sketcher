@@ -163,7 +163,7 @@
 <dialog
   bind:this={dialog}
   class="ui-dialog library"
-  {onclose}
+  onclose={() => !dialog.open && onclose()}
   aria-labelledby="sketches-title"
   data-testid="sketches"
 >
