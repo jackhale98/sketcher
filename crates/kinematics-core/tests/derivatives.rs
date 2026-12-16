@@ -268,14 +268,24 @@ proptest! {
     fn gamma_matches_finite_differences(q in coords(), qd in prop::collection::vec(-2.0f64..2.0, N_COORDS)) {
         let m = CompiledModel::compile(&kitchen_sink(Pose2 { x: 0.01, y: 0.02, theta: 0.3 })).unwrap();
         let (rows, n) = (m.n_rows(), m.n_coords());
+        // Central differences at h and h/2, combined (Richardson) to cancel the h² error: on a
+        // tightly curving path with a fast q' that error alone can reach the tolerance (seen in CI
+        // 2026-12-16, row 16: the plain difference was 1e-5 off and converged on the analytic
+        // value as h², so the reference was wrong, not γ).
+        let central = |h: f64| {
+            let qp: Vec<f64> = q.iter().zip(&qd).map(|(a, b)| a + h * b).collect();
+            let qm: Vec<f64> = q.iter().zip(&qd).map(|(a, b)| a - h * b).collect();
+            let jp = mat_vec(&eval_jacobian(&m, &qp), rows, n, &qd);
+            let jm = mat_vec(&eval_jacobian(&m, &qm), rows, n, &qd);
+            jp.iter().zip(&jm).map(|(p, q)| (p - q) / (2.0 * h)).collect::<Vec<f64>>()
+        };
+        // Small steps, so that a difference rarely straddles a join where the path's curvature
+        // (and so γ) jumps.
         let h = 1e-6;
-        let qp: Vec<f64> = q.iter().zip(&qd).map(|(a, b)| a + h * b).collect();
-        let qm: Vec<f64> = q.iter().zip(&qd).map(|(a, b)| a - h * b).collect();
-        let jp = mat_vec(&eval_jacobian(&m, &qp), rows, n, &qd);
-        let jm = mat_vec(&eval_jacobian(&m, &qm), rows, n, &qd);
+        let (f1, f2) = (central(h), central(h / 2.0));
         let g = eval_gamma(&m, &q, &qd);
         for r in 0..rows {
-            let f = (jp[r] - jm[r]) / (2.0 * h);
+            let f = (4.0 * f2[r] - f1[r]) / 3.0;
             prop_assert!((g[r] - f).abs() <= 1e-6 * (1.0 + g[r].abs()), "row {r}: analytic {} vs fd {f}", g[r]);
         }
     }
@@ -446,4 +456,41 @@ fn rate_functions_check_lengths() {
     let o = SolveOptions::default();
     assert!(velocities(&m, &[0.0; 18], &[0.0; 2], &o).is_err());
     assert!(accelerations(&m, &[0.0; 18], &[0.0; 17], &[0.0; 3], &o).is_err());
+}
+
+/// The case CI drew on 2026-12-16 (a fast q' along the tightly curving test path): γ against a
+/// Richardson-extrapolated difference.
+#[test]
+fn gamma_on_a_tight_path_at_speed() {
+    let m = CompiledModel::compile(&kitchen_sink(Pose2 {
+        x: 0.01,
+        y: 0.02,
+        theta: 0.3,
+    }))
+    .unwrap();
+    let (rows, n) = (m.n_rows(), m.n_coords());
+    let mut q = vec![0.0; n];
+    let mut qd = vec![0.0; n];
+    q[3 * N_BODIES] = 0.11817120440116065;
+    qd[3 * N_BODIES] = -1.9209391320278855;
+    let central = |h: f64| {
+        let qp: Vec<f64> = q.iter().zip(&qd).map(|(a, b)| a + h * b).collect();
+        let qm: Vec<f64> = q.iter().zip(&qd).map(|(a, b)| a - h * b).collect();
+        let jp = mat_vec(&eval_jacobian(&m, &qp), rows, n, &qd);
+        let jm = mat_vec(&eval_jacobian(&m, &qm), rows, n, &qd);
+        jp.iter()
+            .zip(&jm)
+            .map(|(p, q)| (p - q) / (2.0 * h))
+            .collect::<Vec<f64>>()
+    };
+    let (f1, f2) = (central(1e-6), central(5e-7));
+    let g = eval_gamma(&m, &q, &qd);
+    for r in 0..rows {
+        let f = (4.0 * f2[r] - f1[r]) / 3.0;
+        assert!(
+            (g[r] - f).abs() <= 1e-6 * (1.0 + g[r].abs()),
+            "row {r}: analytic {} vs fd {f}",
+            g[r]
+        );
+    }
 }
