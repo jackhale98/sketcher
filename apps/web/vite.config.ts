@@ -60,7 +60,7 @@ export default defineConfig({
       },
       workbox: {
         cacheId: `mechsketch-${version}`,
-        globPatterns: ['**/*.{js,css,html,wasm,svg,png,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,wasm,svg,png,webmanifest}', 'samples/*.mechsketch.json'],
         globIgnores: ['spikes/**', 'about/**'],
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/\/ink-test\//, /\/spikes\//, /\/about\//],

@@ -1,15 +1,18 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { details, gesture, savedDoc, tool, jointMode, moreItem } from './helpers';
+import { SAMPLES, sampleFile } from '../src/lib/samples';
 
 /**
- * Recordings for the landing page (public/about). Not a test: run with LANDING_SHOTS=1 on the
- * desktop project. Each mechanism is drawn in the app with the pen and the Line tool, made into
+ * Recordings for the landing page (public/about), and the app's sample projects. Not a test: run
+ * with LANDING_SHOTS=1 (frames) and/or SAMPLES=1 (each finished sketch saved to
+ * public/samples/, src/lib/samples.ts) on the desktop project. Each mechanism is drawn in the app with the pen and the Line tool, made into
  * parts, joined with the Joint tool and driven; the frames are the app's own canvas. Nothing is
  * staged or redrawn. `python3 scripts/landing_animations.py` turns the frames into looping videos
  * (H.264 MP4 and VP9 WebM, 30 frames a second) and still posters.
  */
-test.skip(!process.env.LANDING_SHOTS, 'landing page recordings only');
+test.skip(!process.env.LANDING_SHOTS && !process.env.SAMPLES, 'landing page recordings and samples only');
+const FRAMES = !!process.env.LANDING_SHOTS;
 test.use({ viewport: { width: 940, height: 720 }, deviceScaleFactor: 1.5 });
 test.setTimeout(240_000);
 
@@ -45,6 +48,7 @@ class Recorder {
   }
   /** A frame: shown for `holdMs` (drawing steps), or one video frame when 0 (motion). */
   async shot(holdMs = 0) {
+    if (!FRAMES) return;
     await this.page.waitForTimeout(holdMs ? 120 : 60);
     const name = `${this.dir}/f${String(this.n++).padStart(3, '0')}${holdMs ? `-h${holdMs}` : ''}.png`;
     const c = (await this.page.getByTestId('sketch-canvas').boundingBox())!;
@@ -131,6 +135,16 @@ async function drive(
  * out); a motion over part of a range plays out and back, so the video never jumps.
  */
 async function play(page: Page, rec: Recorder, steps: number, cycle: 'loop' | 'pingpong') {
+  if (process.env.SAMPLES) {
+    // The finished sketch, as the app saved it: a sample project (a bare document is a project file).
+    const doc = await savedDoc(page);
+    expect(doc).not.toBeNull();
+    const file = sampleFile(doc!.title);
+    mkdirSync('public/samples', { recursive: true });
+    writeFileSync(`public/samples/${file}.mechsketch.json`, `${JSON.stringify(doc, null, 2)}\n`);
+    expect(SAMPLES.map((x) => x.file)).toContain(file);
+  }
+  if (!FRAMES) return;
   // The motion panel is not part of the drawing: hidden while the canvas is recorded.
   await page.addStyleTag({ content: '[data-testid="study-panel"] { opacity: 0; }' });
   // Nothing selected and no pointer over the drawing: only the mechanism and its traces show.

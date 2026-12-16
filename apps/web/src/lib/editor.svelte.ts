@@ -22,6 +22,7 @@ import {
   evaluateStudyWithSolver,
   isSuperseded,
   fitBox,
+  pxPerMetre,
   History,
   InputRouter,
   makePartCommand,
@@ -136,6 +137,7 @@ import { requestPersistence, Store, TRASH_DAYS, type DocSummary, type TrashSumma
 import { startSolver } from './solver/index.ts';
 import { download, fileName } from './download.ts';
 import { nativeFiles, saveNative } from './native-files.ts';
+import { sampleUrl, type Sample } from './samples.ts';
 import { build } from './version.ts';
 import { MechanismSession } from './mechanism-session.svelte.ts';
 import { einkDetected as detectEink, einkOn, type EinkPref } from './eink.ts';
@@ -154,6 +156,8 @@ export interface Prefs {
   eink: EinkPref;
   /** E Ink: flash the screen clean when a sketch opens and when a full sheet closes. */
   einkClean: boolean;
+  /** The first-run welcome has been seen (M8). */
+  welcomed: boolean;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -165,6 +169,7 @@ export const DEFAULT_PREFS: Prefs = {
   nativeInk: 'firmware',
   eink: 'auto',
   einkClean: true,
+  welcomed: false,
 };
 
 export const TOOL_HINTS: Record<ToolName, string> = {
@@ -248,6 +253,8 @@ export class Editor {
   /** Readouts follow the pointer, or (E Ink, or by choice) show when a stroke ends (plan §13.1). */
   readonly readoutLive = $derived(this.prefs.readoutTiming === 'live' && !this.eink);
   ready = $state(false);
+  /** A new install: nothing saved yet and the welcome not seen (M8). */
+  firstRun = $state(false);
   /** Ids hidden while a tool runs (eraser preview). */
   hidden = $state.raw<ReadonlySet<string>>(EMPTY);
   /** Part being dragged, and image being dragged (not yet committed). */
@@ -371,6 +378,7 @@ export class Editor {
           this.autosave.schedule(this.docForSave());
         }
       } else {
+        this.firstRun = !this.prefs.welcomed;
         this.autosave.schedule(this.docForSave());
       }
     } catch (e) {
@@ -409,7 +417,8 @@ export class Editor {
     this.setView({ ...this.view, zoom: 1 });
   }
 
-  fit(): void {
+  /** Show the whole drawing; `bottomPx` and `leftPx` of the canvas are covered (a panel) and left out. */
+  fit(bottomPx = 0, leftPx = 0): void {
     let box = EMPTY_BOX;
     for (const e of entities(this.doc)) box = unionBox(box, entityBox(worldEntity(this.doc, e)));
     if (!(box.minX <= box.maxX)) {
@@ -417,12 +426,21 @@ export class Editor {
       return;
     }
     const pad = 0.05 * Math.max(box.maxX - box.minX, box.maxY - box.minY, 1e-6);
+    const inset = Math.min(Math.max(bottomPx, 0), this.view.height * 0.7);
+    const left = Math.min(Math.max(leftPx, 0), this.view.width * 0.7);
     const v = fitBox(
-      this.view,
+      { ...this.view, height: this.view.height - inset, width: this.view.width - left },
       { minX: box.minX - pad, minY: box.minY - pad, maxX: box.maxX + pad, maxY: box.maxY + pad },
       32,
     );
-    this.setView({ ...v, zoom: Math.min(v.zoom, 8) });
+    const fitted = { ...v, height: this.view.height, width: this.view.width, zoom: Math.min(v.zoom, 8) };
+    // The free area's middle is off the canvas's by half of each inset: move the centre to match.
+    const k = pxPerMetre(fitted);
+    this.setView({
+      ...fitted,
+      centerX: fitted.centerX - left / 2 / k,
+      centerY: fitted.centerY - inset / 2 / k,
+    });
   }
 
   get zoomPercent(): number {
@@ -1710,8 +1728,11 @@ export class Editor {
     return this.importProjectText(await file.text());
   }
 
-  /** Open a project file's text (the Supernote app reads it from the device's folders). */
-  async importProjectText(text: string): Promise<boolean> {
+  /**
+   * Open a project file's text (the Supernote app reads it from the device's folders). `fresh`:
+   * always a new sketch under the file's own title (samples).
+   */
+  async importProjectText(text: string, opts: { fresh?: boolean } = {}): Promise<boolean> {
     const r = readProjectFile(text);
     if (!r.ok) {
       this.notice = r.message;
@@ -1719,8 +1740,9 @@ export class Editor {
     }
     await this.flush();
     let doc = r.doc;
-    const exists = (await this.listDocuments()).some((d) => d.id === doc.id);
-    if (exists) doc = { ...doc, id: ulid(), title: `${doc.title} (copy)` };
+    if (opts.fresh) doc = { ...doc, id: ulid() };
+    else if ((await this.listDocuments()).some((d) => d.id === doc.id))
+      doc = { ...doc, id: ulid(), title: `${doc.title} (copy)` };
     const images = new Map(this.images);
     const underlays = [];
     for (const u of doc.underlays) {
@@ -1741,6 +1763,33 @@ export class Editor {
     this.images = images;
     this.resetTo({ ...doc, underlays });
     this.scheduleSave();
+    // A file from elsewhere may have been drawn anywhere on its sheet: show all of it.
+    this.fit();
+    return true;
+  }
+
+  /** A sample project (M8): a new sketch of its own, its motion open and ready to step. */
+  async openSample(s: Sample): Promise<boolean> {
+    let text: string;
+    try {
+      const res = await fetch(sampleUrl(s));
+      if (!res.ok) throw new Error(String(res.status));
+      text = await res.text();
+    } catch {
+      this.notice = `The sample ${s.title} could not be loaded. It is saved for offline use after the app's first full load.`;
+      return false;
+    }
+    if (!(await this.importProjectText(text, { fresh: true }))) return false;
+    const first = this.doc.studies.find((x) => x.kind === 'motion') ?? this.doc.studies[0];
+    if (first) {
+      this.openStudy(first.id);
+      // The motion panel covers part of the drawing: fit beside it where there is room (a wide
+      // screen; the panel is 420 px at the left), else above it (most of a phone's height).
+      const { width: w, height: h } = this.view;
+      if (w < 720) this.fit(h * 0.62);
+      else if (w - 440 >= h * 0.8) this.fit(0, 440);
+      else this.fit(h * 0.45);
+    }
     return true;
   }
 

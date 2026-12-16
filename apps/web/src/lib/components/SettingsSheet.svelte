@@ -380,6 +380,9 @@
             Reload to update
           </button>{/if}
       </div>
+      <a class="ui-row link" href="#welcome" data-testid="open-welcome">
+        <span class="ui-grow">Welcome and tips</span><Icon name="right" size={16} />
+      </a>
       <a class="ui-row link" href="{base}about/">
         <span class="ui-grow">About this app</span><Icon name="right" size={16} />
       </a>

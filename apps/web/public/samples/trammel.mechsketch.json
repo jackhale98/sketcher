@@ -1,0 +1,206 @@
+{
+  "schemaVersion": 1,
+  "id": "01MA068CPPRJEP6BT6BX8FWR6F",
+  "title": "Trammel",
+  "createdAt": "2026-12-16T19:46:19.990Z",
+  "modifiedAt": "2026-12-16T19:46:22.860Z",
+  "units": {
+    "length": "mm",
+    "lengthPrecision": 1,
+    "angle": "deg",
+    "anglePrecision": 1
+  },
+  "scale": {
+    "status": "declared",
+    "nominalMetresPerCssPx": 0.0002645833333333333
+  },
+  "sketch": {
+    "strokes": [
+      {
+        "id": "01MA068D6HFP01M2NXH84GJ8A6",
+        "sampleLayout": "x,y,t,p",
+        "samples": [
+          0.014694487937537498, -0.012330139408726681, 0, -1, 0.01288736721422129, -0.010753488498037755,
+          0.5999999999912689, -1, 0.010943258712022425, -0.009340093264973828, 0.6999999999970896, -1,
+          0.00924964053672453, -0.007628175284915578, 0.6999999999970896, -1, 0.007379409197597692,
+          -0.0061267366773498505, 0.6999999999970896, -1, 0.005361877032392964, -0.004800844358454515,
+          0.6999999999970896, -1, 0.0038515558174271602, -0.002870481567408878, 0.8000000000029104, -1,
+          0.0017603341908843106, -0.0016324089287995946, 0.8000000000029104, -1, -0.00008868835369466033,
+          -0.00010569466413690165, 0.8000000000029104, -1, -0.0016444231750662175, 0.0017705462983220732,
+          0.8000000000029104, -1, -0.0038331768546558675, 0.002892384762319747, 0.8999999999941792, -1,
+          -0.005482182896414348, 0.004657469412796919, 1, -1, -0.007257140145465274, 0.006272451259491746, 1,
+          -1, -0.00929726790985358, 0.007571415191883202, 1, -1, -0.010965714137204152, 0.009313331931340263,
+          1.0999999999912689, -1, -0.012855388080182412, 0.010791599745916702, 1.0999999999912689, -1,
+          -0.014694487937537498, 0.012330139408726681, 1.0999999999912689, -1
+        ],
+        "style": {
+          "color": "#34312c",
+          "width": 0.0005291666666666666
+        },
+        "pointerType": "pen",
+        "ownerBodyId": "01MA068DC0B1WXSX94BFHVT8BE"
+      }
+    ],
+    "primitives": [
+      {
+        "kind": "segment",
+        "id": "01MA068D1S4CMCXEEKNBE90ANN",
+        "start": {
+          "x": 0.06614583333333332,
+          "y": 0.06508749999999999
+        },
+        "end": {
+          "x": 0.17197916666666663,
+          "y": 0.06508749999999999
+        }
+      },
+      {
+        "kind": "segment",
+        "id": "01MA068D4BR6C8Q9YVJ008WKMF",
+        "start": {
+          "x": 0.11906249999999999,
+          "y": 0.11006666666666665
+        },
+        "end": {
+          "x": 0.11906249999999999,
+          "y": 0.02275416666666666
+        }
+      }
+    ]
+  },
+  "model": {
+    "groundBodyId": "01MA068CPPRJEP6BT6BX8FWR6E",
+    "bodies": [
+      {
+        "id": "01MA068CPPRJEP6BT6BX8FWR6E",
+        "name": "Ground",
+        "pose": {
+          "x": 0.08227094726562499,
+          "y": 0.049741666666666656,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01MA068DKTNAQH6NW78MKBF0WN",
+            "name": "Slot start",
+            "x": -0.01612511393229167,
+            "y": 0.015345833333333336
+          },
+          {
+            "id": "01MA068DKTNAQH6NW78MKBF0WP",
+            "name": "Slot end",
+            "x": 0.08970821940104164,
+            "y": 0.015345833333333336
+          },
+          {
+            "id": "01MA068DR82D1FP4NBM5BPRMRQ",
+            "name": "Slot start",
+            "x": 0.036791552734374997,
+            "y": 0.06032499999999999
+          },
+          {
+            "id": "01MA068DR82D1FP4NBM5BPRMRR",
+            "name": "Slot end",
+            "x": 0.036791552734374997,
+            "y": -0.026987499999999998
+          }
+        ]
+      },
+      {
+        "id": "01MA068DC0B1WXSX94BFHVT8BE",
+        "name": "Part 1",
+        "pose": {
+          "x": 0.12463627128665214,
+          "y": 0.07741763940872667,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01MA068DKTNAQH6NW78MKBF0WQ",
+            "name": "Pin",
+            "x": 0.014694487937537498,
+            "y": -0.012330139408726681
+          },
+          {
+            "id": "01MA068DR82D1FP4NBM5BPRMRS",
+            "name": "Pin",
+            "x": -0.005573771286652152,
+            "y": 0.004676949430896332
+          },
+          {
+            "id": "01MA068DVSK65WBSTFE5G9B3FE",
+            "x": -0.014694487937537498,
+            "y": 0.012330139408726681
+          }
+        ]
+      }
+    ],
+    "joints": [
+      {
+        "kind": "pinInSlot",
+        "id": "01MA068DKTNAQH6NW78MKBF0WR",
+        "bodyA": "01MA068CPPRJEP6BT6BX8FWR6E",
+        "bodyB": "01MA068DC0B1WXSX94BFHVT8BE",
+        "purpose": "mechanism",
+        "slotStart": "01MA068DKTNAQH6NW78MKBF0WN",
+        "slotEnd": "01MA068DKTNAQH6NW78MKBF0WP",
+        "pin": "01MA068DKTNAQH6NW78MKBF0WQ"
+      },
+      {
+        "kind": "pinInSlot",
+        "id": "01MA068DR82D1FP4NBM5BPRMRT",
+        "bodyA": "01MA068CPPRJEP6BT6BX8FWR6E",
+        "bodyB": "01MA068DC0B1WXSX94BFHVT8BE",
+        "purpose": "mechanism",
+        "slotStart": "01MA068DR82D1FP4NBM5BPRMRQ",
+        "slotEnd": "01MA068DR82D1FP4NBM5BPRMRR",
+        "pin": "01MA068DR82D1FP4NBM5BPRMRS"
+      }
+    ],
+    "drivers": [
+      {
+        "id": "01MA068FAF2ECC9STVDH0HCCEP",
+        "jointId": "01MA068DKTNAQH6NW78MKBF0WR",
+        "coordinate": "displacement",
+        "law": {
+          "kind": "linear",
+          "start": 0.0732,
+          "end": 0.03351
+        },
+        "purpose": "mechanism"
+      }
+    ]
+  },
+  "measurements": [
+    {
+      "kind": "position",
+      "id": "01MA068DVSK65WBSTFE5G9B3FF",
+      "name": "Point 1",
+      "point": {
+        "kind": "bodyPoint",
+        "bodyId": "01MA068DC0B1WXSX94BFHVT8BE",
+        "pointId": "01MA068DVSK65WBSTFE5G9B3FE"
+      }
+    }
+  ],
+  "studies": [
+    {
+      "id": "01MA068FAF2ECC9STVDH0HCCEQ",
+      "name": "Motion 1",
+      "kind": "motion",
+      "driverIds": ["01MA068FAF2ECC9STVDH0HCCEP"],
+      "range": [0, 1],
+      "steps": 75,
+      "measurementIds": ["01MA068DVSK65WBSTFE5G9B3FF"],
+      "onInvalid": "continue"
+    }
+  ],
+  "underlays": [],
+  "view": {
+    "center": {
+      "x": 0.08227094726562499,
+      "y": 0.049741666666666656
+    },
+    "zoom": 1
+  }
+}

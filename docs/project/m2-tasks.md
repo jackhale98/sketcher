@@ -15,4 +15,4 @@ Status as of 2026-12-14. ✅ done · 👤 needs the owner.
 | 9   | Probe table, plot, step mode | Now/min/max per measurement; plot with gaps for invalid samples and target band; slider, ◀ ▶, tap the plot; minimum clearance + Go to it | ✅ E2E           |
 | 10  | Calibration with parts       | Calibration scales owned geometry, part poses, reference points, joint limits, displacement drivers, uncalibrated underlays              | ✅ unit          |
 | 11  | Save/reload preserves all    | Parts, measurements, targets, sweeps and images (blob) survive reload                                                                    | ✅ E2E           |
-| 12  | 👤 G2: a real fit check      | Owner uses it on a real part                                                                                                             | 👤               |
+| 12  | 👤 G2: a real fit check      | Owner uses it on a real part                                                                                                             | Done, 2026-12-16 |

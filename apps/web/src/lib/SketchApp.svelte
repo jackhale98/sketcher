@@ -14,6 +14,7 @@
   import SketchCanvas from './components/SketchCanvas.svelte';
   import StatusChips from './components/StatusChips.svelte';
   import SketchesSheet from './components/SketchesSheet.svelte';
+  import WelcomeSheet from './components/WelcomeSheet.svelte';
   import ZoomControls from './components/ZoomControls.svelte';
   import ToolRail from './components/ToolRail.svelte';
   import { Editor } from './editor.svelte.ts';
@@ -24,6 +25,33 @@
   const editor = new Editor();
   let settingsOpen = $state(false);
   let sketchesOpen = $state(false);
+  let welcomeOpen = $state(false);
+  /** The sketch list opened from the welcome's "All samples": scrolled to them. */
+  let sketchesToSamples = $state(false);
+  // The welcome (M8): on a new install (not under browser automation, which every end-to-end
+  // test is), and whenever the address ends in #welcome (Settings → Welcome and tips).
+  $effect(() => {
+    if (editor.ready && editor.firstRun && !navigator.webdriver) welcomeOpen = true;
+  });
+  $effect(() => {
+    const check = () => {
+      if (location.hash !== '#welcome') return;
+      history.replaceState(null, '', location.pathname + location.search);
+      settingsOpen = false;
+      welcomeOpen = true;
+    };
+    check();
+    window.addEventListener('hashchange', check);
+    return () => window.removeEventListener('hashchange', check);
+  });
+  function closeWelcome() {
+    welcomeOpen = false;
+    editor.firstRun = false;
+    if (!editor.prefs.welcomed) {
+      editor.prefs.welcomed = true;
+      editor.savePrefs();
+    }
+  }
   let sweepFor = $state<string | null>(null);
   let sweepPreset = $state.raw<{ path: PathRef } | null>(null);
 
@@ -327,7 +355,25 @@
   }}
 />
 <SettingsSheet {editor} open={settingsOpen} onclose={() => closeSheet('settings')} />
-<SketchesSheet {editor} open={sketchesOpen} onclose={() => closeSheet('sketches')} />
+<SketchesSheet
+  {editor}
+  open={sketchesOpen}
+  toSamples={sketchesToSamples}
+  onclose={() => {
+    sketchesToSamples = false;
+    closeSheet('sketches');
+  }}
+/>
+<WelcomeSheet
+  {editor}
+  open={welcomeOpen}
+  onclose={closeWelcome}
+  onsamples={() => {
+    closeWelcome();
+    sketchesToSamples = true;
+    sketchesOpen = true;
+  }}
+/>
 
 <style>
   .shell {

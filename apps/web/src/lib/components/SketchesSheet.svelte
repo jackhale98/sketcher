@@ -1,11 +1,18 @@
 <script lang="ts">
-  import { DECLARED_SCALES, type Thumbnail } from '@mechsketch/app-core';
+  import { DECLARED_SCALES, sketchThumbnail, type Thumbnail } from '@mechsketch/app-core';
+  import type { ProjectDocument } from '@mechsketch/schema';
+  import { SAMPLES, sampleUrl, type Sample } from '../samples.ts';
   import type { Editor } from '../editor.svelte.ts';
   import { TRASH_DAYS, type DocSummary, type TrashSummary } from '../persist/db.ts';
   import Icon from './Icon.svelte';
   import { listNative, nativeFiles, readNative, type NativeFile } from '../native-files.ts';
 
-  let { editor, open, onclose }: { editor: Editor; open: boolean; onclose: () => void } = $props();
+  let {
+    editor,
+    open,
+    onclose,
+    toSamples = false,
+  }: { editor: Editor; open: boolean; onclose: () => void; toSamples?: boolean } = $props();
 
   let dialog: HTMLDialogElement;
   let docs = $state<DocSummary[]>([]);
@@ -66,6 +73,27 @@
     el.select();
   }
 
+  // Samples (M8): their drawings as thumbnails, read once (they are precached).
+  let sampleThumbs = $state<Record<string, Thumbnail | null>>({});
+  let samplesRead = false;
+  async function readSamples() {
+    if (samplesRead) return;
+    samplesRead = true;
+    const t: Record<string, Thumbnail | null> = {};
+    for (const x of SAMPLES) {
+      try {
+        const doc = (await (await fetch(sampleUrl(x))).json()) as ProjectDocument;
+        t[x.file] = sketchThumbnail(doc);
+      } catch {
+        t[x.file] = null;
+      }
+      sampleThumbs = { ...t };
+    }
+  }
+  async function openSample(x: Sample) {
+    if (await editor.openSample(x)) onclose();
+  }
+
   async function refresh() {
     docs = await editor.listDocuments();
     trash = await editor.listTrash();
@@ -81,6 +109,11 @@
       menuFor = null;
       renaming = null;
       void refresh();
+      void readSamples();
+      if (toSamples)
+        queueMicrotask(() =>
+          dialog.querySelector('[data-testid="sample-list"]')?.scrollIntoView({ block: 'start' }),
+        );
     }
     if (!open && dialog.open) dialog.close();
   });
@@ -250,6 +283,26 @@
     {:else if query}
       <p class="empty">No sketch is called that.</p>
     {/if}
+
+    <div class="ui-label">Samples</div>
+    <ul class="cards" data-testid="sample-list">
+      {#each SAMPLES as x (x.file)}
+        <li class="card">
+          <button
+            class="open"
+            onclick={() => openSample(x)}
+            aria-label="Open the sample {x.title}"
+            data-testid="open-sample"
+          >
+            {@render thumbOf(sampleThumbs[x.file])}
+            <span class="meta">
+              <b>{x.title}</b>
+              <span class="about">{x.about}</span>
+            </span>
+          </button>
+        </li>
+      {/each}
+    </ul>
 
     {#if files}
       <div class="ui-group import">
@@ -455,6 +508,14 @@
   .meta span {
     font-size: 12px;
     color: var(--ink-3);
+  }
+  .meta .about {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    line-height: 1.35;
   }
   .title-edit {
     width: 100%;

@@ -1,6 +1,6 @@
 # Milestone 2 report
 
-**Date:** 2026-12-14 · **Status:** built; waiting for Gate G2 (owner's real fit check).
+**Date:** 2026-12-14 · **Status:** done. Gate G2 accepted by the owner on 2026-12-16.
 
 ## Exit criteria and evidence
 
@@ -9,7 +9,7 @@
 | E2E draw → calibrate → pin → group → move → sweep → min. clear. | `e2e/m2.spec.ts` at phone, tablet and desktop sizes. Every value is worked out by hand in the test: 15.0 mm before the move, 25.0 mm ✓ after moving 10 mm, sweep minimum 25.0 mm at 0, maximum 40.3 mm | ✅   |
 | Clearance matches analytic fixture                              | `clearance.test.ts`: circle–circle and circle–segment closed forms within 0.01 mm; brute-force equivalence on random sets; overlap; stroke tolerance. `study.test.ts`: slide sweep 15 mm − travel      | ✅   |
 | Save/reload preserves everything                                | E2E reads the stored document before and after reload: parts, measurement with target, sweep; images: blob present after reload and underlay still calibrated                                          | ✅   |
-| 👤 G2: owner uses it for a real fit check                       | —                                                                                                                                                                                                      | 👤   |
+| 👤 G2: owner uses it for a real fit check                       | Owner, 2026-12-16: "G2 looks good"                                                                                                                                                                     | ✅   |
 
 ## Tests
 
