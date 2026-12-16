@@ -33,6 +33,13 @@ The status line under it shows the mode, whether the firmware pen is on (or the 
 - Direct `/dev/ebc` region updates (fasteink, MIT) also work but depend on per-device buffer
   layouts and firmware-specific planes. Not tried here.
 
+## Icon
+
+`res/` holds the launcher icon: the PWA's icon (`apps/web/public/icons/icon.svg`) at each
+density, and the maskable icon as an adaptive icon. Made with
+`rsvg-convert -w N icon.svg` and `convert icon-maskable-512.png -resize N`; the build stops if
+the app has no icon.
+
 ## Build
 
 CI builds it (`.github/workflows/supernote-spike.yml`) whenever this folder changes and

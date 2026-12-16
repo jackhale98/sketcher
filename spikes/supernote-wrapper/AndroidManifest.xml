@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="Sketcher (Supernote spike)"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:hardwareAccelerated="true"
         android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">

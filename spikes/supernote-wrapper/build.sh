@@ -10,7 +10,9 @@ VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
 OUT=build
 rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/dex"
 
-"$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml \
+# The launcher icon (res/: the PWA's icons at each density, made from apps/web/public/icons).
+"$BT/aapt2" compile --dir res -o "$OUT/res.zip"
+"$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -R "$OUT/res.zip" --auto-add-overlay \
   --min-sdk-version 30 --target-sdk-version 30 \
   --version-code "$VERSION_CODE" --version-name "spike-$VERSION_CODE" -o "$OUT/base.apk"
 javac -source 8 -target 8 -Xlint:-options -bootclasspath "$JAR" -d "$OUT/classes" $(find src -name '*.java')
@@ -21,6 +23,11 @@ if [ -z "$ACT" ] || [ ! -f "$OUT/classes/${ACT//.//}.class" ]; then
   exit 1
 fi
 echo "launcher activity: $ACT"
+# And it must carry the icon (a missing one falls back to Android's default robot).
+"$BT/aapt2" dump badging "$OUT/base.apk" | grep -q "^application: .*icon='res/mipmap" || {
+  echo "the app has no launcher icon" >&2
+  exit 1
+}
 "$BT/d8" --release --min-api 30 --lib "$JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 cp "$OUT/base.apk" "$OUT/unsigned.apk"
 (cd "$OUT/dex" && zip -q ../unsigned.apk classes.dex)
