@@ -95,3 +95,47 @@ test('samples open offline', async ({ page, context }) => {
   await expect(page.getByTestId('study-panel')).toBeVisible();
   await context.setOffline(false);
 });
+
+test('Help lists every tool, gesture and shortcut; ? opens it, and each tool key picks its tool', async ({
+  page,
+}, info) => {
+  await page.getByTestId('open-settings').click();
+  await page.getByTestId('open-help').click();
+  const h = page.getByTestId('help');
+  await expect(h).toBeVisible();
+  await expect(page.getByTestId('settings')).toBeHidden();
+  await expect(h.getByTestId('help-tools').locator('li')).toHaveCount(9);
+  await expect(h.getByTestId('help-touch').locator('li')).toHaveCount(5);
+  await expect(h.getByTestId('help-keys').locator('tr')).not.toHaveCount(0);
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-help.png` });
+  await h.getByRole('button', { name: 'Close' }).click();
+  await expect(h).toBeHidden();
+  await page.keyboard.press('Shift+Slash');
+  await expect(h).toBeVisible();
+  const keys = await h
+    .getByTestId('help-tools')
+    .locator('li')
+    .evaluateAll((lis) =>
+      lis.flatMap((li) => {
+        const name = li.querySelector('b')!.textContent!;
+        return [...li.querySelectorAll('kbd')].map((k, i) => [name.split(', ')[i] ?? name, k.textContent!]);
+      }),
+    );
+  await h.getByRole('button', { name: 'Close' }).click();
+  if (info.project.name !== 'desktop') return; // every tool is on the rail there
+  for (const [name, key] of keys) {
+    if (name === 'Origin') continue; // an action, not a tool on the rail
+    await page.keyboard.press(key!.toLowerCase());
+    await expect(
+      page.getByRole('button', { name: new RegExp(`^${name} \\(${key}\\)`) }).first(),
+      `${key} → ${name}`,
+    ).toHaveAttribute('aria-pressed', 'true');
+  }
+});
+
+test('the help link in the first-run welcome counts as having seen it', async ({ page }) => {
+  await page.goto('/#welcome');
+  await page.getByTestId('welcome').getByRole('link', { name: 'Help and shortcuts' }).click();
+  await expect(page.getByTestId('help')).toBeVisible();
+  await expect(page.getByTestId('welcome')).toBeHidden();
+});

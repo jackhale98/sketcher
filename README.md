@@ -52,4 +52,6 @@ docs/                    plan, ADRs, conventions, API, risks, performance
 
 ## License
 
-Pending ADR-012; to be chosen by the owner before the first public push.
+Copyright (C) 2026 the Mechanical Sketchbook authors.
+
+Free software under the GNU Affero General Public License, version 3 or (at your option) any later version ([LICENSE](LICENSE), ADR-012). Every copy and every modified version must stay open source, including one that is only run as a website: its users must be offered its source. The landing page's typeface, Source Serif 4, is under the SIL Open Font License. Third-party components and their licenses: [docs/architecture/dependencies.md](docs/architecture/dependencies.md).

@@ -11,7 +11,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 publish = false
-# License is pending ADR-012 (see docs/architecture/decisions/ADR-012-license-and-dependency-policy.md).
+license = "AGPL-3.0-or-later" # ADR-012
 
 [workspace.dependencies]
 nalgebra = { version = "0.35", default-features = false, features = ["std"] }

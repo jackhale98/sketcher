@@ -2,6 +2,7 @@
   "name": "@mechsketch/web",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "description": "Web/PWA shell (Svelte 5 + Vite).",
   "type": "module",
   "scripts": {

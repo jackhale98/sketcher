@@ -15,6 +15,7 @@
   import StatusChips from './components/StatusChips.svelte';
   import SketchesSheet from './components/SketchesSheet.svelte';
   import WelcomeSheet from './components/WelcomeSheet.svelte';
+  import HelpSheet from './components/HelpSheet.svelte';
   import ZoomControls from './components/ZoomControls.svelte';
   import ToolRail from './components/ToolRail.svelte';
   import { Editor } from './editor.svelte.ts';
@@ -26,6 +27,7 @@
   let settingsOpen = $state(false);
   let sketchesOpen = $state(false);
   let welcomeOpen = $state(false);
+  let helpOpen = $state(false);
   /** The sketch list opened from the welcome's "All samples": scrolled to them. */
   let sketchesToSamples = $state(false);
   // The welcome (M8): on a new install (not under browser automation, which every end-to-end
@@ -34,11 +36,15 @@
     if (editor.ready && editor.firstRun && !navigator.webdriver) welcomeOpen = true;
   });
   $effect(() => {
+    // #welcome and #help open those sheets (Settings links to both).
     const check = () => {
-      if (location.hash !== '#welcome') return;
+      if (location.hash !== '#welcome' && location.hash !== '#help') return;
+      const help = location.hash === '#help';
       history.replaceState(null, '', location.pathname + location.search);
       settingsOpen = false;
-      welcomeOpen = true;
+      if (help && welcomeOpen) closeWelcome(); // seen: the help link is in it
+      welcomeOpen = !help;
+      helpOpen = help;
     };
     check();
     window.addEventListener('hashchange', check);
@@ -181,6 +187,8 @@
       editor.zoomBy(1.25);
     } else if (e.key === '-') {
       editor.zoomBy(0.8);
+    } else if (e.key === '?') {
+      helpOpen = true;
     } else if (KEYS[k]) {
       editor.setTool(KEYS[k]);
     }
@@ -364,6 +372,7 @@
     closeSheet('sketches');
   }}
 />
+<HelpSheet open={helpOpen} onclose={() => (helpOpen = false)} />
 <WelcomeSheet
   {editor}
   open={welcomeOpen}

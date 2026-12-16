@@ -380,8 +380,21 @@
             Reload to update
           </button>{/if}
       </div>
+      <a class="ui-row link" href="#help" data-testid="open-help">
+        <span class="ui-grow">Help and shortcuts</span><Icon name="right" size={16} />
+      </a>
       <a class="ui-row link" href="#welcome" data-testid="open-welcome">
-        <span class="ui-grow">Welcome and tips</span><Icon name="right" size={16} />
+        <span class="ui-grow">Welcome and samples</span><Icon name="right" size={16} />
+      </a>
+      <a
+        class="ui-row link"
+        href="https://github.com/jackhale98/sketcher"
+        target="_blank"
+        rel="noopener"
+        data-testid="source-code"
+      >
+        <span class="ui-grow">Source code <span class="ui-value">· free software, AGPL-3.0</span></span>
+        <Icon name="right" size={16} />
       </a>
       <a class="ui-row link" href="{base}about/">
         <span class="ui-grow">About this app</span><Icon name="right" size={16} />

@@ -2,6 +2,7 @@
   "name": "@mechsketch/sketch",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "description": "DOM-free sketch processing: stroke sampling, ink outlines, simplification. Later: fitting and recognition (plan §10). MUST NOT import DOM, Canvas or Svelte.",
   "type": "module",
   "main": "src/index.ts",

@@ -105,6 +105,7 @@
     </div>
 
     <button class="primary start" onclick={onclose} data-testid="welcome-start">Start drawing</button>
+    <p class="note more">Every tool, gesture and shortcut: <a href="#help">Help and shortcuts</a>.</p>
   </div>
 </dialog>
 
@@ -166,6 +167,9 @@
   .plain .about {
     font-size: 12px;
     color: var(--ink-3);
+  }
+  .more {
+    text-align: center;
   }
   .start {
     width: 100%;
