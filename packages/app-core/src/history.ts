@@ -68,6 +68,25 @@ export class History {
     return { doc: r.doc, label: e.label, ...(r.viewHint ? { viewHint: r.viewHint } : {}) };
   }
 
+  /** Entries that can be undone. */
+  get depth(): number {
+    return this.undoStack.length;
+  }
+
+  /**
+   * Fold the last `n` entries into one, so a single action that ran as several commands (make
+   * parts, then join them) undoes in one step.
+   */
+  mergeLast(n: number, label: string): void {
+    if (n < 2 || n > this.undoStack.length) return;
+    const last = this.undoStack.splice(this.undoStack.length - n, n);
+    this.undoStack.push({
+      label,
+      forward: { type: 'batch', commands: last.map((e) => e.forward) },
+      inverse: { type: 'batch', commands: last.map((e) => e.inverse).reverse() },
+    });
+  }
+
   /** Replace the document without history (load, recovery, new document). */
   reset(doc: ProjectDocument): void {
     this.current = doc;

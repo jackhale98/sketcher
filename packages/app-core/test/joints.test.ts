@@ -278,13 +278,19 @@ describe('Joint tool', () => {
     expect(buildSolverModel(ctx.doc).issues).toEqual([]);
   });
 
-  it('a tap on loose ink only asks for a part', () => {
-    const d = docWith([], [seg(0, 0, 0.1, 0)]);
+  it('a tap on loose ink makes no joint, and offers to make that ink a part', () => {
+    const line = seg(0, 0, 0.1, 0);
+    const d = docWith([], [line]);
     const ctx = fakeCtx(d);
     const t = new JointTool('pin');
     t.up(ctx, at(0.05, 0), 'up');
     expect(ctx.commits).toHaveLength(0);
+    expect(t.prompt).toMatch(/isn’t a part yet/);
+    expect(t.looseHere?.ids).toEqual([line.id]);
+    // Away from any ink: the plain message, no offer.
+    t.up(ctx, at(0.05, 0.08), 'up');
     expect(t.prompt).toMatch(/Tap on a part/);
+    expect(t.looseHere).toBeNull();
   });
 });
 

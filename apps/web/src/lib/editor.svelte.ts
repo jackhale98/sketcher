@@ -40,6 +40,7 @@ import {
   motionRangeCommand,
   jointLimitsCommand,
   JointTool,
+  JOINT_MODES,
   groundPartCommand,
   newUnderlay,
   panBy,
@@ -564,6 +565,34 @@ export class Editor {
   /** Accept one suggestion as one undo step (a pin with its parts, a part, or a shape). */
   /** Rope mode: the last stop tapped is a circle, so the rope can end on it as a drum. */
   ropeDrumReady = $state(false);
+  /** A joint tap that landed on loose ink: offer to make it parts and join them. */
+  looseOffer = $state.raw<{ sample: WorldSample; ids: string[] } | null>(null);
+
+  /**
+   * Make each loose item under the failed joint tap its own part, then make the same tap again:
+   * one undo step ("Make parts and pin").
+   */
+  partsThenJoint(): void {
+    const o = this.looseOffer;
+    if (!o || !(this.tool instanceof JointTool)) return;
+    const depth = this.history.depth;
+    let made = 0;
+    for (const id of o.ids) {
+      const r = makePartCommand(this.doc, [id]);
+      if (r && this.execute(r.command, 'Make part')) made++;
+    }
+    if (!made) return;
+    const before = this.history.depth;
+    this.tool.up(this.ctx(), o.sample, 'up');
+    const joined = this.history.depth > before;
+    const mode = JOINT_MODES.find((m) => m.mode === this.jointMode)?.label.toLowerCase() ?? 'joint';
+    this.history.mergeLast(
+      this.history.depth - depth,
+      joined ? `Make part${made > 1 ? 's' : ''} and ${mode}` : `Make part${made > 1 ? 's' : ''}`,
+    );
+    this.undoLabel = this.history.undoLabel;
+    this.syncTool();
+  }
 
   /** After a rope: parts on it that only ropes hold, which "Guide along the rope" can steady. */
   ropeOffer = $state<{ jointId: string; bodies: string[] } | null>(null);
@@ -867,6 +896,8 @@ export class Editor {
     const stops = this.tool instanceof JointTool && this.tool.mode === 'rope' ? this.tool.ropeStops : [];
     const drumReady = stops.length >= 2 && stops[stops.length - 1]!.radius > 0;
     if (drumReady !== this.ropeDrumReady) this.ropeDrumReady = drumReady;
+    const loose = this.tool instanceof JointTool ? this.tool.looseHere : null;
+    if (loose !== this.looseOffer) this.looseOffer = loose;
     const dragging = this.tool instanceof SelectTool && this.tool.dragging;
     if (dragging !== this.dragging) this.dragging = dragging;
     this.hidden = this.tool.hidden;

@@ -126,6 +126,13 @@
           </div>
         {/if}
       </div>
+      {#if editor.looseOffer}
+        <div class="opts">
+          <button class="primary" onclick={() => editor.partsThenJoint()} data-testid="loose-make-parts">
+            {editor.looseOffer.ids.length > 1 ? 'Make them parts' : 'Make it a part'}
+          </button>
+        </div>
+      {/if}
       {#if editor.jointMode === 'rope' && editor.ropeDrumReady}
         <div class="opts">
           <button class="primary" onclick={() => editor.finishRopeOnDrum()} data-testid="rope-finish-drum">

@@ -1162,6 +1162,19 @@ export class MeasureTool extends BaseTool {
   }
 }
 
+/** Loose ink and shapes (in no part) within `tol` of `p`, nearest first. */
+export function looseAt(ctx: Pick<ToolContext, 'doc' | 'index'>, p: Point, tol: number): string[] {
+  const hits: { id: string; d: number }[] = [];
+  for (const id of ctx.index.query(inflate({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, tol))) {
+    if (ctx.index.owner(id)) continue;
+    const e = ctx.index.entity(id)!;
+    if (e.kind !== 'stroke' && e.kind !== 'primitive') continue;
+    const d = distanceToEntity(e, p);
+    if (d <= tol) hits.push({ id, d });
+  }
+  return hits.sort((a, b) => a.d - b.d).map((h) => h.id);
+}
+
 /**
  * Parts whose geometry passes within `tol` of `p`, nearest first; loose geometry counts as the
  * ground. Used to decide what a joint tap connects.
@@ -1317,6 +1330,11 @@ export function meetingPoint(
  * pin point, then the slot line. Gears: the two pitch circles. Joints are created assembled.
  */
 export class JointTool extends BaseTool {
+  /**
+   * A joint tap that failed on loose ink: what lies there, to offer making it parts (then the
+   * same tap again).
+   */
+  looseHere: { sample: WorldSample; ids: string[] } | null = null;
   readonly name = 'joint';
   override readonly wantsTap = true;
   private picks: { at: Point; body?: string; prim?: string; add?: Primitive }[] = [];
@@ -1362,10 +1380,20 @@ export class JointTool extends BaseTool {
     if (!p || reason !== 'up') return;
     const tol = 12 * mpp(ctx.view);
     const ground = ctx.doc.model.groundBodyId;
+    this.looseHere = null;
     const fail = (msg: string) => {
       this.picks = [];
       this.preview = null;
       this.prompt = msg;
+      // Loose ink under the tap is the usual reason: offer to make it parts.
+      const ids = looseAt(ctx, wp(p), tol * (p.kind === 'touch' ? 2 : 1));
+      if (ids.length) {
+        this.looseHere = { sample: p, ids };
+        this.prompt =
+          ids.length > 1
+            ? 'These lines aren’t parts yet, so they’re fixed like the ground. Make them parts to join them.'
+            : 'This line isn’t a part yet, so it’s fixed like the ground. Make it a part to join it.';
+      }
     };
     try {
       let result: JointResult | null = null;
@@ -1658,6 +1686,7 @@ export class JointTool extends BaseTool {
     this.picks = [];
     this.rope = [];
     this.ropeAdds = [];
+    this.looseHere = null;
     this.prompt = this.steps()[0]!;
   }
 }

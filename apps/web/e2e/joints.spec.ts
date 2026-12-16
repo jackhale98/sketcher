@@ -250,3 +250,28 @@ test('an empty part left by an older version is named, and removed on request', 
   await expect(page.getByRole('alert')).toContainText('Removed Part 3 and its joints');
   await expect(status).toHaveText('1 DOF');
 });
+
+test('a joint tap on loose ink offers to make it parts, then joins them in one undo step', async ({
+  page,
+}, info) => {
+  // Two loose lines meeting at an end (not parts yet).
+  await tool(page, 'line');
+  await gesture(page, line([150, 300], [250, 300]), { kind: 'mouse', id: 1, alt: true });
+  await gesture(page, line([250, 300], [300, 220]), { kind: 'mouse', id: 1, alt: true });
+  await tool(page, 'joint');
+  await tap(page, 250, 300);
+  await expect(page.getByTestId('status-hint')).toContainText('aren’t parts yet');
+  const offer = page.getByTestId('loose-make-parts');
+  await expect(offer).toHaveText('Make them parts');
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-joint-loose-offer.png` });
+  await offer.click();
+  await expect(offer).toBeHidden();
+  type D = { model: { bodies: unknown[]; joints: { kind: string }[] } };
+  await expect
+    .poll(async () => ((await savedDoc(page)) as unknown as D).model.joints.map((j) => j.kind))
+    .toEqual(['revolute']);
+  expect(((await savedDoc(page)) as unknown as D).model.bodies).toHaveLength(3); // ground + 2
+  await expect(page.getByTestId('undo')).toHaveAttribute('aria-label', 'Undo Make parts and pin');
+  await page.getByTestId('undo').click();
+  await expect.poll(async () => ((await savedDoc(page)) as unknown as D).model.bodies.length).toBe(1);
+});
