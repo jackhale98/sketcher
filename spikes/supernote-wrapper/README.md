@@ -43,7 +43,7 @@ the app has no icon.
 ## Build
 
 CI builds it (`.github/workflows/supernote-spike.yml`) whenever this folder changes and
-publishes the APK to the `supernote-spike` pre-release. Locally, with the Android SDK:
+publishes the APK to the `supernote` pre-release (builds up to 11 are on the older `supernote-spike` one). Locally, with the Android SDK:
 `ANDROID_HOME=… bash spikes/supernote-wrapper/build.sh`.
 
 ## Install on the Supernote
@@ -53,12 +53,12 @@ nothing. The dependable route is from a computer with Android platform tools (`a
 
 1. Supernote: Settings → Security & Privacy → turn on **Sideloading** (accept the notice).
 2. Download
-   https://github.com/jackhale98/sketcher/releases/download/supernote-spike/sketcher-supernote-spike.apk
+   https://github.com/jackhale98/sketcher/releases/download/supernote/sketcher-supernote.apk
    (always the newest build; the release notes also name the numbered file of the newest build,
-   e.g. `sketcher-supernote-spike-7.apk`, handy when a browser keeps an old copy) on the
+   e.g. `sketcher-supernote-12.apk`, handy when a browser keeps an old copy) on the
    computer, connect the Supernote by USB, and run
-   `adb install -r sketcher-supernote-spike.apk` (`adb devices` should list the Supernote first).
-3. Supernote: Settings → Apps → Supernote App Store → **Sketcher (Supernote spike)** → Open.
+   `adb install -r sketcher-supernote.apk` (`adb devices` should list the Supernote first).
+3. Supernote: Settings → Apps → Supernote App Store → **Sketcher** → Open.
    After the first open it stays in the sidebar.
 4. It needs Wi-Fi the first time; after that the web app is cached and works offline.
 

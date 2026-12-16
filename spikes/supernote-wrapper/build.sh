@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the Supernote spike APK with the Android SDK's own tools (no Gradle, no libraries).
-# Needs ANDROID_HOME (GitHub's Ubuntu runners have it) and a JDK. Output: build/sketcher-supernote-spike.apk
+# Builds the Supernote APK with the Android SDK's own tools (no Gradle, no libraries).
+# Needs ANDROID_HOME (GitHub's Ubuntu runners have it) and a JDK. Output: build/sketcher-supernote.apk
 set -euo pipefail
 cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?set ANDROID_HOME}}"
@@ -14,7 +14,7 @@ rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/dex"
 "$BT/aapt2" compile --dir res -o "$OUT/res.zip"
 "$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -R "$OUT/res.zip" --auto-add-overlay \
   --min-sdk-version 30 --target-sdk-version 30 \
-  --version-code "$VERSION_CODE" --version-name "spike-$VERSION_CODE" -o "$OUT/base.apk"
+  --version-code "$VERSION_CODE" --version-name "M7 build $VERSION_CODE" -o "$OUT/base.apk"
 javac -source 8 -target 8 -Xlint:-options -bootclasspath "$JAR" -d "$OUT/classes" $(find src -name '*.java')
 # The launcher activity must be a class we compiled (a wrong name crashes before any code runs).
 ACT="$("$BT/aapt2" dump badging "$OUT/base.apk" | sed -n "s/^launchable-activity: name='\([^']*\)'.*/\1/p")"
@@ -50,6 +50,6 @@ else
   cp "$KEEP" "$KS"
 fi
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:spikepass --ks-key-alias spike \
-  --out "$OUT/sketcher-supernote-spike.apk" "$OUT/aligned.apk"
-"$BT/apksigner" verify "$OUT/sketcher-supernote-spike.apk"
-echo "built $OUT/sketcher-supernote-spike.apk"
+  --out "$OUT/sketcher-supernote.apk" "$OUT/aligned.apk"
+"$BT/apksigner" verify "$OUT/sketcher-supernote.apk"
+echo "built $OUT/sketcher-supernote.apk"
