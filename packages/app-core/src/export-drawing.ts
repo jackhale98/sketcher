@@ -1,6 +1,6 @@
 /**
  * The drawing as vector shapes in world metres (ADR-011): ink as filled outlines, geometry as
- * lines, circles and arcs, pin joints as rings. Optionally, from the open study, the paths of
+ * lines, circles and arcs, pin joints as rings, ropes along their route. Optionally, from the open study, the paths of
  * pinned points (traces) and the moving parts at several steps (positions, drawn faint). Shared by
  * the SVG and PDF exports, which only map metres to their page units. DOM-free.
  */
@@ -11,6 +11,7 @@ import type { Point } from './coords.ts';
 import { entityBox } from './document.ts';
 import { EMPTY_BOX, unionBox, type Box } from './geometry.ts';
 import { jointWorldPoint } from './mechanism.ts';
+import { ropeShape, ropeStopsWorld } from './rope.ts';
 import { noteLabel, noteWorld } from './notes.ts';
 import { bodyLayer, layerOf } from './layers.ts';
 import type { StudyResult } from './study.ts';
@@ -91,6 +92,20 @@ export function drawingShapes(doc: ProjectDocument, opts: { bodies?: ReadonlySet
         out.push({ kind: 'dot', at: p.at, ...t });
         break;
     }
+  }
+  for (const j of opts.bodies ? [] : doc.model.joints) {
+    if (j.purpose !== 'mechanism' || j.kind !== 'rope') continue;
+    // A rope as drawn: its straight runs and its wraps on pulleys.
+    const g = doc.model.groundBodyId;
+    const ls = j.stops.filter((st) => st.body !== g).map((st) => bodyLayer(doc, st.body));
+    if (ls.some((l) => l && !l.visible)) continue;
+    const faded = ls.some((l) => l && !l.inMechanism) ? { faded: true } : {};
+    const stops = ropeStopsWorld(doc, j);
+    const shape = stops && ropeShape(stops);
+    if (!shape) continue;
+    for (const r of shape.runs) out.push({ kind: 'line', points: [r.from, r.to], closed: false, ...faded });
+    for (const a of shape.arcs)
+      out.push({ kind: 'arc', center: a.centre, r: a.radius, start: a.start, sweep: a.sweep, ...faded });
   }
   for (const j of opts.bodies ? [] : doc.model.joints) {
     if (j.purpose !== 'mechanism') continue;

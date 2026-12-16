@@ -96,6 +96,40 @@
       </button>
     {/each}
   </div>
+  {#if editor.jointMode === 'rope' && editor.ropeDrumReady}
+    <div class="opts">
+      <button class="primary" onclick={() => editor.finishRopeOnDrum()} data-testid="rope-finish-drum">
+        End on this drum
+      </button>
+    </div>
+  {/if}
+  {#if editor.ropeOffer}
+    <div class="card" role="group" aria-label="Free to swing" data-testid="rope-offer">
+      <p>
+        <b>
+          {editor.ropeOffer.bodies
+            .map((id) => editor.doc.model.bodies.find((b) => b.id === id)?.name ?? 'A part')
+            .join(', ')}
+        </b>
+        <span class="why">
+          only {editor.ropeOffer.bodies.length > 1 ? 'hang' : 'hangs'} on the rope, so {editor.ropeOffer
+            .bodies.length > 1
+            ? 'they swing'
+            : 'it swings'} freely: the rope only sets how far along the pull.
+        </span>
+      </p>
+      <div class="opts">
+        {#each editor.ropeOffer.bodies as id (id)}
+          <button class="primary" onclick={() => editor.guideAlongRope(id)} data-testid="rope-guide">
+            Guide {editor.ropeOffer.bodies.length > 1
+              ? (editor.doc.model.bodies.find((b) => b.id === id)?.name ?? 'it')
+              : 'it'} along the rope
+          </button>
+        {/each}
+        <button onclick={() => editor.guideAlongRope(null)} data-testid="rope-leave">Leave free</button>
+      </div>
+    </div>
+  {/if}
 {:else if editor.toolName === 'suggest'}
   {#if sel}
     <div class="card" role="group" aria-label="Suggestion" data-testid="suggestion-card">

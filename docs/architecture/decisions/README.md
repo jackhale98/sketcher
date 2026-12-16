@@ -20,3 +20,4 @@ Each ADR states context, options, decision, trade-offs and conditions for revisi
 | [014](ADR-014-belts-and-racks.md)                  | Belt/chain and rack-and-pinion joints                       | Accepted (owner, M5)                                                 |
 | [015](ADR-015-recognition.md)                      | Recognition assistance (suggested parts and joints)         | Accepted (M6)                                                        |
 | [016](ADR-016-layers.md)                           | Drawing layers (organise, colour, compare options)          | Accepted (owner)                                                     |
+| [017](ADR-017-ropes.md)                            | Ropes and pulleys (block and tackle, cable drives)          | Accepted (owner)                                                     |

@@ -23,7 +23,7 @@ Acceptance criteria met · tests added and passing · lint, format, typecheck cl
 
 ## Where things are
 
-- `crates/kinematics-core` — Rust solver (constraints, Jacobians, position solve, sampling, drag, rates, clearance, DOF, drawn paths for the path joint — ADR-013). Tolerances: `src/tolerances.rs` (guarded).
+- `crates/kinematics-core` — Rust solver (constraints, Jacobians, position solve, sampling, drag, rates, clearance, DOF, drawn paths for the path joint — ADR-013, ropes — ADR-017). Tolerances: `src/tolerances.rs` (guarded).
 - `crates/kinematics-wasm` — wasm-bindgen boundary. Build with `pnpm build:wasm` (wasm-bindgen CLI, never wasm-pack).
 - `crates/project-model` — serde mirror of the project schema, round-trip tested.
 - `packages/schema` — canonical JSON Schema, examples, generated TS types (`pnpm gen:types`), validation.

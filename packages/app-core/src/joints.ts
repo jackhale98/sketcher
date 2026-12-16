@@ -23,7 +23,7 @@ export class JointError extends Error {
 }
 
 export type JointMode =
-  'pin' | 'weld' | 'ground' | 'slider' | 'slot' | 'curved' | 'gear' | 'belt' | 'crossed' | 'rack';
+  'pin' | 'weld' | 'ground' | 'slider' | 'slot' | 'curved' | 'gear' | 'belt' | 'crossed' | 'rack' | 'rope';
 
 export const JOINT_MODES: readonly { mode: JointMode; label: string; steps: string[] }[] = [
   { mode: 'pin', label: 'Pin', steps: ['Tap where two parts pin together (or a part and the ground)'] },
@@ -76,6 +76,14 @@ export const JOINT_MODES: readonly { mode: JointMode; label: string; steps: stri
     mode: 'rack',
     label: 'Rack',
     steps: ["Tap the pinion's pitch circle", "Tap the rack's pitch line (a straight line on another part)"],
+  },
+  {
+    mode: 'rope',
+    label: 'Rope',
+    steps: [
+      'Tap where the rope starts: a point on a part or the ground, or a drum (a circle)',
+      'Tap each pulley on the side the rope passes; tap a point to tie the end there',
+    ],
   },
 ];
 

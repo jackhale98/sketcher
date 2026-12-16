@@ -34,6 +34,9 @@ import {
   NOTE_LABEL_OFFSET,
   noteLabel,
   noteWorld,
+  jointBodies,
+  ropeShape,
+  ropeStopsWorld,
   type ToolPreview,
   type ViewTransform,
 } from '@mechsketch/app-core';
@@ -375,6 +378,42 @@ function drawJoints(
       case 'belt':
       case 'rackPinion':
         break;
+      case 'rope': {
+        // The rope along its route at these poses: straight runs and the wraps on pulleys
+        // (a short lead onto a drum); a dot where it is tied.
+        const stops = ropeStopsWorld(doc, j);
+        const shape = stops && ropeShape(stops);
+        if (!stops || !shape) break;
+        ctx.save();
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (const r of shape.runs) {
+          const a = scr(r.from);
+          const b = scr(r.to);
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+        }
+        for (const a of shape.arcs) {
+          const n = Math.max(4, Math.ceil(Math.abs(a.sweep) / 0.1));
+          for (let k = 0; k <= n; k++) {
+            const f = a.start + (a.sweep * k) / n;
+            const q = scr({ x: a.centre.x + a.radius * Math.cos(f), y: a.centre.y + a.radius * Math.sin(f) });
+            if (k === 0) ctx.moveTo(q.x, q.y);
+            else ctx.lineTo(q.x, q.y);
+          }
+        }
+        ctx.stroke();
+        ctx.fillStyle = pal.ink;
+        for (const st of stops)
+          if (!(st.radius > 0)) {
+            const q = scr(st.centre);
+            ctx.beginPath();
+            ctx.arc(q.x, q.y, 3.5, 0, 2 * Math.PI);
+            ctx.fill();
+          }
+        ctx.restore();
+        break;
+      }
     }
   }
   // Belts and chains (ADR-014): the two straight runs between the pulleys, crossing for a
@@ -805,16 +844,17 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
       const ground = display.model.groundBodyId;
       const state = (id: string) =>
         id === ground ? 'on' : !lay.get(id)?.visible ? 'hidden' : lay.get(id)?.inMechanism ? 'on' : 'parked';
-      const with_ = (keep: (a: string, b: string) => boolean) => ({
+      // Every part a joint touches (each stop of a rope).
+      const with_ = (keep: (states: string[]) => boolean) => ({
         ...display,
         model: {
           ...display.model,
-          joints: display.model.joints.filter((j) => keep(state(j.bodyA), state(j.bodyB))),
+          joints: display.model.joints.filter((j) => keep(jointBodies(j).map(state))),
         },
       });
       drawJoints(
         ctx,
-        with_((a, b) => a === 'on' && b === 'on'),
+        with_((ss) => ss.every((x) => x === 'on')),
         scr,
         pal,
       );
@@ -822,7 +862,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: SceneState): number 
       ctx.globalAlpha = PARKED_ALPHA;
       drawJoints(
         ctx,
-        with_((a, b) => a !== 'hidden' && b !== 'hidden' && (a === 'parked' || b === 'parked')),
+        with_((ss) => ss.every((x) => x !== 'hidden') && ss.some((x) => x === 'parked')),
         scr,
         pal,
       );

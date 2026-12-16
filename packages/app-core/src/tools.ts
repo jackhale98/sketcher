@@ -38,10 +38,11 @@ import {
 } from './joints.ts';
 import { SAMPLE_STRIDE, StrokeBuilder, strokeChord } from '@mechsketch/sketch';
 import { applyCommand, type Command } from './commands.ts';
-import { pxPerMetre, type Point, type ViewTransform } from './coords.ts';
+import { bodyPointToWorld, pxPerMetre, type Point, type ViewTransform } from './coords.ts';
 import { dist, inflate } from './geometry.ts';
 import { ulid } from './ids.ts';
 import { fitInk, type Suggestion } from './recognize.ts';
+import { ropeCommand, ropeShape, sideFromTap, startDrumSide, type RopeStopSpec } from './rope.ts';
 import type { PointerKind, PointerSample, UpReason } from './input.ts';
 import { freehandReadout, lineReadout, type Readout } from './readout.ts';
 import { snapAngle, snapLineEnd, snapPoint, snapRadius, type SnapSettings } from './snapping.ts';
@@ -101,6 +102,8 @@ export interface ToolContext {
   notesHidden?: boolean;
   /** Note mode: the UI asks for the text, then adds the note at `at` (on `bodyId` if given). */
   requestNote?(at: Point, bodyId: string | null): void;
+  /** A rope was just made (the UI offers to guide any part on it that is free to swing). */
+  ropeMade?(jointId: string): void;
 }
 
 /**
@@ -1312,6 +1315,9 @@ export class JointTool extends BaseTool {
   readonly name = 'joint';
   override readonly wantsTap = true;
   private picks: { at: Point; body?: string; prim?: string; add?: Primitive }[] = [];
+  /** Rope mode: the stops so far, where each was tapped, and fitted circles to add. */
+  private rope: (RopeStopSpec & { tap: Point })[] = [];
+  private ropeAdds: Primitive[] = [];
 
   constructor(public mode: JointMode = 'pin') {
     super();
@@ -1445,6 +1451,13 @@ export class JointTool extends BaseTool {
           label = this.mode === 'slider' ? 'Add slider' : 'Add pin in slot';
           break;
         }
+        case 'rope':
+          if (this.ropeTap(ctx, p, tol)) {
+            result = this.ropeResult(ctx.doc, false);
+            label = 'Add rope';
+            break;
+          }
+          return;
         case 'gear':
         case 'belt':
         case 'crossed':
@@ -1494,11 +1507,134 @@ export class JointTool extends BaseTool {
         }
       }
       this.picks = [];
+      this.rope = [];
+      this.ropeAdds = [];
       this.preview = null;
       this.prompt = this.steps()[0]!;
-      if (result) ctx.commit(result.command, label);
+      if (result) {
+        ctx.commit(result.command, label);
+        if (this.mode === 'rope') ctx.ropeMade?.(result.jointId);
+      }
     } catch (e) {
-      if (e instanceof JointError) return fail(e.message);
+      if (e instanceof JointError) {
+        this.rope = [];
+        this.ropeAdds = [];
+        return fail(e.message);
+      }
+      throw e;
+    }
+  }
+
+  /** Rope stops so far (the UI offers Finish on a drum once the last is a circle). */
+  get ropeStops(): readonly RopeStopSpec[] {
+    return this.rope;
+  }
+
+  /**
+   * One rope tap: a circle is a pulley passed on the tapped side (or, first, a drum the rope
+   * starts on); anywhere else is an anchor on the part there or the ground. Returns true when the
+   * rope is complete (an anchor after the start).
+   */
+  private ropeTap(ctx: ToolContext, p: WorldSample, tol: number): boolean {
+    const at = wp(p);
+    const hit = hitTest(ctx.index, at, tol);
+    const prim = hit ? ctx.doc.sketch.primitives.find((x) => x.id === hit) : undefined;
+    let circle: { prim: Extract<Primitive, { kind: 'circle' }>; add?: Primitive } | null = null;
+    if (prim?.kind === 'circle') circle = { prim };
+    else if (hit && ctx.doc.sketch.strokes.some((x) => x.id === hit)) {
+      const got = driveGeometry(ctx, at, tol, 'circle');
+      if (typeof got !== 'string') {
+        const c = got.add ?? ctx.doc.sketch.primitives.find((x) => x.id === got.id);
+        if (c?.kind === 'circle') circle = { prim: c, ...(got.add ? { add: got.add } : {}) };
+      }
+    }
+    const prev = this.rope[this.rope.length - 1];
+    if (circle) {
+      const body = bodyOfGeometry(ctx.doc, circle.prim);
+      const owner = bodyById(ctx.doc, body)!;
+      const centre = circle.prim.ownerBodyId
+        ? bodyPointToWorld(owner.pose, circle.prim.center.x, circle.prim.center.y)
+        : circle.prim.center;
+      // The first stop's side, if it is a drum, follows from where the rope leaves it.
+      if (this.rope.length === 1 && prev!.drum) prev!.side = startDrumSide(prev!.centre, centre, prev!.tap);
+      this.rope.push({
+        body,
+        centre,
+        radius: circle.prim.radius,
+        side: prev ? sideFromTap(prev.centre, centre, at) : 'ccw',
+        primitiveId: circle.prim.id,
+        ...(prev ? {} : { drum: true }),
+        tap: at,
+      });
+      if (circle.add) this.ropeAdds.push(circle.add);
+    } else {
+      const point = snapPoint(at, ctx.index, { ...ctx.snap, enabled: true }, mpp(ctx.view)).point;
+      const body = bodiesAt(ctx, point, tol)[0] ?? ctx.doc.model.groundBodyId;
+      if (this.rope.length === 1 && prev!.drum) prev!.side = startDrumSide(prev!.centre, point, prev!.tap);
+      this.rope.push({ body, centre: point, radius: 0, side: 'ccw', tap: at });
+      if (this.rope.length >= 2) return true;
+    }
+    this.ropePreview();
+    this.prompt = this.steps()[1]!;
+    return false;
+  }
+
+  /** Draw the route so far. */
+  private ropePreview(): void {
+    const stops = this.rope.map((s) => ({
+      centre: s.centre,
+      radius: s.radius,
+      sigma: s.side === 'cw' ? -1 : 1,
+      drum: !!s.drum,
+    }));
+    const shape = stops.length >= 2 ? ropeShape(stops) : null;
+    const lines: { a: Point; b: Point }[] = [];
+    if (shape) {
+      for (const r of shape.runs) lines.push({ a: r.from, b: r.to });
+      for (const a of shape.arcs) {
+        const n = Math.max(2, Math.ceil(Math.abs(a.sweep) / 0.2));
+        for (let k = 0; k < n; k++) {
+          const f0 = a.start + (a.sweep * k) / n;
+          const f1 = a.start + (a.sweep * (k + 1)) / n;
+          lines.push({
+            a: { x: a.centre.x + a.radius * Math.cos(f0), y: a.centre.y + a.radius * Math.sin(f0) },
+            b: { x: a.centre.x + a.radius * Math.cos(f1), y: a.centre.y + a.radius * Math.sin(f1) },
+          });
+        }
+      }
+    }
+    this.preview = { kind: 'picks', points: this.rope.map((s) => s.tap), lines };
+  }
+
+  /** The rope as a command; `onDrum` makes the last stop (a circle) a drum it winds on. */
+  private ropeResult(doc: ProjectDocument, onDrum: boolean): JointResult {
+    const stops: RopeStopSpec[] = this.rope.map(({ tap: _t, ...s }, k) =>
+      onDrum && k === this.rope.length - 1 ? { ...s, drum: true } : s,
+    );
+    const d = this.ropeAdds.length ? applyCommand(doc, { type: 'add', primitives: this.ropeAdds }).doc : doc;
+    const r = ropeCommand(d, stops);
+    return this.ropeAdds.length
+      ? {
+          ...r,
+          command: { type: 'batch', commands: [{ type: 'add', primitives: this.ropeAdds }, r.command] },
+        }
+      : r;
+  }
+
+  /**
+   * Finish the rope on the drum just tapped (the UI's Finish button). Returns the result to commit,
+   * or the reason it cannot finish yet.
+   */
+  finishRopeOnDrum(doc: ProjectDocument): JointResult | string {
+    const last = this.rope[this.rope.length - 1];
+    if (this.rope.length < 2 || !last || !(last.radius > 0))
+      return 'Tap the drum (a circle) the rope winds on, then Finish.';
+    try {
+      const r = this.ropeResult(doc, true);
+      this.reset();
+      return r;
+    } catch (e) {
+      if (e instanceof JointError) return e.message;
       throw e;
     }
   }
@@ -1506,6 +1642,8 @@ export class JointTool extends BaseTool {
   protected override reset(): void {
     super.reset();
     this.picks = [];
+    this.rope = [];
+    this.ropeAdds = [];
     this.prompt = this.steps()[0]!;
   }
 }

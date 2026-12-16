@@ -88,6 +88,8 @@ import {
   ulid,
   resizeCommand,
   joinShaftCommand,
+  freeRopeBodies,
+  guideAlongRopeCommand,
   addNoteCommand,
   addLayerCommand,
   deleteLayerCommand,
@@ -407,6 +409,7 @@ export class Editor {
   // ---------- tools ----------
 
   setTool(name: ToolName): void {
+    this.ropeOffer = null;
     if (name === 'pick') return;
     // The Joint and Suggest tools work on taps, not the selection; an open inspector would hide the parts.
     if (name === 'joint' || name === 'suggest') this.selection = EMPTY;
@@ -544,6 +547,46 @@ export class Editor {
   }
 
   /** Accept one suggestion as one undo step (a pin with its parts, a part, or a shape). */
+  /** Rope mode: the last stop tapped is a circle, so the rope can end on it as a drum. */
+  ropeDrumReady = $state(false);
+
+  /** After a rope: parts on it that only ropes hold, which "Guide along the rope" can steady. */
+  ropeOffer = $state<{ jointId: string; bodies: string[] } | null>(null);
+
+  private offerRopeGuides(jointId: string): void {
+    const bodies = freeRopeBodies(this.doc, jointId);
+    this.ropeOffer = bodies.length ? { jointId, bodies } : null;
+  }
+
+  /** Guide a free part along the rope's pull (one undo step); `null` leaves them free. */
+  guideAlongRope(bodyId: string | null): void {
+    const o = this.ropeOffer;
+    if (!o) return;
+    if (bodyId === null) {
+      this.ropeOffer = null;
+      return;
+    }
+    try {
+      this.execute(guideAlongRopeCommand(this.doc, o.jointId, bodyId).command, 'Guide along the rope');
+      const rest = freeRopeBodies(this.doc, o.jointId);
+      this.ropeOffer = rest.length ? { jointId: o.jointId, bodies: rest } : null;
+    } catch (e) {
+      this.notice = describeError(e);
+    }
+  }
+
+  /** Rope mode: end the rope on the drum just tapped. */
+  finishRopeOnDrum(): void {
+    if (!(this.tool instanceof JointTool)) return;
+    const r = this.tool.finishRopeOnDrum(this.doc);
+    if (typeof r === 'string') {
+      this.notice = r;
+      return;
+    }
+    this.execute(r.command, 'Add rope');
+    this.offerRopeGuides(r.jointId);
+  }
+
   acceptSuggestion(id: string, opts: AcceptOptions = {}): boolean {
     const s = this.recognition?.suggestions.find((x) => x.id === id);
     if (!s) return false;
@@ -778,6 +821,9 @@ export class Editor {
   }
 
   private syncTool(): void {
+    const stops = this.tool instanceof JointTool && this.tool.mode === 'rope' ? this.tool.ropeStops : [];
+    const drumReady = stops.length >= 2 && stops[stops.length - 1]!.radius > 0;
+    if (drumReady !== this.ropeDrumReady) this.ropeDrumReady = drumReady;
     const dragging = this.tool instanceof SelectTool && this.tool.dragging;
     if (dragging !== this.dragging) this.dragging = dragging;
     this.hidden = this.tool.hidden;
@@ -820,6 +866,7 @@ export class Editor {
       imagesHidden: !this.prefs.show.images,
       notesHidden: !this.prefs.show.measurements,
       requestNote: (at, bodyId) => (this.pendingNote = { at, bodyId }),
+      ropeMade: (jointId) => this.offerRopeGuides(jointId),
       requestCalibration: (req) => (this.pendingCalibration = req),
       pivotFor: (id) => this.pivotFor(id),
       setPivot: (id, p) => this.setPivot(id, p),
@@ -863,6 +910,7 @@ export class Editor {
   }
 
   undo(): void {
+    this.ropeOffer = null;
     if (this.router.toolActive) return;
     this.tool.escape(this.ctx());
     const c = this.history.undo();
@@ -870,6 +918,7 @@ export class Editor {
   }
 
   redo(): void {
+    this.ropeOffer = null;
     if (this.router.toolActive) return;
     const c = this.history.redo();
     if (c) this.applyChange(c);
