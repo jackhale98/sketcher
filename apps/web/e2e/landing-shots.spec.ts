@@ -356,6 +356,163 @@ test.describe('recordings', () => {
     await drive(page, mid(D, T, 0.4), /curved slot/i, 0, +(2 * Math.PI * r * mmPerPx).toFixed(2), 144);
     await play(page, rec, 144, 'loop');
   });
+
+  test('heart cam', async ({ page }) => {
+    await start(page, 'Heart cam');
+    const rec = new Recorder(page, out('cam'));
+    // A heart cam: the radius grows evenly with the turn on both sides, so the follower rises and
+    // falls at a steady speed.
+    const O = P(170, 180);
+    const at = (phi: number, r: number): Pt => [O[0] + r * Math.sin(phi), O[1] - r * Math.cos(phi)];
+    const heart = (phi: number) => 26 + (52 * Math.abs(phi)) / Math.PI;
+    const ring: Pt[] = Array.from({ length: 73 }, (_, k) => {
+      const phi = -Math.PI + (2 * Math.PI * k) / 72;
+      return at(phi, heart(phi) + 0.7 * Math.sin(k * 1.9) * Math.sin((Math.PI * k) / 72));
+    });
+    const tip = at(0, 26);
+    await rec.shot(500);
+    await pen(page, ring);
+    await rec.shot(300);
+    await pen(page, wobble(O, at(Math.PI, 76), 0.8)); // a spoke from the shaft
+    await rec.shot(250);
+    await pen(page, wobble(tip, P(170, 76), 1)); // the follower rod
+    await rec.shot(250);
+    await pen(page, wobble(P(150, 76), P(190, 76), 0.8)); // its head
+    await rec.shot(300);
+    await part(page, at(Math.PI / 2, heart(Math.PI / 2)), mid(O, at(Math.PI, 76)));
+    await rec.shot(220);
+    await part(page, P(170, 110), P(158, 76));
+    await rec.shot(220);
+    await joint(page, 'pin', O);
+    await rec.shot(220);
+    await joint(page, 'cam', [tip[0], tip[1] - 3], at(Math.PI / 2, heart(Math.PI / 2)));
+    await page.getByTestId('cam-guide').click();
+    await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+    await rec.shot(500);
+    await drive(page, at(Math.PI / 2, heart(Math.PI / 2)), /Pin to ground/, 0, 360, 180);
+    await play(page, rec, 180, 'loop');
+  });
+
+  test('gears and a belt', async ({ page }) => {
+    await start(page, 'Gears and a belt');
+    const rec = new Recorder(page, out('gears'));
+    // A drives B by its teeth (B turns back, twice as fast) and C by a belt (same way, twice as fast).
+    const A = P(130, 148);
+    const B = P(232, 148);
+    const C = P(450, 148);
+    const spoke = (c: Pt, r: number, deg: number): Pt => [
+      c[0] + r * Math.cos((deg * Math.PI) / 180),
+      c[1] - r * Math.sin((deg * Math.PI) / 180),
+    ];
+    await rec.shot(500);
+    for (const [c, r, deg] of [
+      [A, 68, 30],
+      [B, 34, 90],
+      [C, 34, 200],
+    ] as [Pt, number, number][]) {
+      await pen(page, circlePts(c, r));
+      await pen(page, wobble(c, spoke(c, r - 4, deg), 0.8));
+      await rec.shot(250);
+    }
+    for (const [c, r, deg] of [
+      [A, 68, 30],
+      [B, 34, 90],
+      [C, 34, 200],
+    ] as [Pt, number, number][]) {
+      await part(page, spoke(c, r, 270), mid(c, spoke(c, r - 4, deg)));
+      await rec.shot(200);
+    }
+    await joint(page, 'pin', A, B, C);
+    await rec.shot(220);
+    await joint(page, 'gear', spoke(A, 68, 180), spoke(B, 34, 0));
+    await rec.shot(250);
+    await joint(page, 'belt', spoke(A, 68, 90), spoke(C, 34, 90));
+    await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+    await rec.shot(500);
+    await drive(page, mid(A, spoke(A, 64, 30)), /Pin to ground/, 0, 360, 180);
+    await play(page, rec, 180, 'loop');
+  });
+
+  test('block and tackle', async ({ page }) => {
+    await start(page, 'Block and tackle');
+    const rec = new Recorder(page, out('tackle'));
+    // A 2:1 tackle: the rope is tied to the beam, runs under the block and over the beam's pulley
+    // to the hand. Pull the hand down and the load comes up half as far.
+    const r = 26;
+    const blk = P(150, 158);
+    const top = P(150 + 2 * r, 62);
+    const hand = P(150 + 3 * r, 212);
+    await rec.shot(500);
+    await straight(page, P(40, 22), P(420, 22)); // the beam
+    await pen(page, wobble([top[0], P(0, 22)[1]], [top[0], top[1] - r], 0.6)); // the pulley's hanger
+    // The beam's pulley is part of the ground: drawn with the Circle tool (pen rings are pulleys
+    // only on parts).
+    await tool(page, 'circle');
+    await gesture(page, [top, [top[0] + r, top[1]]], { kind: 'pen', id: 3, alt: true });
+    await rec.shot(250);
+    await pen(page, circlePts(blk, r));
+    await pen(page, wobble(blk, P(150, 222), 0.8)); // the hook
+    await pen(page, [P(128, 222), P(172, 222), P(176, 262), P(124, 262), P(128, 222)]); // the load
+    await rec.shot(250);
+    await pen(page, wobble([hand[0] - 26, hand[1]], [hand[0] + 26, hand[1]], 0.8)); // the handle
+    await straight(page, P(330, 150), P(330, 280)); // the handle's guide
+    await rec.shot(300);
+    await part(page, P(150, 158 + r), P(150, 205), P(150, 262));
+    await rec.shot(200);
+    await part(page, [hand[0] + 14, hand[1]]);
+    await rec.shot(200);
+    await joint(page, 'slider', [hand[0] + 20, hand[1]], P(330, 260));
+    await rec.shot(220);
+    await joint(
+      page,
+      'rope',
+      P(150 - r, 22), // tied to the beam
+      [blk[0] - r, blk[1]], // under the block
+      [top[0] - r, top[1]], // over the beam's pulley
+      hand, // to the hand
+    );
+    await page.getByTestId('rope-guide').click();
+    await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+    await rec.shot(500);
+    const mmPerPx = await pxScale(page, 380);
+    await drive(page, [hand[0] + 14, hand[1]], /Slides on/, null, (f) => +(f + 44 * mmPerPx).toFixed(2), 60);
+    await play(page, rec, 60, 'pingpong');
+  });
+
+  test('rack and pinion', async ({ page }) => {
+    await start(page, 'Rack and pinion');
+    const rec = new Recorder(page, out('rack'));
+    const O = P(250, 118);
+    const r = 44;
+    const y = 118 + r;
+    await rec.shot(500);
+    await pen(page, circlePts(O, r));
+    await pen(page, wobble(O, [O[0] + r - 4, O[1] - 6], 0.6)); // a spoke
+    await pen(page, wobble([O[0] - 18, O[1] + 10], [O[0] - r * 0.9, O[1] - r * 0.25], 0.6)); // and another
+    await rec.shot(250);
+    await pen(page, wobble(P(60, y), P(440, y), 0.8)); // the rack's pitch line
+    await pen(page, wobble(P(60, y + 22), P(440, y + 22), 0.8)); // its back
+    await rec.shot(250);
+    await straight(page, P(30, y + 40), P(500, y + 40)); // the guide
+    await rec.shot(300);
+    await part(
+      page,
+      [O[0], O[1] + r],
+      mid(O, [O[0] + r - 4, O[1] - 6]),
+      mid([O[0] - 18, O[1] + 10], [O[0] - r * 0.9, O[1] - r * 0.25]),
+    );
+    await rec.shot(200);
+    await part(page, P(380, y), P(380, y + 22));
+    await rec.shot(200);
+    await joint(page, 'pin', O);
+    await joint(page, 'slider', P(120, y + 22), P(470, y + 40));
+    await rec.shot(220);
+    await joint(page, 'rack', [O[0] - r, O[1]], P(400, y));
+    await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+    await rec.shot(500);
+    await drive(page, mid(O, [O[0] + r - 4, O[1] - 6]), /Pin to ground/, -110, 110, 80);
+    await play(page, rec, 80, 'pingpong');
+  });
 });
 
 /** Millimetres per CSS pixel at the current zoom: the first Line-tool line against its drawn length. */

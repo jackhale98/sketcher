@@ -255,7 +255,7 @@
       /* The gallery of sketches. */
       .demos {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 2.5rem 2rem;
         margin: 0;
         padding: 0;
@@ -580,6 +580,86 @@
                 the pencil draws one twice the size.
               </p>
             </li>
+            <li>
+              <video
+                class="rec"
+                muted
+                loop
+                playsinline
+                preload="none"
+                poster="img/rec-heart-cam-still.webp"
+                width="600"
+                height="300"
+                aria-label="A heart cam recorded in the app: a rod rides on a hand-drawn heart-shaped cam and is guided up and down"
+              >
+                <source src="img/rec-heart-cam.mp4" type="video/mp4" />
+                <source src="img/rec-heart-cam.webm" type="video/webm" />
+              </video>
+              <p>
+                <b>Heart cam.</b> Its radius grows evenly as it turns, so the rod rises and falls at a steady
+                speed. Drawn with the pen, joined with the Cam joint, which offers the straight guide.
+              </p>
+            </li>
+            <li>
+              <video
+                class="rec"
+                muted
+                loop
+                playsinline
+                preload="none"
+                poster="img/rec-gears-belt-still.webp"
+                width="600"
+                height="300"
+                aria-label="Three wheels recorded in the app: a large gear drives a small gear by its teeth and a pulley by a belt"
+              >
+                <source src="img/rec-gears-belt.mp4" type="video/mp4" />
+                <source src="img/rec-gears-belt.webm" type="video/webm" />
+              </video>
+              <p>
+                <b>Gears and a belt.</b> The big wheel turns the small gear backwards through its teeth, and
+                the pulley forwards through the belt, both twice as fast.
+              </p>
+            </li>
+            <li>
+              <video
+                class="rec"
+                muted
+                loop
+                playsinline
+                preload="none"
+                poster="img/rec-tackle-still.webp"
+                width="600"
+                height="300"
+                aria-label="A block and tackle recorded in the app: pulling the handle down lifts the hanging block and its load"
+              >
+                <source src="img/rec-tackle.mp4" type="video/mp4" />
+                <source src="img/rec-tackle.webm" type="video/webm" />
+              </video>
+              <p>
+                <b>Block and tackle.</b> The rope is tied to the beam, runs under the hanging block and over
+                the beam&rsquo;s pulley. Pull the handle down and the load rises half as far.
+              </p>
+            </li>
+            <li>
+              <video
+                class="rec"
+                muted
+                loop
+                playsinline
+                preload="none"
+                poster="img/rec-rack-pinion-still.webp"
+                width="600"
+                height="300"
+                aria-label="A rack and pinion recorded in the app: a turning pinion slides a rack along its guide"
+              >
+                <source src="img/rec-rack-pinion.mp4" type="video/mp4" />
+                <source src="img/rec-rack-pinion.webm" type="video/webm" />
+              </video>
+              <p>
+                <b>Rack and pinion.</b> A turn of the pinion slides the rack along its guide by the
+                pinion&rsquo;s circumference: rotation into a straight push.
+              </p>
+            </li>
           </ul>
         </section>
 
@@ -592,8 +672,8 @@
       <footer>
         <p>
           Every picture and animation on this page is the app itself, recorded as it was used: drawn, made
-          into parts, joined and driven. The mechanisms are classics, several of them from Henry T. Brown's
-          <i>Five Hundred and Seven Mechanical Movements</i> (1868).
+          into parts, joined and driven. The mechanisms are classics, linkages, cams, gears, belts and ropes
+          among them, several from Henry T. Brown's <i>Five Hundred and Seven Mechanical Movements</i> (1868).
         </p>
         <p>Set in Source Serif 4 (SIL Open Font License).</p>
       </footer>

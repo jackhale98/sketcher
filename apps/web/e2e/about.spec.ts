@@ -16,7 +16,7 @@ test('landing page', async ({ page }, info) => {
   }
   // The recordings play while on screen (each loops; none jumps at its seam: see landing_animations.py).
   const videos = await page.locator('video.rec').all();
-  expect(videos).toHaveLength(7);
+  expect(videos).toHaveLength(11);
   for (const v of videos) {
     await v.scrollIntoViewIfNeeded();
     await expect

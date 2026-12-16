@@ -4,7 +4,8 @@
 Run the recorder first, from apps/web:
     LANDING_SHOTS=1 PW_CHROME_PATH=... npx playwright test e2e/landing-shots.spec.ts --project=desktop
 then, from the repository root:
-    python3 scripts/landing_animations.py
+    python3 scripts/landing_animations.py [folder ...]
+(with folder names, only those recordings are rebuilt)
 
 Each recording folder holds PNG frames. `f012-h250.png` is a drawing step held for 250 ms; frames
 without a hold are motion steps, one video frame each at 30 frames a second. `motion.json` says
@@ -38,6 +39,10 @@ RECORDINGS = {
     "trammel": ("trammel", 30, 600, 1),
     "tongs": ("lazy-tongs", 30, 600, 1),
     "panto": ("pantograph", 30, 600, 1),
+    "cam": ("heart-cam", 30, 600, 1),
+    "gears": ("gears-belt", 30, 600, 1),
+    "tackle": ("tackle", 30, 600, 1),
+    "rack": ("rack-pinion", 30, 600, 1),
 }
 
 
@@ -71,7 +76,7 @@ def build(folder: Path, name: str, crop: int, width: int, repeats: int) -> None:
         src = ["-framerate", str(FPS), "-i", f"{tmp}/%05d.png", "-vf", vf, "-an"]
         run(
             "ffmpeg", "-y", *src,
-            "-c:v", "libx264", "-preset", "slow", "-tune", "animation", "-crf", "22",
+            "-c:v", "libx264", "-preset", "veryfast", "-tune", "animation", "-crf", "22",
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             str(OUT / f"rec-{name}.mp4"),
         )
@@ -86,11 +91,17 @@ def build(folder: Path, name: str, crop: int, width: int, repeats: int) -> None:
 
 
 def main() -> int:
-    missing = [k for k in RECORDINGS if not (FRAMES / k / "motion.json").exists()]
+    only = sys.argv[1:]
+    unknown = [k for k in only if k not in RECORDINGS]
+    if unknown:
+        print(f"unknown recording {', '.join(unknown)}", file=sys.stderr)
+        return 1
+    wanted = {k: v for k, v in RECORDINGS.items() if not only or k in only}
+    missing = [k for k in wanted if not (FRAMES / k / "motion.json").exists()]
     if missing:
         print(f"no recording for {', '.join(missing)}: run the recorder first", file=sys.stderr)
         return 1
-    for folder, (name, crop, width, repeats) in RECORDINGS.items():
+    for folder, (name, crop, width, repeats) in wanted.items():
         build(FRAMES / folder, name, crop, width, repeats)
     for old in OUT.glob("rec-*.webp"):
         if not old.name.endswith("-still.webp"):
