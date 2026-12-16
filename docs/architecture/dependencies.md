@@ -40,10 +40,10 @@ ESLint is not yet configured: TypeScript strict mode, svelte-check and the bound
 
 ## Fixture generation (not shipped, not run in CI or the build)
 
-| Package        | Version | License      | Purpose                                                                                                                                                  |
-| -------------- | ------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| numpy (Python) | 2.x     | BSD-3-Clause | `scripts/gen_mechanism_fixtures.py`: linear solves for vector-loop velocities/accelerations                                                              |
-| scipy (Python) | 1.18    | BSD-3-Clause | Same script: the independent loop-closure solve for the compound gripper (no closed form). **Owner approval pending** (added in M3 without asking first) |
+| Package        | Version | License      | Purpose                                                                                                                                                 |
+| -------------- | ------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| numpy (Python) | 2.x     | BSD-3-Clause | `scripts/gen_mechanism_fixtures.py`: linear solves for vector-loop velocities/accelerations                                                             |
+| scipy (Python) | 1.18    | BSD-3-Clause | Same script: the independent loop-closure solve for the compound gripper (no closed form). Owner-approved 2026-12-15 (added in M3 without asking first) |
 
 The generated fixtures are committed; nothing in the app, the build or CI needs Python. The M0 four-bar generator uses the standard library only.
 

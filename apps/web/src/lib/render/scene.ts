@@ -13,8 +13,18 @@ import {
   type ViewTransform,
 } from '@mechsketch/app-core';
 
-/** The two points a joint connects (body A's, body B's), for drawing; gears have none. */
-function anchors(j: SolverJoint): { a: [number, number]; b: [number, number] } | null {
+/** The two points a joint connects (body A's, body B's), for drawing; gears and ropes have none. */
+function anchors(
+  j: SolverJoint,
+): { a: [number, number]; b: [number, number]; bodyA: string; bodyB: string } | null {
+  if (j.kind === 'rope') return null;
+  const ends = points(j);
+  return ends && { ...ends, bodyA: j.bodyA, bodyB: j.bodyB };
+}
+
+function points(
+  j: Exclude<SolverJoint, { kind: 'rope' }>,
+): { a: [number, number]; b: [number, number] } | null {
   switch (j.kind) {
     case 'revolute':
     case 'prismatic':
@@ -150,8 +160,8 @@ export function drawMechanism(
   for (const j of f.model.joints) {
     const a = anchors(j);
     if (!a) continue;
-    add(j.bodyA, a.a);
-    add(j.bodyB, a.b);
+    add(a.bodyA, a.a);
+    add(a.bodyB, a.b);
   }
 
   const toScreen = (w: WorldPoint) => worldToScreen(view, w.x, w.y);
@@ -200,7 +210,7 @@ export function drawMechanism(
   for (const j of f.model.joints) {
     const a = anchors(j);
     if (!a) continue;
-    const s = toScreen(toWorld(poses.get(j.bodyA)!, a.a));
+    const s = toScreen(toWorld(poses.get(a.bodyA)!, a.a));
     const driven = j.id === f.drivenJointId;
     if (driven) {
       ctx.strokeStyle = st.accent;
@@ -245,7 +255,7 @@ export function jointBounds(frames: { model: SolverModel; bodyIds: string[]; q: 
     for (const j of f.model.joints) {
       const a = anchors(j);
       if (!a) continue;
-      for (const w of [toWorld(pose(j.bodyA), a.a), toWorld(pose(j.bodyB), a.b)]) {
+      for (const w of [toWorld(pose(a.bodyA), a.a), toWorld(pose(a.bodyB), a.b)]) {
         minX = Math.min(minX, w.x);
         minY = Math.min(minY, w.y);
         maxX = Math.max(maxX, w.x);

@@ -1,0 +1,221 @@
+{
+  "schemaVersion": 1,
+  "id": "01M9Y8CZ83VTMKXZMAJ5G4293H",
+  "title": "Block and tackle (2:1) with a hand",
+  "createdAt": "2026-12-16T01:45:18.337Z",
+  "modifiedAt": "2026-12-16T01:45:18.343Z",
+  "units": {
+    "length": "mm",
+    "lengthPrecision": 1,
+    "angle": "deg",
+    "anglePrecision": 1
+  },
+  "scale": {
+    "status": "uncalibrated",
+    "nominalMetresPerCssPx": 0.00025
+  },
+  "sketch": {
+    "strokes": [],
+    "primitives": [
+      {
+        "kind": "circle",
+        "id": "01JFM8Q7ZX00000000000R0P01",
+        "center": {
+          "x": 0,
+          "y": 0
+        },
+        "radius": 0.01,
+        "ownerBodyId": "01M9Y8CZ85QB2SSJH27WAVWBSQ"
+      },
+      {
+        "kind": "circle",
+        "id": "01JFM8Q7ZX00000000000R0P02",
+        "center": {
+          "x": 0.03,
+          "y": 0.1
+        },
+        "radius": 0.01
+      },
+      {
+        "kind": "segment",
+        "id": "01JFM8Q7ZX00000000000R0P03",
+        "start": {
+          "x": 0,
+          "y": 0.005
+        },
+        "end": {
+          "x": 0,
+          "y": -0.005
+        },
+        "ownerBodyId": "01M9Y8CZ85QB2SSJH27WAVWBSR"
+      },
+      {
+        "kind": "segment",
+        "id": "01JFM8Q7ZX00000000000R0P04",
+        "start": {
+          "x": 0.04,
+          "y": -0.04
+        },
+        "end": {
+          "x": 0.04,
+          "y": 0.02
+        }
+      },
+      {
+        "kind": "segment",
+        "id": "01M9Y8CZ872EKA9P8GKZG5ZBES",
+        "start": {
+          "x": 0.009999999999999995,
+          "y": 0
+        },
+        "end": {
+          "x": 0.010000000000000005,
+          "y": 0.08
+        }
+      }
+    ]
+  },
+  "model": {
+    "groundBodyId": "01M9Y8CZ81EG2T07MX43KFYPG3",
+    "bodies": [
+      {
+        "id": "01M9Y8CZ81EG2T07MX43KFYPG3",
+        "name": "Ground",
+        "pose": {
+          "x": 0,
+          "y": 0,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01M9Y8CZ86JH7QV1YEB8EWN7FY",
+            "name": "Slider",
+            "x": 0.04,
+            "y": -0.0049999999999999906
+          },
+          {
+            "id": "01M9Y8CZ872EKA9P8GKZG5ZBET",
+            "name": "Slider",
+            "x": 0.01,
+            "y": 0.04
+          }
+        ]
+      },
+      {
+        "id": "01M9Y8CZ85QB2SSJH27WAVWBSQ",
+        "name": "Part 1",
+        "pose": {
+          "x": 0.01,
+          "y": 0.04,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01M9Y8CZ872EKA9P8GKZG5ZBEV",
+            "name": "Slider",
+            "x": 0,
+            "y": 0
+          }
+        ]
+      },
+      {
+        "id": "01M9Y8CZ85QB2SSJH27WAVWBSR",
+        "name": "Part 2",
+        "pose": {
+          "x": 0.04,
+          "y": -0.005,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01M9Y8CZ86JH7QV1YEB8EWN7FZ",
+            "name": "Slider",
+            "x": 0,
+            "y": 9.540979117872439e-18
+          }
+        ]
+      }
+    ],
+    "joints": [
+      {
+        "kind": "prismatic",
+        "id": "01M9Y8CZ86JH7QV1YEB8EWN7G0",
+        "bodyA": "01M9Y8CZ81EG2T07MX43KFYPG3",
+        "bodyB": "01M9Y8CZ85QB2SSJH27WAVWBSR",
+        "purpose": "mechanism",
+        "pointA": "01M9Y8CZ86JH7QV1YEB8EWN7FY",
+        "pointB": "01M9Y8CZ86JH7QV1YEB8EWN7FZ",
+        "axisAngle": 1.5707963267948966
+      },
+      {
+        "kind": "rope",
+        "id": "01M9Y8CZ86JH7QV1YEB8EWN7G1",
+        "bodyA": "01M9Y8CZ81EG2T07MX43KFYPG3",
+        "bodyB": "01M9Y8CZ85QB2SSJH27WAVWBSR",
+        "purpose": "mechanism",
+        "stops": [
+          {
+            "body": "01M9Y8CZ81EG2T07MX43KFYPG3",
+            "center": {
+              "x": 0,
+              "y": 0.1
+            },
+            "radius": 0,
+            "side": "ccw"
+          },
+          {
+            "body": "01M9Y8CZ85QB2SSJH27WAVWBSQ",
+            "center": {
+              "x": 0,
+              "y": 0
+            },
+            "radius": 0.01,
+            "side": "ccw",
+            "primitiveId": "01JFM8Q7ZX00000000000R0P01"
+          },
+          {
+            "body": "01M9Y8CZ81EG2T07MX43KFYPG3",
+            "center": {
+              "x": 0.03,
+              "y": 0.1
+            },
+            "radius": 0.01,
+            "side": "cw",
+            "primitiveId": "01JFM8Q7ZX00000000000R0P02"
+          },
+          {
+            "body": "01M9Y8CZ85QB2SSJH27WAVWBSR",
+            "center": {
+              "x": 0,
+              "y": 0.005
+            },
+            "radius": 0,
+            "side": "ccw"
+          }
+        ],
+        "length": 0.28283185307179587
+      },
+      {
+        "kind": "prismatic",
+        "id": "01M9Y8CZ872EKA9P8GKZG5ZBEW",
+        "bodyA": "01M9Y8CZ81EG2T07MX43KFYPG3",
+        "bodyB": "01M9Y8CZ85QB2SSJH27WAVWBSQ",
+        "purpose": "mechanism",
+        "pointA": "01M9Y8CZ872EKA9P8GKZG5ZBET",
+        "pointB": "01M9Y8CZ872EKA9P8GKZG5ZBEV",
+        "axisAngle": 1.5707963267948966
+      }
+    ],
+    "drivers": []
+  },
+  "measurements": [],
+  "studies": [],
+  "underlays": [],
+  "view": {
+    "center": {
+      "x": 0,
+      "y": 0
+    },
+    "zoom": 1
+  }
+}

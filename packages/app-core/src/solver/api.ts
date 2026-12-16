@@ -88,6 +88,24 @@ export type SolverJoint =
     }
   | {
       /**
+       * Rope, always taut over frictionless pulleys: its length along the stops stays `length`
+       * (straight runs + radius × wrap on each pulley + end drums' winding). Stops are circles
+       * (radius 0 for an anchor) in their body's frame; `ccw` keeps the centre on the rope's
+       * left. Only an end may be a drum (angles at authoring, ground frame).
+       */
+      kind: 'rope';
+      id: string;
+      elements: {
+        body: string;
+        center: Vec2;
+        radius: number;
+        side: 'ccw' | 'cw';
+        drum?: { theta0: number; phi0: number };
+      }[];
+      length: number;
+    }
+  | {
+      /**
        * ADR-014: rack and pinion. r(θ_A − θ_A0) − u·(p_B − originB0) = 0, u = (cos, sin) of
        * axisAngle in the ground frame; the pinion is pinned to ground, the rack slides on ground.
        */

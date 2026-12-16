@@ -336,15 +336,62 @@ export function chainSegments(prims: Primitive[]): { segments: SolverPathSeg[]; 
 }
 
 /** Centreline of a stroke, resampled, smoothed and joined with Catmull–Rom cubics. */
+/** Path segments of a stroke (smoothed); see `strokePath`. */
 export function strokeSegments(stroke: Stroke): SolverPathSeg[] {
-  const raw: Vec2[] = [];
+  return strokePath(stroke).segments;
+}
+
+/**
+ * A stroke whose ends meet is a loop (a hand-drawn cam): ends within the larger of 2 mm and 6%
+ * of its length of each other, around a real area. The overshoot past the meeting point is
+ * trimmed and the gap bridged, so a pin can go round it any number of times.
+ */
+export function closeLoop(raw: Vec2[], total: number): Vec2[] | null {
+  if (raw.length < 8) return null;
+  const tol = Math.max(0.002, 0.06 * total);
+  // Head and tail: the first and last 30% of the length.
+  const cum = [0];
+  for (let i = 1; i < raw.length; i++) cum.push(cum[i - 1]! + len(sub(raw[i]!, raw[i - 1]!)));
+  const head = cum.findIndex((c) => c > 0.3 * total);
+  const tail = cum.findIndex((c) => c >= 0.7 * total);
+  if (head < 1 || tail < 0 || tail <= head) return null;
+  let best = { d: Infinity, i: 0, j: raw.length - 1 };
+  for (let i = 0; i <= head; i++)
+    for (let j = tail; j < raw.length; j++) {
+      const d = len(sub(raw[j]!, raw[i]!));
+      if (d < best.d) best = { d, i, j };
+    }
+  if (!(best.d <= tol)) return null;
+  const loop = raw.slice(best.i, best.j + 1);
+  if (best.d === 0) loop.pop();
+  let area = 0;
+  let length = 0;
+  for (let i = 0; i < loop.length; i++) {
+    const p = loop[i]!;
+    const q = loop[(i + 1) % loop.length]!;
+    area += p[0] * q[1] - q[0] * p[1];
+    length += len(sub(q, p));
+  }
+  // A hairpin (out and back) meets itself too, around almost no area.
+  return Math.abs(area / 2) > 0.02 * length * length ? loop : null;
+}
+
+/** A stroke as a smooth path: uniformly resampled, lightly smoothed, Catmull–Rom cubics. */
+export function strokePath(stroke: Stroke): { segments: SolverPathSeg[]; closed: boolean } {
+  const raw0: Vec2[] = [];
   for (let i = 0; i + 1 < stroke.samples.length; i += 4) {
     const q: Vec2 = [stroke.samples[i]!, stroke.samples[i + 1]!];
-    if (!raw.length || len(sub(q, raw[raw.length - 1]!)) > 0) raw.push(q);
+    if (!raw0.length || len(sub(q, raw0[raw0.length - 1]!)) > 0) raw0.push(q);
   }
+  let total0 = 0;
+  for (let i = 1; i < raw0.length; i++) total0 += len(sub(raw0[i]!, raw0[i - 1]!));
+  if (raw0.length < 2 || !(total0 > 0)) throw new PathError('That stroke is too short to follow.');
+  const loop = closeLoop(raw0, total0);
+  const closed = loop !== null;
+  // A loop is resampled round its closing gap too.
+  const raw = loop ? [...loop, loop[0]!] : raw0;
   let total = 0;
   for (let i = 1; i < raw.length; i++) total += len(sub(raw[i]!, raw[i - 1]!));
-  if (raw.length < 2 || !(total > 0)) throw new PathError('That stroke is too short to follow.');
   // Uniform resampling: about 1/120 of the length, between 0.25 mm and 2 mm.
   const n = Math.max(2, Math.min(600, Math.round(total / Math.min(Math.max(total / 120, 0.00025), 0.002))));
   const step = total / n;
@@ -363,23 +410,23 @@ export function strokeSegments(stroke: Stroke): SolverPathSeg[] {
     const f = l > 0 ? (target - segStartS) / l : 0;
     pts.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
   }
-  pts.push(raw[raw.length - 1]!);
-  // Light smoothing (ends fixed): removes hand jitter, keeps the drawn shape.
+  // A loop's last point is its first again: keep it once.
+  if (!closed) pts.push(raw[raw.length - 1]!);
+  // Light smoothing: removes hand jitter, keeps the drawn shape. Open ends stay fixed; a loop
+  // smooths round.
   let cur = pts;
+  const m = cur.length;
+  const at = (i: number) => cur[closed ? (i + m) % m : i]!;
   for (let pass = 0; pass < 4; pass++) {
     cur = cur.map((p, i) =>
-      i === 0 || i === cur.length - 1
+      !closed && (i === 0 || i === m - 1)
         ? p
-        : [
-            (cur[i - 1]![0] + 2 * p[0] + cur[i + 1]![0]) / 4,
-            (cur[i - 1]![1] + 2 * p[1] + cur[i + 1]![1]) / 4,
-          ],
+        : [(at(i - 1)[0] + 2 * p[0] + at(i + 1)[0]) / 4, (at(i - 1)[1] + 2 * p[1] + at(i + 1)[1]) / 4],
     );
   }
-  // Catmull–Rom tangents with respect to each piece's u ∈ [0, 1]. The ends stay where they were
+  // Catmull–Rom tangents with respect to each piece's u ∈ [0, 1]. Open ends stay where they were
   // drawn, so a wobble right at an end would tilt the end direction: there, take the direction
   // towards the mean of the next few points (one piece long).
-  const m = cur.length;
   const endTan = (from: number, dir: 1 | -1): Vec2 => {
     const k = Math.max(1, Math.min(6, Math.floor((m - 1) / 4)));
     let sx = 0;
@@ -392,16 +439,17 @@ export function strokeSegments(stroke: Stroke): SolverPathSeg[] {
     return l > 0 ? [((dir * sx) / l) * step, ((dir * sy) / l) * step] : [0, 0];
   };
   const tan = cur.map((_, i): Vec2 => {
-    if (i === 0) return endTan(0, 1);
-    if (i === m - 1) return endTan(m - 1, -1);
-    const a = cur[i - 1]!;
-    const b = cur[i + 1]!;
+    if (!closed && i === 0) return endTan(0, 1);
+    if (!closed && i === m - 1) return endTan(m - 1, -1);
+    const a = at(i - 1);
+    const b = at(i + 1);
     return [(b[0] - a[0]) / 2, (b[1] - a[1]) / 2];
   });
   const out: SolverPathSeg[] = [];
   for (let i = 0; i + 1 < m; i++)
     out.push({ kind: 'cubic', p0: cur[i]!, p1: cur[i + 1]!, t0: tan[i]!, t1: tan[i + 1]! });
-  return out;
+  if (closed) out.push({ kind: 'cubic', p0: cur[m - 1]!, p1: cur[0]!, t0: tan[m - 1]!, t1: tan[0]! });
+  return { segments: out, closed };
 }
 
 function maxCorner(segments: SolverPathSeg[], closed: boolean): number {
@@ -444,7 +492,7 @@ export function buildPath(doc: ProjectDocument, ref: PathRef, ownerBodyId: strin
     if (!belongs(s.ownerBodyId))
       throw new PathError('The path must be drawn on ground or on the part it guides.');
     ownerOf = s.ownerBodyId;
-    segments = strokeSegments(s);
+    ({ segments, closed } = strokePath(s));
   } else {
     const prims = ref.primitiveIds.map((id) => doc.sketch.primitives.find((p) => p.id === id));
     if (prims.some((p) => !p)) throw new PathError('Geometry used by the path was deleted.');

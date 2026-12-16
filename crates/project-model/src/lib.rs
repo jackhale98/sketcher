@@ -400,6 +400,43 @@ pub enum Joint {
         #[serde(rename = "originB0")]
         origin_b0: Vec2,
     },
+    #[serde(rename_all = "camelCase")]
+    Rope {
+        #[serde(flatten)]
+        common: JointCommon,
+        stops: Vec<RopeStop>,
+        length: f64,
+    },
+}
+
+/// Which way a rope passes a stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RopeSide {
+    Ccw,
+    Cw,
+}
+
+/// A rope end wound on a drum: angles at authoring, ground frame.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RopeDrum {
+    pub theta0: f64,
+    pub phi0: f64,
+}
+
+/// One stop on a rope's route.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RopeStop {
+    pub body: Id,
+    pub center: Vec2,
+    pub radius: f64,
+    pub side: RopeSide,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primitive_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drum: Option<RopeDrum>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

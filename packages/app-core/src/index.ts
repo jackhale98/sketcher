@@ -39,3 +39,4 @@ export * from './layers.ts';
 export * from './notes.ts';
 export * from './dimensions.ts';
 export * from './shafts.ts';
+export * from './rope.ts';

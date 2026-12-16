@@ -145,6 +145,23 @@ function scaleBody(b: Body, o: Point, k: number, isGround: boolean): Body {
 
 function scaleJoint(j: Joint, o: Point, k: number, ground: Body): Joint {
   switch (j.kind) {
+    case 'rope':
+      // Stops on parts scale with the part's frame; stops on the ground move with the content.
+      return {
+        ...j,
+        length: j.length * k,
+        stops: j.stops.map((st) => ({
+          ...st,
+          radius: st.radius * k,
+          center:
+            st.body === ground.id
+              ? worldToLocal(
+                  ground.pose,
+                  scaleAbout(bodyPointToWorld(ground.pose, st.center.x, st.center.y), o, k),
+                )
+              : { x: st.center.x * k, y: st.center.y * k },
+        })) as typeof j.stops,
+      };
     case 'gear':
     case 'belt':
       return { ...j, radiusA: j.radiusA * k, radiusB: j.radiusB * k };

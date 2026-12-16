@@ -594,6 +594,9 @@
         },
         {
           "$ref": "#/$defs/RackPinionJoint"
+        },
+        {
+          "$ref": "#/$defs/RopeJoint"
         }
       ]
     },
@@ -846,6 +849,69 @@
         },
         "originB0": {
           "$ref": "#/$defs/Vec2"
+        }
+      }
+    },
+    "RopeJoint": {
+      "description": "Rope or cable, always taut, over frictionless pulleys: its length along the route of stops stays `length` (the sum of the straight runs, of radius × wrap angle on each pulley, and of each end drum's winding). Removes one degree of freedom; no coordinate, not drivable. bodyA is the first stop's body and bodyB the last's (they may be the same, e.g. both ground).",
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/JointCommon"
+        }
+      ],
+      "unevaluatedProperties": false,
+      "required": ["kind", "stops", "length"],
+      "properties": {
+        "kind": {
+          "const": "rope"
+        },
+        "stops": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/RopeStop"
+          }
+        },
+        "length": {
+          "$ref": "#/$defs/PositiveLength"
+        }
+      }
+    },
+    "RopeStop": {
+      "description": "One stop on a rope's route, in order from the start: a circle of `radius` (0 for an anchor point or an eyelet) centred at `center` in `body`'s frame, passed counter-clockwise (`ccw`, the centre on the rope's left as it travels from the start) or clockwise. `primitiveId` is the drawn circle it wraps, if any. Only the first or last stop may be a drum, whose turning winds the rope on or off; `theta0` and `phi0` are the drum body's angle and the rope's direction at authoring, in the ground frame.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["body", "center", "radius", "side"],
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/Id"
+        },
+        "center": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0
+        },
+        "side": {
+          "enum": ["ccw", "cw"]
+        },
+        "primitiveId": {
+          "$ref": "#/$defs/Id"
+        },
+        "drum": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["theta0", "phi0"],
+          "properties": {
+            "theta0": {
+              "$ref": "#/$defs/Angle"
+            },
+            "phi0": {
+              "$ref": "#/$defs/Angle"
+            }
+          }
         }
       }
     },

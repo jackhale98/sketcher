@@ -23,9 +23,9 @@ pub use clearance::{CURVE_TOLERANCE, ClearanceResult, clearance};
 pub use drag::{DragResult, DragTarget, drag_solve, driver_inputs};
 pub use error::SolverError;
 pub use model::{
-    BodyDef, BodyIdx, CompiledModel, DriverCoordinate, DriverDef, FixedDef, GearDef, GearMesh, Geom, GroundDef,
-    JointDef, PathOrientation, PinInSlotDef, PinOnPathDef, Pose2, PrismaticDef, RackPinionDef, RangeLimit, RevoluteDef,
-    SolverModel,
+    BodyDef, BodyIdx, CompiledModel, DriverCoordinate, DriverDef, DrumRef, FixedDef, GearDef, GearMesh, Geom,
+    GroundDef, JointDef, PathOrientation, PinInSlotDef, PinOnPathDef, Pose2, PrismaticDef, RackPinionDef, RangeLimit,
+    RevoluteDef, RopeDef, RopeElementDef, RopeSide, SolverModel,
 };
 pub use path::{Path, PathDef, PathEval, PathSeg};
 pub use sample::{SAMPLE_LIMIT, SAMPLE_UNSOLVED, SAMPLE_VALID, SampleResult, SampleSpec, sample};

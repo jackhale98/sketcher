@@ -12,6 +12,7 @@ import {
   LOCKED_HINT,
   bodyPointToWorld,
   bodyById,
+  jointBodies,
   buildSolverModel,
   isSuperseded,
   jointCoordinate,
@@ -87,7 +88,7 @@ export class MechanismSession {
     // Joints of parts on layers out of the mechanism don't count (ADR-016).
     const doc = mechanismView(doc0);
     return (
-      doc.model.joints.some((j) => j.purpose === 'mechanism' && (j.bodyA === bodyId || j.bodyB === bodyId)) &&
+      doc.model.joints.some((j) => j.purpose === 'mechanism' && jointBodies(j).includes(bodyId)) &&
       bodyId !== doc.model.groundBodyId
     );
   }

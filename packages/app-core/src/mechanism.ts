@@ -13,7 +13,7 @@
 
 import type { Body, Driver, Joint, Pose2, ProjectDocument, Study } from '@mechsketch/schema';
 import { mechanismView } from './layers.ts';
-import { bodyById, partsLeftEmpty } from './bodies.ts';
+import { bodyById, jointBodies, partsLeftEmpty } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { bodyPointToWorld } from './coords.ts';
 import { ulid } from './ids.ts';
@@ -188,6 +188,22 @@ export function buildSolverModel(doc0: ProjectDocument, opts: { studyId?: string
           originB0: [j.originB0.x, j.originB0.y],
         };
         break;
+      case 'rope': {
+        if (j.stops.some((st) => !bodyById(doc, st.body))) break;
+        sj = {
+          kind: 'rope',
+          id: j.id,
+          elements: j.stops.map((st) => ({
+            body: st.body,
+            center: [st.center.x, st.center.y] as Vec2,
+            radius: st.radius,
+            side: st.side,
+            ...(st.drum ? { drum: { ...st.drum } } : {}),
+          })),
+          length: j.length,
+        };
+        break;
+      }
       case 'gear':
         sj = {
           kind: 'gear',
@@ -208,7 +224,7 @@ export function buildSolverModel(doc0: ProjectDocument, opts: { studyId?: string
     }
     joints.push(j);
     sjoints.push(sj);
-    for (const id of [a.id, b.id]) if (id !== ground) moving.add(id);
+    for (const id of jointBodies(j)) if (id !== ground) moving.add(id);
   }
 
   const included = new Set(joints.map((j) => j.id));
@@ -227,15 +243,13 @@ export function buildSolverModel(doc0: ProjectDocument, opts: { studyId?: string
   const mech = joints.filter((j) => j.purpose === 'mechanism');
   for (let grew = true; grew;) {
     grew = false;
-    for (const j of mech)
-      for (const [x, y] of [
-        [j.bodyA, j.bodyB],
-        [j.bodyB, j.bodyA],
-      ] as const)
-        if (tied.has(x) && !tied.has(y)) {
-          tied.add(y);
-          grew = true;
-        }
+    for (const j of mech) {
+      const bs = jointBodies(j);
+      if (bs.some((x) => tied.has(x)) && bs.some((x) => !tied.has(x))) {
+        for (const x of bs) tied.add(x);
+        grew = true;
+      }
+    }
   }
   // A part with nothing drawn in it still holds its joints (documents from before erasing the
   // last ink removed the part): name it, since it can lock the mechanism unseen.
@@ -344,6 +358,11 @@ export function jointCoordinate(doc: ProjectDocument, j: Joint): number | null {
 export function jointWorldPoint(doc: ProjectDocument, j: Joint): { x: number; y: number } | null {
   const b = bodyById(doc, j.bodyB);
   if (!b) return null;
+  if (j.kind === 'rope') {
+    const st = j.stops[j.stops.length - 1]!;
+    const sb = bodyById(doc, st.body);
+    return sb ? bodyPointToWorld(sb.pose, st.center.x, st.center.y) : null;
+  }
   const id =
     j.kind === 'pinInSlot' || j.kind === 'pinOnPath'
       ? j.pin

@@ -108,7 +108,8 @@ export type Joint =
   | GearJoint
   | PinOnPathJoint
   | BeltJoint
-  | RackPinionJoint;
+  | RackPinionJoint
+  | RopeJoint;
 /**
  * Point pointA on bodyA coincides with point pointB on bodyB. Coordinate: angle = θ_B − θ_A.
  *
@@ -226,6 +227,20 @@ export type RackPinionJoint = JointCommon & {
   axisAngle: Angle;
   thetaA0: Angle;
   originB0: Vec2;
+};
+/**
+ * Rope or cable, always taut, over frictionless pulleys: its length along the route of stops stays `length` (the sum of the straight runs, of radius × wrap angle on each pulley, and of each end drum's winding). Removes one degree of freedom; no coordinate, not drivable. bodyA is the first stop's body and bodyB the last's (they may be the same, e.g. both ground).
+ *
+ * This interface was referenced by `ProjectDocument`'s JSON-Schema
+ * via the `definition` "RopeJoint".
+ */
+export type RopeJoint = JointCommon & {
+  kind: 'rope';
+  /**
+   * @minItems 2
+   */
+  stops: [RopeStop, RopeStop, ...RopeStop[]];
+  length: PositiveLength;
 };
 /**
  * References may dangle after deletion; such measurements are reported as broken, not removed.
@@ -507,6 +522,23 @@ export interface JointCommon {
 export interface RangeLimit {
   min?: number;
   max?: number;
+}
+/**
+ * One stop on a rope's route, in order from the start: a circle of `radius` (0 for an anchor point or an eyelet) centred at `center` in `body`'s frame, passed counter-clockwise (`ccw`, the centre on the rope's left as it travels from the start) or clockwise. `primitiveId` is the drawn circle it wraps, if any. Only the first or last stop may be a drum, whose turning winds the rope on or off; `theta0` and `phi0` are the drum body's angle and the rope's direction at authoring, in the ground frame.
+ *
+ * This interface was referenced by `ProjectDocument`'s JSON-Schema
+ * via the `definition` "RopeStop".
+ */
+export interface RopeStop {
+  body: Id;
+  center: Vec2;
+  radius: number;
+  side: 'ccw' | 'cw';
+  primitiveId?: Id;
+  drum?: {
+    theta0: Angle;
+    phi0: Angle;
+  };
 }
 /**
  * Prescribes a joint coordinate as a function of the input parameter s.

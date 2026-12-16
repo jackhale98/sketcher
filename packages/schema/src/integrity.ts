@@ -24,6 +24,7 @@ const DRIVABLE: Record<Joint['kind'], ReadonlyArray<'angle' | 'displacement'>> =
   gear: [],
   belt: [],
   rackPinion: [],
+  rope: [],
 };
 
 /**
@@ -108,7 +109,7 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
     for (const side of ['bodyA', 'bodyB'] as const) {
       if (!bodies.has(j[side])) err(`${p}/${side}`, `unknown body ${j[side]}`);
     }
-    if (j.bodyA === j.bodyB) err(p, 'joint connects a body to itself');
+    if (j.bodyA === j.bodyB && j.kind !== 'rope') err(p, 'joint connects a body to itself');
     switch (j.kind) {
       case 'revolute':
       case 'prismatic':
@@ -144,6 +145,27 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
             else if (!owner(q.ownerBodyId)) err(at, `primitive ${id} does not belong to body ${j.bodyA}`);
           });
         }
+        break;
+      }
+      case 'rope': {
+        const last = j.stops.length - 1;
+        if (j.stops[0]!.body !== j.bodyA) err(`${p}/bodyA`, "bodyA is not the first stop's body");
+        if (j.stops[last]!.body !== j.bodyB) err(`${p}/bodyB`, "bodyB is not the last stop's body");
+        j.stops.forEach((st, k) => {
+          const at = `${p}/stops/${k}`;
+          if (!bodies.has(st.body)) err(`${at}/body`, `unknown body ${st.body}`);
+          if (st.drum && k !== 0 && k !== last) err(`${at}/drum`, 'only an end of a rope can wind on a drum');
+          if (st.drum && st.radius <= 0) err(`${at}/radius`, 'a drum needs a positive radius');
+          if (st.primitiveId !== undefined) {
+            const q = primitives.get(st.primitiveId);
+            const owned = (o: string | undefined) =>
+              o === st.body || (o === undefined && st.body === doc.model.groundBodyId);
+            if (!q) err(`${at}/primitiveId`, `unknown primitive ${st.primitiveId}`);
+            else if (q.kind !== 'circle') err(`${at}/primitiveId`, `primitive ${q.id} is not a circle`);
+            else if (!owned(q.ownerBodyId))
+              err(`${at}/primitiveId`, `circle ${q.id} does not belong to body ${st.body}`);
+          }
+        });
         break;
       }
       case 'gear':

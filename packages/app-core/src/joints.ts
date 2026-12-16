@@ -8,7 +8,7 @@
  */
 
 import type { Body, Joint, PathRef, Primitive, ProjectDocument } from '@mechsketch/schema';
-import { bodyById, partPivot, worldToLocal } from './bodies.ts';
+import { bodyById, jointBodies, partPivot, worldToLocal } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { bodyPointToWorld, type Point } from './coords.ts';
 import { ulid } from './ids.ts';
@@ -565,13 +565,16 @@ export function gearJointCommand(
 
 /** Mechanism joints touching a part, for the inspector. */
 export function mechanismJointsOf(doc: ProjectDocument, bodyId: string): Joint[] {
-  return doc.model.joints.filter(
-    (j) => j.purpose === 'mechanism' && (j.bodyA === bodyId || j.bodyB === bodyId),
-  );
+  return doc.model.joints.filter((j) => j.purpose === 'mechanism' && jointBodies(j).includes(bodyId));
 }
 
 /** A short human name for a joint ("Pin to Ground", "Slider on Part 2"). */
 export function jointLabel(doc: ProjectDocument, j: Joint, from: string): string {
+  if (j.kind === 'rope') {
+    const pulleys = j.stops.filter((s, k) => k > 0 && k < j.stops.length - 1 && s.radius > 0).length;
+    const drum = j.stops.some((s) => s.drum);
+    return `${drum ? 'Cable' : 'Rope'} over ${pulleys} ${pulleys === 1 ? 'pulley' : 'pulleys'}${drum ? ' to a drum' : ''}`;
+  }
   const other = j.bodyA === from ? j.bodyB : j.bodyA;
   const name = other === doc.model.groundBodyId ? 'ground' : (bodyById(doc, other)?.name ?? 'a part');
   switch (j.kind) {

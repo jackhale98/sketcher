@@ -4,13 +4,18 @@
  * frames and build the commands that group, dissolve, move and delete parts.
  */
 
-import type { Body, Pose2, Primitive, ProjectDocument, Stroke } from '@mechsketch/schema';
+import type { Body, Joint, Pose2, Primitive, ProjectDocument, Stroke } from '@mechsketch/schema';
 import { SAMPLE_STRIDE } from '@mechsketch/sketch';
 import type { Command } from './commands.ts';
 import { bodyPointToWorld, type Point } from './coords.ts';
 import { entityBox, type Entity } from './document.ts';
 import { EMPTY_BOX, unionBox, type Box } from './geometry.ts';
 import { ulid } from './ids.ts';
+
+/** Every part a joint touches: its two bodies, or each stop of a rope. */
+export function jointBodies(j: Joint): string[] {
+  return j.kind === 'rope' ? [...new Set(j.stops.map((s) => s.body))] : [j.bodyA, j.bodyB];
+}
 
 export function bodyById(doc: ProjectDocument, id: string): Body | undefined {
   return doc.model.bodies.find((b) => b.id === id);
@@ -216,7 +221,7 @@ export function deletionClosure(doc: ProjectDocument, ids: Iterable<string>): Se
   const bodies = new Set(doc.model.bodies.filter((b) => out.has(b.id)).map((b) => b.id));
   for (const s of doc.sketch.strokes) if (s.ownerBodyId && bodies.has(s.ownerBodyId)) out.add(s.id);
   for (const p of doc.sketch.primitives) if (p.ownerBodyId && bodies.has(p.ownerBodyId)) out.add(p.id);
-  for (const j of doc.model.joints) if (bodies.has(j.bodyA) || bodies.has(j.bodyB)) out.add(j.id);
+  for (const j of doc.model.joints) if (jointBodies(j).some((b) => bodies.has(b))) out.add(j.id);
   // A note on a part goes with the part.
   for (const a of doc.annotations ?? []) if (a.ownerBodyId && bodies.has(a.ownerBodyId)) out.add(a.id);
   // A path joint goes with any geometry its path uses (ADR-013).
@@ -235,13 +240,17 @@ export function deletionClosure(doc: ProjectDocument, ids: Iterable<string>): Se
   return out;
 }
 
-/** Path joints whose path uses any of the given stroke or primitive ids. */
+/** Path joints whose path uses, and ropes whose pulleys are, any of the given geometry ids. */
 export function jointsUsingGeometry(doc: ProjectDocument, ids: ReadonlySet<string>): string[] {
   return doc.model.joints
     .filter(
       (j) =>
-        j.kind === 'pinOnPath' &&
-        ('strokeId' in j.path ? ids.has(j.path.strokeId) : j.path.primitiveIds.some((id) => ids.has(id))),
+        (j.kind === 'pinOnPath' &&
+          ('strokeId' in j.path
+            ? ids.has(j.path.strokeId)
+            : j.path.primitiveIds.some((id) => ids.has(id)))) ||
+        // A rope goes with any pulley circle it wraps.
+        (j.kind === 'rope' && j.stops.some((s) => s.primitiveId !== undefined && ids.has(s.primitiveId))),
     )
     .map((j) => j.id);
 }

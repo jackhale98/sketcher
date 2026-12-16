@@ -11,6 +11,7 @@ import {
   PathError,
   segEnd,
   segStart,
+  strokePath,
   strokeSegments,
 } from '../src/path.ts';
 import { createSweepCommand, evaluateStudy, StudyError } from '../src/study.ts';
@@ -81,6 +82,44 @@ describe('stroke paths', () => {
     // Ends are the stroke's ends (the ink is not trimmed).
     close(segStart(segs[0]!), pts[0]!);
     close(segEnd(segs[segs.length - 1]!), pts[pts.length - 1]!);
+  });
+
+  // Hand-drawn loops (owner report): a cam drawn by hand must be a closed path.
+  const ring = (from: number, sweepDeg: number, r = 0.02): [number, number][] =>
+    Array.from({ length: Math.round(sweepDeg / 3) + 1 }, (_, k) => {
+      const f = ((from + 3 * k) * Math.PI) / 180;
+      return [r * Math.cos(f), r * Math.sin(f)] as [number, number];
+    });
+  it('a loop whose ends overshoot, just meet or leave a small gap is closed; the join is smooth', () => {
+    for (const sweep of [372, 360, 348]) {
+      const st = stroke(ring(40, sweep));
+      const d = docWith([st]);
+      const p = buildPath(d, { strokeId: st.id }, d.model.groundBodyId);
+      expect(p.closed, `sweep ${sweep}`).toBe(true);
+      // Close to the circle all the way round, and no corner at the join.
+      expect(p.length).toBeGreaterThan(2 * Math.PI * 0.02 * 0.97);
+      expect(p.length).toBeLessThan(2 * Math.PI * 0.02 * 1.01);
+      expect(p.maxCorner).toBeLessThan(0.1);
+    }
+  });
+
+  it('a wide-open arc, a hairpin and a short scribble stay open', () => {
+    expect(strokePath(stroke(ring(0, 300))).closed).toBe(false);
+    const hairpin: [number, number][] = [
+      ...Array.from({ length: 20 }, (_, k) => [k * 0.002, 0] as [number, number]),
+      ...Array.from({ length: 20 }, (_, k) => [0.038 - k * 0.002, 0.0005] as [number, number]),
+    ];
+    expect(strokePath(stroke(hairpin)).closed).toBe(false);
+    expect(
+      strokePath(
+        stroke([
+          [0, 0],
+          [0.001, 0],
+          [0.001, 0.001],
+          [0, 0.0001],
+        ]),
+      ).closed,
+    ).toBe(false);
   });
 
   it('a dot is not a path', () => {

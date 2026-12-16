@@ -31,6 +31,11 @@ import {
   worldToLocal,
   addLayerCommand,
   moveToLayerCommand,
+  freeRopeBodies,
+  guideAlongRopeCommand,
+  ropeCommand,
+  sideFromTap,
+  type RopeStopSpec,
   type Command,
   type Point,
   type PortLike,
@@ -600,4 +605,149 @@ describe('planes: a compound gear train across two layers (owner request)', () =
     const dd = b.angle(r, ids[3]!);
     for (const i of range(10)) expect(dd(i)).toBeCloseTo(4 * a(i), 6);
   });
+});
+
+describe('ropes and pulleys (owner request): always taut, frictionless, no gravity', () => {
+  /**
+   * A tackle: a rope from a ceiling anchor at x = 0 hangs under each block pulley and over each
+   * ceiling pulley in turn (all r = 10, runs vertical), ending at `end`. The block's pulleys
+   * are one part; it is guided with "Guide along the rope".
+   */
+  function tackle(b: Bench, sheaves: 1 | 2, end: 'hand' | 'drum') {
+    const blockCircles = range(sheaves).map((i) => circle([10 + 40 * i, 40], 10));
+    const block = b.part([...blockCircles, seg([10, 40], [10 + 40 * (sheaves - 1), 40])]);
+    const ceiling = b.loose(...range(sheaves).map((i) => circle([30 + 40 * i, 100], 10)));
+    const x = 40 * sheaves; // the last run comes down here
+    const stops: RopeStopSpec[] = [{ body: b.ground, centre: P(0, 100), radius: 0, side: 'ccw' }];
+    let prev = P(0, 100);
+    for (let i = 0; i < sheaves; i++) {
+      for (const [body, c, tap] of [
+        [block, blockCircles[i]!, P(40 * i, 40)],
+        [b.ground, ceiling[i]!, P(20 + 40 * i, 100)],
+      ] as const) {
+        if (c.kind !== 'circle') throw new Error('circle');
+        const centre = { x: c.center.x, y: c.center.y };
+        stops.push({
+          body,
+          centre,
+          radius: c.radius,
+          side: sideFromTap(prev, centre, tap),
+          primitiveId: c.id,
+        });
+        prev = centre;
+      }
+    }
+    let driven: string;
+    if (end === 'hand') {
+      const guide = b.loose(seg([x, -40], [x, 20]))[0]!;
+      const hand = b.part([seg([x, 0], [x, -10])]);
+      driven = b.slider(hand, guide);
+      stops.push({ body: hand, centre: P(x, 0), radius: 0, side: 'ccw' });
+    } else {
+      const drum = circle([x + 10, 0], 10);
+      const part = b.part([drum]);
+      driven = b.pin(b.ground, part, [x + 10, 0]);
+      const centre = P(x + 10, 0);
+      stops.push({
+        body: part,
+        centre,
+        radius: mm(10),
+        side: sideFromTap(prev, centre, P(x, 0)),
+        primitiveId: drum.id,
+        drum: true,
+      });
+    }
+    const rope = ropeCommand(b.doc, stops);
+    b.run(rope.command);
+    expect(freeRopeBodies(b.doc, rope.jointId)).toEqual([block]);
+    b.run(guideAlongRopeCommand(b.doc, rope.jointId, block).command);
+    expect(freeRopeBodies(b.doc, rope.jointId)).toEqual([]);
+    return { block, driven, stops };
+  }
+
+  it('the side comes from where each pulley is tapped: under the block, over the ceiling', () => {
+    const b = new Bench();
+    const { stops } = tackle(b, 1, 'hand');
+    expect(stops.map((s) => s.side)).toEqual(['ccw', 'ccw', 'cw', 'ccw']);
+    const rope = b.doc.model.joints.find((j) => j.kind === 'rope')!;
+    if (rope.kind !== 'rope') throw new Error('rope');
+    // Runs 60 + 60 + 100 mm and two half turns of r = 10.
+    expect(rope.length * 1000).toBeCloseTo(220 + 20 * Math.PI, 9);
+  });
+
+  it('2:1 tackle: pulling the free end down 20 mm raises the block 10 mm', async () => {
+    const b = new Bench();
+    const { block, driven } = tackle(b, 1, 'hand');
+    const r = await b.drive(driven, 0, mm(-20), 10);
+    allSolved(r);
+    const y = b.track(r, block, [10, 40]);
+    for (const i of range(11)) expect(y(i).y - 40).toBeCloseTo((-r.coords[i]! * 1000) / 2, 6);
+  });
+
+  it('4:1 tackle: two pulleys on each block, four runs carry the block: it moves a quarter as far', async () => {
+    const b = new Bench();
+    const { block, driven } = tackle(b, 2, 'hand');
+    const r = await b.drive(driven, 0, mm(-40), 10);
+    allSolved(r);
+    const y = b.track(r, block, [10, 40]);
+    for (const i of range(11)) expect(y(i).y - 40).toBeCloseTo((-r.coords[i]! * 1000) / 4, 6);
+  });
+
+  it('cable drive: a drum winding the rope in lifts a 4:1 block by r·θ/4 over two turns', async () => {
+    const b = new Bench();
+    const { block, driven } = tackle(b, 2, 'drum');
+    const r = await b.drive(driven, 0, 4 * Math.PI, 24);
+    allSolved(r);
+    const y = b.track(r, block, [10, 40]);
+    for (const i of range(25)) expect(y(i).y - 40).toBeCloseTo((10 * r.coords[i]!) / 4, 6);
+  });
+});
+
+describe('hand-drawn cams (owner report): a full turn wherever the loop was started', () => {
+  /** An eccentric round cam drawn by hand: centre (0, e), radius R, pivot at the origin. */
+  function drawnCam(startDeg: number, dir: 1 | -1, endDeg: number): Stroke {
+    const pts: [number, number][] = [];
+    for (let k = 0; k <= endDeg; k += 3) {
+      const f = deg(startDeg + dir * k);
+      pts.push([25 * Math.sin(f), 8 + 25 * Math.cos(f)]);
+    }
+    return strokeOf(pts);
+  }
+  /** Cam pinned at its pivot, knife-edge follower sliding on the vertical through the pivot. */
+  async function turn(cam: Stroke, to = 2 * Math.PI) {
+    const b = new Bench();
+    const guide = b.loose(seg([0, 20], [0, 90]))[0]!;
+    const camPart = b.part([], [cam]);
+    const follower = b.part(
+      [],
+      [
+        strokeOf([
+          [0, 33],
+          [0, 45],
+          [0, 60],
+        ]),
+      ],
+    );
+    const drive = b.pin(b.ground, camPart, [0, 0]);
+    b.slider(follower, guide);
+    b.curvedSlot(follower, [0, 33], cam);
+    return { b, follower, r: await b.drive(drive, 0, to, 72) };
+  }
+  // Knife edge on the vertical through the pivot of an eccentric round cam (e = 8, R = 25).
+  const tip = (t: number) => 8 * Math.cos(t) + Math.sqrt(25 ** 2 - (8 * Math.sin(t)) ** 2);
+
+  for (const [startDeg, dir, end, what] of [
+    [0, 1, 363, 'from under the follower, overshooting'],
+    [180, 1, 363, 'from the far side, overshooting'],
+    [90, -1, 360, 'clockwise, ends just meeting'],
+    [250, 1, 348, 'with a 12° gap left open'],
+  ] as const) {
+    it(`drawn ${what}: the follower tracks e·cosθ + √(R² − e²sin²θ) for a whole turn`, async () => {
+      const { b, follower, r } = await turn(drawnCam(startDeg, dir, end));
+      allSolved(r);
+      const y = b.track(r, follower, [0, 33]);
+      // The ink is lightly smoothed and resampled: within 0.25 mm of the true profile.
+      for (const i of range(73)) expect(Math.abs(y(i).y - tip(r.coords[i]!))).toBeLessThan(0.25);
+    });
+  }
 });

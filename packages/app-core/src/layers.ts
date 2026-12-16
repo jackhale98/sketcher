@@ -7,7 +7,7 @@
  * makes that one explicit ("Layer 1") and puts everything on it, in the same undo step.
  */
 import type { Annotation, Layer, Primitive, ProjectDocument, Stroke } from '@mechsketch/schema';
-import { deletionClosure } from './bodies.ts';
+import { deletionClosure, jointBodies } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { ulid } from './ids.ts';
 
@@ -65,7 +65,7 @@ export function parkedBodies(doc: ProjectDocument): Set<string> {
 export function mechanismView(doc: ProjectDocument): ProjectDocument {
   const parked = parkedBodies(doc);
   if (!parked.size) return doc;
-  const joints = doc.model.joints.filter((j) => !parked.has(j.bodyA) && !parked.has(j.bodyB));
+  const joints = doc.model.joints.filter((j) => !jointBodies(j).some((b) => parked.has(b)));
   const kept = new Set(joints.map((j) => j.id));
   return {
     ...doc,

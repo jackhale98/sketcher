@@ -215,6 +215,52 @@ pub struct RackPinionDef {
     pub origin_b0: [f64; 2],
 }
 
+/// Which way a rope passes a pulley: counter-clockwise (the pulley's centre on the rope's left
+/// as it travels from the start) or clockwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RopeSide {
+    #[default]
+    Ccw,
+    Cw,
+}
+
+/// A rope end wound on a drum: the drum body's angle and the rope's direction at authoring,
+/// both in the ground frame. Turning the drum winds rope on or off.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DrumRef {
+    pub theta0: f64,
+    pub phi0: f64,
+}
+
+/// One stop on a rope's route, in order from the start: a circle of `radius` (0 for an anchor
+/// point or eyelet) centred at `center` in `body`'s frame, passed on `side`. Only an end may
+/// be a drum.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RopeElementDef {
+    pub body: String,
+    pub center: [f64; 2],
+    #[serde(default)]
+    pub radius: f64,
+    #[serde(default)]
+    pub side: RopeSide,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drum: Option<DrumRef>,
+}
+
+/// Rope (always taut, frictionless pulleys): its length along the route stays `length`:
+/// `Σ straight runs + Σ r·wrap on pulleys + Σ drum terms − length = 0` (see constraints.rs).
+/// Removes one degree of freedom; it has no coordinate of its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RopeDef {
+    pub id: String,
+    pub elements: Vec<RopeElementDef>,
+    pub length: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum JointDef {
@@ -225,6 +271,7 @@ pub enum JointDef {
     Gear(GearDef),
     PinOnPath(PinOnPathDef),
     RackPinion(RackPinionDef),
+    Rope(RopeDef),
 }
 
 impl JointDef {
@@ -237,9 +284,11 @@ impl JointDef {
             JointDef::Gear(j) => &j.id,
             JointDef::PinOnPath(j) => &j.id,
             JointDef::RackPinion(j) => &j.id,
+            JointDef::Rope(j) => &j.id,
         }
     }
 
+    /// The two bodies a two-body joint joins; a rope's first and last stops (checked apart).
     fn bodies(&self) -> (&str, &str) {
         match self {
             JointDef::Revolute(j) => (&j.body_a, &j.body_b),
@@ -249,6 +298,10 @@ impl JointDef {
             JointDef::Gear(j) => (&j.body_a, &j.body_b),
             JointDef::PinOnPath(j) => (&j.body_a, &j.body_b),
             JointDef::RackPinion(j) => (&j.body_a, &j.body_b),
+            JointDef::Rope(j) => (
+                j.elements.first().map_or("", |e| e.body.as_str()),
+                j.elements.last().map_or("", |e| e.body.as_str()),
+            ),
         }
     }
 }
@@ -357,6 +410,8 @@ pub(crate) enum CConstraint {
         ta0: f64,
         o0: [f64; 2],
     },
+    /// Rope length (constraints.rs); the rope's data is `model.ropes[rope]`.
+    Rope { rope: usize },
     /// `r_A(θ_A − θ_A0) + sign·r_B(θ_B − θ_B0) = 0`.
     Gear {
         a: BodyIdx,
@@ -410,6 +465,26 @@ pub(crate) struct CJoint {
     pub max: Option<f64>,
 }
 
+/// A rope stop, resolved: `rho = ±radius` (+ counter-clockwise), `drum` the end's references
+/// (ground frame) when it winds on its body.
+#[derive(Debug, Clone)]
+pub(crate) struct CRopeElem {
+    pub body: BodyIdx,
+    pub p: [f64; 2],
+    pub r: f64,
+    pub sigma: f64,
+    pub drum: Option<DrumRef>,
+}
+
+/// A compiled rope: its stops, its length, and each stop's wrap angle at authoring (radians,
+/// [0, 2π); the wrap is tracked continuously from it).
+#[derive(Debug, Clone)]
+pub(crate) struct CRope {
+    pub elems: Vec<CRopeElem>,
+    pub length: f64,
+    pub wrap0: Vec<f64>,
+}
+
 /// A validated model with ids resolved to indices. Construct with [`CompiledModel::compile`].
 #[derive(Debug, Clone)]
 pub struct CompiledModel {
@@ -439,6 +514,8 @@ pub struct CompiledModel {
     pub(crate) has_corners: bool,
     /// `(q column, path index)` of each path joint.
     pub(crate) path_cols: Vec<(usize, usize)>,
+    /// Ropes, indexed by `CConstraint::Rope`.
+    pub(crate) ropes: Vec<CRope>,
 }
 
 fn finite2(p: [f64; 2]) -> bool {
@@ -499,6 +576,7 @@ impl Builder {
             CConstraint::LineProj { .. }
             | CConstraint::Gear { .. }
             | CConstraint::Rack { .. }
+            | CConstraint::Rope { .. }
             | CConstraint::CoordEq { .. } => &[RowKind::Length],
         };
         for k in kinds {
@@ -562,6 +640,7 @@ impl CompiledModel {
         let n_body_coords = initial_q.len();
         let mut paths: Vec<Path> = Vec::new();
         let mut path_cols: Vec<(usize, usize)> = Vec::new();
+        let mut ropes: Vec<CRope> = Vec::new();
         let pose_by = |bi: BodyIdx| -> Pose2 {
             match bi {
                 BodyIdx::Ground => model.ground.pose,
@@ -578,7 +657,7 @@ impl CompiledModel {
             let (ba, bb) = j.bodies();
             let a = resolve(ba, &ctx)?;
             let bi = resolve(bb, &ctx)?;
-            if a == bi {
+            if a == bi && !matches!(j, JointDef::Rope(_)) {
                 return invalid(format!("joint '{id}' connects a body to itself"));
             }
             let owner = owner_ids.len();
@@ -760,6 +839,73 @@ impl CompiledModel {
                         },
                     );
                     racks.push((id.to_string(), a, bi));
+                }
+                JointDef::Rope(r) => {
+                    let n = r.elements.len();
+                    if n < 2 {
+                        return invalid(format!("rope '{id}' needs at least two stops"));
+                    }
+                    if !r.length.is_finite() || r.length <= 0.0 {
+                        return invalid(format!("rope '{id}' needs a positive finite length"));
+                    }
+                    let mut elems = Vec::with_capacity(n);
+                    for (k, e) in r.elements.iter().enumerate() {
+                        let body = resolve(&e.body, &ctx)?;
+                        if !finite2(e.center) || !e.radius.is_finite() || e.radius < 0.0 {
+                            return invalid(format!("rope '{id}' stop {k} has an invalid centre or radius"));
+                        }
+                        if let Some(d) = e.drum {
+                            if k != 0 && k != n - 1 {
+                                return invalid(format!("rope '{id}': only an end can wind on a drum"));
+                            }
+                            if e.radius <= 0.0 || !d.theta0.is_finite() || !d.phi0.is_finite() {
+                                return invalid(format!(
+                                    "rope '{id}': a drum needs a positive radius and finite references"
+                                ));
+                            }
+                        }
+                        extent = extent.max(norm2(e.center) + e.radius);
+                        elems.push(CRopeElem {
+                            body,
+                            p: e.center,
+                            r: e.radius,
+                            sigma: if e.side == RopeSide::Cw { -1.0 } else { 1.0 },
+                            drum: e.drum,
+                        });
+                    }
+                    // Straight runs need the stops apart; wrap angles at authoring seed the tracking.
+                    let centres: Vec<[f64; 2]> = elems
+                        .iter()
+                        .map(|e| {
+                            let p = pose_by(e.body);
+                            crate::constraints::world_point(p.x, p.y, p.theta, e.p)
+                        })
+                        .collect();
+                    let mut phis = Vec::with_capacity(n - 1);
+                    for s in 0..n - 1 {
+                        let (e0, e1) = (&elems[s], &elems[s + 1]);
+                        let d = [centres[s + 1][0] - centres[s][0], centres[s + 1][1] - centres[s][1]];
+                        let dd = norm2(d);
+                        let delta = e1.sigma * e1.r - e0.sigma * e0.r;
+                        if dd <= delta.abs() + 1e-12 {
+                            return invalid(format!(
+                                "rope '{id}': stops {s} and {} are too close for a straight run between them",
+                                s + 1
+                            ));
+                        }
+                        phis.push(d[1].atan2(d[0]) - (delta / dd).asin());
+                    }
+                    let mut wrap0 = vec![0.0; n];
+                    for k in 1..n - 1 {
+                        let w = elems[k].sigma * (phis[k] - phis[k - 1]);
+                        wrap0[k] = w.rem_euclid(std::f64::consts::TAU);
+                    }
+                    b.push(owner, CConstraint::Rope { rope: ropes.len() });
+                    ropes.push(CRope {
+                        elems,
+                        length: r.length,
+                        wrap0,
+                    });
                 }
                 JointDef::PinOnPath(p) => {
                     if !finite2(p.pin) || !p.relative_angle.is_finite() {
@@ -978,6 +1124,7 @@ impl CompiledModel {
             path_cols,
             paths,
             n_body_coords,
+            ropes,
         })
     }
 

@@ -50,6 +50,16 @@ export function resizeCommand(
         if (!a && !c) return [];
         return [{ ...j, ...(a ? { radiusA: size.radius! } : {}), ...(c ? { radiusB: size.radius! } : {}) }];
       });
+      // A rope around the circle runs on the new radius (its length stays: the mechanism
+      // reassembles, or says it cannot).
+      for (const j of doc.model.joints)
+        if (j.kind === 'rope' && j.stops.some((st) => st.primitiveId === p.id))
+          joints.push({
+            ...j,
+            stops: j.stops.map((st) =>
+              st.primitiveId === p.id ? { ...st, radius: size.radius! } : st,
+            ) as typeof j.stops,
+          });
       if (joints.length) commands.push({ type: 'replace', items: { joints } });
     }
   } else return null;

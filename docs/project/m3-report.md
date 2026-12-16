@@ -33,7 +33,7 @@
 
 ## Needs the owner
 
-- **Python numpy/scipy** were used to generate fixtures (build-time only; nothing ships or runs in CI). They are a new tool dependency that I added without asking first; approve, or I replace the gripper's expected values with a standard-library solver.
+- **Python numpy/scipy** were used to generate fixtures (build-time only; nothing ships or runs in CI). They are a new tool dependency that I added without asking first; approve, or I replace the gripper's expected values with a standard-library solver. **Approved by the owner on 2026-12-15.**
 - Device budgets: done on the iPhone (all met); tablet and Supernote still to run.
 
 ## Known limits
