@@ -7,17 +7,26 @@
  * end on another stroke, strokes that cross, an end on a pivot mark, ground line or block) →
  * give strokes roles (link, ground line, hatching, pivot mark, block, unused) → suggestions.
  */
-import type { Primitive, ProjectDocument } from '@mechsketch/schema';
+import type { Joint, Primitive, ProjectDocument } from '@mechsketch/schema';
 import { SAMPLE_STRIDE } from '@mechsketch/sketch';
-import { bodyById, makePartCommand, worldEntity, worldToLocal } from './bodies.ts';
+import { bodyById, jointBodies, makePartCommand, worldEntity, worldToLocal } from './bodies.ts';
 import { applyCommand, type Command } from './commands.ts';
 import type { Point } from './coords.ts';
 import { isApproximate } from './document.ts';
 import { dist, distToSegment } from './geometry.ts';
 import { ulid } from './ids.ts';
-import { beltJointCommand, gearJointCommand, pinJointCommand } from './joints.ts';
+import { freeFollower, guideFollowerCommand } from './cam.ts';
+import {
+  beltJointCommand,
+  curvedSlotJointCommand,
+  gearJointCommand,
+  pinJointCommand,
+  rackJointCommand,
+  sliderJointCommand,
+} from './joints.ts';
 import { layerOf, planes } from './layers.ts';
 import { jointWorldPoint } from './mechanism.ts';
+import { pathRefFor } from './path.ts';
 import { formatLength } from './units.ts';
 
 export type ShapeKind = 'line' | 'circle' | 'arc';
@@ -55,17 +64,38 @@ export type Suggestion =
       crossed: boolean;
       at: Point;
       reason: string;
-    };
+    }
+  /** A circle touching a straight line on another part: a rack and pinion. */
+  | { id: string; kind: 'rack'; wheel: string; rack: string; at: Point; reason: string }
+  /**
+   * The end of a part resting on the edge of a closed shape on a part that turns: a cam and its
+   * follower (`tip` on the edge). `guide`: the follower is held by nothing else, so accepting
+   * also guides it in a straight line toward the cam (as the Cam joint offers).
+   */
+  | {
+      id: string;
+      kind: 'cam';
+      cam: string;
+      follower: string;
+      tip: Point;
+      guide: boolean;
+      at: Point;
+      reason: string;
+    }
+  /** A block sitting on a straight line, or a rod lying along one: a slider on that line. */
+  | { id: string; kind: 'slide'; slider: string; guide: string; at: Point; reason: string };
 
 export interface Recognition {
   suggestions: Suggestion[];
+  /** Joint suggestions left out because accepting one would stop the mechanism moving. */
+  locking: Suggestion[];
   /** The tolerance used (m): see ADR-015. */
   tolerance: number;
   /** Every loose stroke's fit and role, for the overlay and for tests. */
   items: { id: string; role: Role; fit: Fit }[];
 }
 
-export type Role = 'link' | 'block' | 'groundLine' | 'hatch' | 'mark' | 'wheel' | 'belt' | 'unused';
+export type Role = 'link' | 'block' | 'groundLine' | 'hatch' | 'mark' | 'wheel' | 'belt' | 'rack' | 'unused';
 
 interface Item {
   id: string;
@@ -446,6 +476,69 @@ export function recognize(doc: ProjectDocument): Recognition {
       r2.role = 'belt';
     }
 
+  // Racks, cams and slides (owner-approved 2026-12-16; ADR-015 amendment).
+  const g0 = doc.model.groundBodyId;
+  const joined = (a: string | null, b: string | null, kinds: string[]) =>
+    !!a &&
+    !!b &&
+    doc.model.joints.some(
+      (j) =>
+        kinds.includes(j.kind) &&
+        j.purpose === 'mechanism' &&
+        jointBodies(j).includes(a) &&
+        jointBodies(j).includes(b),
+    );
+  const seg = (i: Item) => ({ a: i.pts[0]!, b: i.pts[i.pts.length - 1]! });
+  /** Where q falls along a straight item: distance off its line, and how far along (0…length). */
+  const along = (q: Point, i: Item) => {
+    const { a, b } = seg(i);
+    const len = dist(a, b) || 1e-12;
+    const ux = (b.x - a.x) / len;
+    const uy = (b.y - a.y) / len;
+    const s0 = (q.x - a.x) * ux + (q.y - a.y) * uy;
+    return { off: Math.abs((q.x - a.x) * uy - (q.y - a.y) * ux), s: s0, len };
+  };
+  const straightItems = items.filter(
+    (i) => straight(i) && i.role !== 'belt' && i.role !== 'hatch' && i.role !== 'rack',
+  );
+  const drivesMore: Suggestion[] = [];
+  const hatched = (r: Item) =>
+    loose.some(
+      (h) =>
+        h !== r &&
+        straight(h) &&
+        h.length < 0.2 * medLen &&
+        ends(h).some((e) => distToPoly(e, r.pts).d < 2 * tol),
+    );
+  // Rack: a circle (on a part, or loose) touching a straight line, away from the line's ends, on
+  // another part or loose ink (the rack must be able to slide, so not a ground line).
+  for (const w of wheels) {
+    const c = circleOf(w)!;
+    for (const r of straightItems) {
+      if (r.body && r.body === w.body) continue;
+      // A hatched line is the ground, and a rack must slide.
+      if (!r.body && hatched(r)) continue;
+      if (!itemsMeet(w, r)) continue;
+      if (joined(w.body, r.body, ['rackPinion'])) continue;
+      const h = along(c.center, r);
+      const meshTol = Math.max(tol, 0.06 * c.radius);
+      if (Math.abs(h.off - c.radius) > meshTol || h.s < 2 * tol || h.s > h.len - 2 * tol) continue;
+      const { a, b } = seg(r);
+      const t = h.s / h.len;
+      drivesMore.push({
+        id: `rack:${w.id}+${r.id}`,
+        kind: 'rack',
+        wheel: w.id,
+        rack: r.id,
+        at: { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t },
+        reason: `circle touches the line (within ${L(Math.abs(h.off - c.radius))})`,
+      });
+      if (!w.body && w.role === 'unused') w.role = 'wheel';
+      if (!r.body) r.role = 'rack';
+    }
+  }
+  // Cams and slides come after the ground and block readings below.
+
   // Roles of loose ink, before junctions: hatching, long lines, small closed shapes.
   const long = loose.filter((i) => straight(i) && i.length >= 0.8 * medLen && i.role === 'unused');
   for (const it of loose) {
@@ -480,6 +573,88 @@ export function recognize(doc: ProjectDocument): Recognition {
         }),
     );
     if (rests) g.role = 'groundLine';
+  }
+
+  // Cam: a closed shape on a part that turns (pinned), and the end of a part (or a loose stroke)
+  // resting on its edge.
+  const turns = (b: string | null) =>
+    !!b && doc.model.joints.some((j) => j.kind === 'revolute' && jointBodies(j).includes(b));
+  const camItems = items.filter((i) => i.closed && i.body && turns(i.body) && i.length > 8 * tol);
+  for (const cm of camItems) {
+    for (const f of items) {
+      if (f.closed || f === cm || (f.body && f.body === cm.body) || f.role === 'hatch' || f.role === 'belt')
+        continue;
+      if (f.role === 'groundLine' || (!f.body && f.length < 4 * tol)) continue;
+      if (joined(cm.body, f.body, ['pinOnPath', 'pinInSlot'])) continue;
+      for (const e of ends(f)) {
+        const h = distToPoly(e, cm.pts);
+        if (h.d >= tol) continue;
+        const free =
+          !f.body ||
+          !doc.model.joints.some((j) => j.purpose === 'mechanism' && jointBodies(j).includes(f.body!));
+        drivesMore.push({
+          id: `cam:${cm.id}+${f.id}`,
+          kind: 'cam',
+          cam: cm.id,
+          follower: f.id,
+          tip: e,
+          guide: free,
+          at: e,
+          reason: `end rests on the edge of a turning part (within ${L(h.d)})${free ? '; guided toward its centre' : ''}`,
+        });
+        break;
+      }
+    }
+  }
+  // Slide: a block whose centre sits on a straight line, or a straight rod lying along one, the
+  // line on the ground or on another part.
+  const guides = straightItems.filter((i) => i.length >= 0.5 * medLen);
+  const collinear = new Set<string>();
+  for (const g of guides) {
+    for (const sl of items) {
+      if (sl === g || (sl.body && sl.body === g.body) || sl.role === 'hatch' || sl.role === 'belt') continue;
+      if (joined(sl.body ?? null, g.body ?? g0, ['prismatic'])) continue;
+      if (!g.body && !sl.body && g.role !== 'groundLine') continue; // two loose lines: not a cue
+      let at: Point | null = null;
+      let why = '';
+      const inDrive = drives.some(
+        (x) => (x.kind === 'gear' || x.kind === 'belt') && x.wheels.includes(sl.id),
+      );
+      const block = sl.role === 'block' || (!!sl.body && sl.closed && diag(sl) < 1.2 * medLen && !inDrive);
+      if (block && !drivesMore.some((x) => x.kind === 'rack' && x.wheel === sl.id)) {
+        const c = centre(sl);
+        const h = along(c, g);
+        if (h.off <= 0.5 * diag(sl) + tol && h.s > 0 && h.s < h.len) {
+          at = c;
+          why = 'block sits on a straight line';
+        }
+      } else if (straight(sl) && sl.length > 4 * tol && sl.length < 0.9 * g.length) {
+        const [p, q] = ends(sl) as [Point, Point];
+        const hp = along(p, g);
+        const hq = along(q, g);
+        if (
+          hp.off < tol &&
+          hq.off < tol &&
+          hp.s > -tol &&
+          hq.s > -tol &&
+          hp.s < hp.len + tol &&
+          hq.s < hq.len + tol
+        ) {
+          at = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+          why = 'rod lies along a straight line';
+          collinear.add(`${sl.id}|${g.id}`);
+        }
+      }
+      if (!at) continue;
+      drivesMore.push({
+        id: `slide:${sl.id}+${g.id}`,
+        kind: 'slide',
+        slider: sl.id,
+        guide: g.id,
+        at,
+        reason: why,
+      });
+    }
   }
 
   // Members: existing parts, loose candidates (decided below), ground cues.
@@ -614,7 +789,7 @@ export function recognize(doc: ProjectDocument): Recognition {
     if (candidate(it)) it.role = inJunction.has(it.id) ? (it.role === 'block' ? 'block' : 'link') : 'unused';
 
   // Suggestions.
-  const suggestions: Suggestion[] = [...drives];
+  const suggestions: Suggestion[] = [...drives, ...drivesMore];
   for (const it of loose)
     if (it.role === 'link' || it.role === 'block')
       suggestions.push({
@@ -626,7 +801,24 @@ export function recognize(doc: ProjectDocument): Recognition {
       });
   const ground = doc.model.groundBodyId;
   const bodyKey = (m: Member) => (m.kind === 'ground' ? ground : m.kind === 'body' ? m.id : `item:${m.id}`);
-  for (const j of merged) {
+  for (const j0 of merged) {
+    // A rod lying along a line slides on it (above): where its ends touch the line is not a pin
+    // to that line (a part pinned there to the rod keeps its pin).
+    const along0 = [...collinear].map((pair) => pair.split('|') as [string, string]);
+    const drop = new Set(
+      along0.flatMap(([r, g]) => {
+        if (!j0.keys.includes(r)) return [];
+        const gi = items.find((i) => i.id === g);
+        return gi?.body ? [`body:${gi.body}`, `item:${g}`] : ['ground', `item:${g}`];
+      }),
+    );
+    const j = drop.size
+      ? {
+          ...j0,
+          members: j0.members.filter((m) => !drop.has(m.kind === 'ground' ? 'ground' : `${m.kind}:${m.id}`)),
+          keys: j0.keys.filter((k) => !drop.has(k === 'ground' ? 'ground' : `item:${k}`)),
+        }
+      : j0;
     const members = [...new Map(j.members.map((m) => [bodyKey(m), m])).values()];
     if (members.length < 2) continue;
     // Already joined here (every member to the first, by an existing joint at this point)?
@@ -662,11 +854,126 @@ export function recognize(doc: ProjectDocument): Recognition {
       reason: `ink within ${L(it.fit.rms)} of a ${kind === 'line' ? 'straight line' : kind}`,
     });
   }
+  // Leave out joints that would stop the mechanism moving (a count of freedoms: 3 per part, less
+  // what each joint takes), and put the ones that leave it one freedom first.
+  const shown: Suggestion[] = [];
+  const locking: Suggestion[] = [];
+  for (const sg of suggestions) {
+    const m = mobility(doc, sg, suggestions);
+    if (m && m.before >= 1 && m.after < 1) locking.push(sg);
+    else shown.push(sg);
+  }
   return {
-    suggestions,
+    suggestions: shown,
+    locking,
     tolerance: tol,
     items: loose.map((i) => ({ id: i.id, role: i.role, fit: i.fit })),
   };
+}
+
+// ---------- freedoms ----------
+
+/** Freedoms each joint takes (Grübler): a pin or a slider 2, a weld 3, the rest 1. */
+const COST: Record<Joint['kind'], number> = {
+  revolute: 2,
+  prismatic: 2,
+  fixed: 3,
+  pinInSlot: 1,
+  pinOnPath: 1,
+  gear: 1,
+  belt: 1,
+  rackPinion: 1,
+  rope: 1,
+};
+
+/**
+ * Freedoms of the parts a joint suggestion touches (and everything joined to them), before and
+ * after accepting it, by count: 3 per part, less what each joint takes. Ink that would become a
+ * part counts as a free part. A count, not a solve: redundant joints can fool it, so it only
+ * hides suggestions that would plainly lock the mechanism. Null for parts and shapes.
+ */
+export function mobility(
+  doc: ProjectDocument,
+  s: Suggestion,
+  all: readonly Suggestion[],
+): { before: number; after: number } | null {
+  if (s.kind === 'part' || s.kind === 'shape') return null;
+  const g = doc.model.groundBodyId;
+  const ownerOf = (id: string) =>
+    doc.sketch.strokes.find((x) => x.id === id)?.ownerBodyId ??
+    doc.sketch.primitives.find((x) => x.id === id)?.ownerBodyId;
+  const bodyKey = (id: string) => {
+    const o = ownerOf(id);
+    if (o) return o;
+    const ps = all.find((x) => x.kind === 'part' && x.itemIds.includes(id));
+    return `new:${ps ? ps.id : id}`;
+  };
+  const mech = doc.model.joints.filter((j) => j.purpose === 'mechanism');
+  const pinned = (b: string) =>
+    !b.startsWith('new:') &&
+    mech.some((j) => j.kind === 'revolute' && jointBodies(j).includes(b) && jointBodies(j).includes(g));
+  const sliding = (b: string) =>
+    !b.startsWith('new:') &&
+    mech.some((j) => j.kind === 'prismatic' && jointBodies(j).includes(b) && jointBodies(j).includes(g));
+  let bodies: string[];
+  let cost: number;
+  switch (s.kind) {
+    case 'pin': {
+      bodies = [
+        ...new Set(
+          s.members.map((m) => (m.kind === 'ground' ? g : m.kind === 'body' ? m.id : bodyKey(m.id))),
+        ),
+      ];
+      cost = 2 * (bodies.length - 1);
+      break;
+    }
+    case 'gear':
+    case 'belt': {
+      bodies = s.wheels.map(bodyKey);
+      cost = 1 + 2 * bodies.filter((b) => !pinned(b)).length;
+      bodies.push(g);
+      break;
+    }
+    case 'rack': {
+      const pinion = bodyKey(s.wheel);
+      const rack = bodyKey(s.rack);
+      bodies = [pinion, rack, g];
+      cost = 1 + (pinned(pinion) ? 0 : 2) + (sliding(rack) ? 0 : 2);
+      break;
+    }
+    case 'cam': {
+      bodies = [bodyKey(s.cam), bodyKey(s.follower), ...(s.guide ? [g] : [])];
+      cost = 1 + (s.guide ? 2 : 0);
+      break;
+    }
+    case 'slide': {
+      bodies = [bodyKey(s.slider), ownerOf(s.guide) ?? g];
+      cost = 2;
+      break;
+    }
+  }
+  // The parts joined to these (union-find over the mechanism's joints).
+  const parent = new Map<string, string>();
+  const find = (x: string): string => {
+    const p = parent.get(x) ?? x;
+    if (p === x) return x;
+    const r = find(p);
+    parent.set(x, r);
+    return r;
+  };
+  const join = (a: string, b: string) => parent.set(find(a), find(b));
+  for (const j of mech) {
+    const bs = jointBodies(j);
+    for (const b of bs.slice(1)) join(bs[0]!, b);
+  }
+  for (const b of bodies.slice(1)) join(bodies[0]!, b);
+  const root = find(bodies[0]!);
+  const inSet = (b: string) => find(b) === root;
+  const existing = doc.model.bodies.filter((b) => b.id !== g && inSet(b.id)).length;
+  const fresh = new Set(bodies.filter((b) => b.startsWith('new:'))).size;
+  const taken = mech.filter((j) => jointBodies(j).some(inSet)).reduce((n, j) => n + COST[j.kind], 0);
+  const before = 3 * (existing + fresh) - taken;
+  return { before, after: before - cost };
 }
 
 // ---------- accepting ----------
@@ -699,6 +1006,8 @@ export interface AcceptOptions {
   join?: boolean;
   /** A belt the other way round (open ↔ crossed). */
   flip?: boolean;
+  /** A cam without the straight guide for its follower. */
+  noGuide?: boolean;
 }
 
 /**
@@ -716,55 +1025,109 @@ export function acceptCommand(
       command: { type: 'add', primitives: [{ ...s.primitive, id: ulid() }] },
       label: `Add ${s.shape} from ink`,
     };
-  if (s.kind === 'gear' || s.kind === 'belt') {
+  if (s.kind === 'gear' || s.kind === 'belt' || s.kind === 'rack' || s.kind === 'cam' || s.kind === 'slide') {
     const commands: Command[] = [];
     let d = doc;
     const run = (c: Command) => {
       commands.push(c);
       d = applyCommand(d, c).doc;
     };
-    // Each wheel needs a circle on its own part: fit one to the ink (the ink stays), then make
-    // the part (or put the circle on the wheel's part when it already has one).
-    const circleIds = s.wheels.map((id) => {
+    const owner = (id: string) =>
+      d.sketch.strokes.find((x) => x.id === id)?.ownerBodyId ??
+      d.sketch.primitives.find((x) => x.id === id)?.ownerBodyId;
+    /** The part an item is on, making it (with its suggested part's ink) when it is loose. */
+    const bodyFor = (id: string, also: string[] = []): string => {
+      const o = owner(id);
+      if (o) return o;
+      const sug = all.find((x) => x.kind === 'part' && x.itemIds.includes(id));
+      const r = makePartCommand(d, [...new Set([...(sug?.kind === 'part' ? sug.itemIds : [id]), ...also])]);
+      if (!r) throw new Error('That ink could not be made into a part.');
+      run(r.command);
+      return r.bodyId;
+    };
+    /**
+     * Exact geometry for an item: the primitive itself, or one fitted to the ink (the ink stays,
+     * and the fit names it). On the ink's part; loose ink becomes a part when `part` is asked.
+     */
+    const exact = (id: string, want: 'circle' | 'segment', part: boolean): string => {
       const prim = d.sketch.primitives.find((p) => p.id === id);
-      if (prim?.kind === 'circle') {
-        if (!prim.ownerBodyId) run(makePartCommand(d, [id])!.command);
+      if (prim) {
+        if (prim.kind !== want) throw new Error('That is no longer the right shape.');
+        if (part && !prim.ownerBodyId) run(makePartCommand(d, [id])!.command);
         return id;
       }
-      const it = recognize(d).items.find((x) => x.id === id);
       const st = d.sketch.strokes.find((x) => x.id === id);
-      const fit = it?.fit.primitive ?? fitOwnedCircle(d, id);
-      if (!st || fit?.kind !== 'circle') throw new Error('That wheel is no longer a circle.');
+      const made = d.sketch.primitives.find((p) => p.kind === want && p.sourceStrokeIds?.includes(id));
+      if (st && made) {
+        if (part && !made.ownerBodyId) bodyFor(id, [made.id]);
+        return made.id;
+      }
+      const fit =
+        want === 'circle'
+          ? (recognize(d).items.find((x) => x.id === id)?.fit.primitive ?? fitOwnedCircle(d, id))
+          : fitInk(d, id);
+      if (!st || fit?.kind !== want)
+        throw new Error(
+          want === 'circle' ? 'That wheel is no longer a circle.' : 'That line is no longer straight.',
+        );
       const cid = ulid();
-      const owner = st.ownerBodyId ? bodyById(d, st.ownerBodyId) : undefined;
-      const centre = owner ? worldToLocal(owner.pose, fit.center) : fit.center;
+      const ob = st.ownerBodyId ? bodyById(d, st.ownerBodyId) : undefined;
+      const local = (q: Point) => (ob ? worldToLocal(ob.pose, q) : q);
+      const geometry =
+        fit.kind === 'circle'
+          ? { kind: 'circle' as const, center: local(fit.center), radius: fit.radius }
+          : fit.kind === 'segment'
+            ? { kind: 'segment' as const, start: local(fit.start), end: local(fit.end) }
+            : null;
       run({
         type: 'add',
         primitives: [
           {
-            kind: 'circle',
+            ...geometry!,
             id: cid,
-            center: centre,
-            radius: fit.radius,
             sourceStrokeIds: [id],
-            ...(owner ? { ownerBodyId: owner.id } : {}),
+            ...(ob ? { ownerBodyId: ob.id } : {}),
             ...(st.layerId ? { layerId: st.layerId } : {}),
-          },
+          } as Primitive,
         ],
       });
-      if (!owner) run(makePartCommand(d, [id, cid])!.command);
+      if (part && !ob) bodyFor(id, [cid]);
       return cid;
-    });
-    const [a, b] = circleIds as [string, string];
-    run(
-      s.kind === 'gear'
-        ? gearJointCommand(d, { circleA: a, circleB: b }).command
-        : beltJointCommand(d, { circleA: a, circleB: b, crossed: s.crossed !== !!opts.flip }).command,
-    );
-    return {
-      command: { type: 'batch', commands },
-      label: s.kind === 'gear' ? 'Add gears' : s.crossed !== !!opts.flip ? 'Add crossed belt' : 'Add belt',
     };
+    if (s.kind === 'gear' || s.kind === 'belt') {
+      // Each wheel needs a circle on its own part.
+      const [a, b] = s.wheels.map((id) => exact(id, 'circle', true)) as [string, string];
+      run(
+        s.kind === 'gear'
+          ? gearJointCommand(d, { circleA: a, circleB: b }).command
+          : beltJointCommand(d, { circleA: a, circleB: b, crossed: s.crossed !== !!opts.flip }).command,
+      );
+      return {
+        command: { type: 'batch', commands },
+        label: s.kind === 'gear' ? 'Add gears' : s.crossed !== !!opts.flip ? 'Add crossed belt' : 'Add belt',
+      };
+    }
+    if (s.kind === 'rack') {
+      const circle = exact(s.wheel, 'circle', true);
+      const line = exact(s.rack, 'segment', true);
+      run(rackJointCommand(d, { circle, rackLine: line }).command);
+      return { command: { type: 'batch', commands }, label: 'Add rack and pinion' };
+    }
+    if (s.kind === 'slide') {
+      const slider = bodyFor(s.slider);
+      const guide = exact(s.guide, 'segment', false);
+      run(sliderJointCommand(d, { slider, guideId: guide }).command);
+      return { command: { type: 'batch', commands }, label: 'Add slider' };
+    }
+    // A cam: the follower's tip rides the cam's edge; a free follower is guided toward the cam.
+    const follower = bodyFor(s.follower);
+    const path = pathRefFor(d, s.cam);
+    if (typeof path === 'string') throw new Error(path);
+    const cam = curvedSlotJointCommand(d, { pinBody: follower, at: s.tip, path });
+    run(cam.command);
+    if (s.guide && !opts.noGuide && freeFollower(d, cam.jointId))
+      run(guideFollowerCommand(d, cam.jointId).command);
+    return { command: { type: 'batch', commands }, label: 'Add cam' };
   }
   if (s.kind === 'part') {
     const r = makePartCommand(doc, s.itemIds);

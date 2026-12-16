@@ -37,10 +37,19 @@ Plan §10: recognition is assistance, never a requirement. Manual authoring (Mak
 - **Layers** (settings → Show): ink, lines and shapes, joints, measurements and notes, images. This is a setting of the device, not of the document. Hidden ink and shapes leave the scene index, so they are neither drawn, tapped nor snapped to. Exports always show everything.
 - **Notes** (Measure → Note): `annotations` in the document (schema v1, optional; added without a version bump, owner 2026-12-15). A note tapped onto a part stores its point in the part's frame, so it moves with the part and is deleted with it. Calibration scales notes with the drawing. Notes can be edited and deleted from the inspector, appear in SVG and PDF, and are shown with the measurements layer.
 
-## Out of scope for M6
+## Amendment 2026-12-16 (owner-approved: "Do it")
 
-Sliders, slots and racks are not suggested yet (the Joint tool does them in a few taps). There is no learning from the user's accepts and dismisses.
+The owner asked for sliders and more, which was this ADR's revisit trigger. Added:
+
+- **Rack and pinion:** a circle touching a straight line (within 6% of the radius), away from the line's ends, the line loose ink or on another part. A line with hatching on it is the ground, not a rack. Accepting fits the circle and line, makes the parts, and adds the mesh, with the pinion's axle and the rack's slider as the Joint tool does.
+- **Cam:** a closed shape on a part pinned somewhere (it turns), and an end of another part or loose stroke on its edge (within the tolerance). When nothing else holds the follower, accepting also guides it in a straight line toward the cam's pivot, as the Cam joint offers; "Without the guide" leaves it free.
+- **Slide:** a block whose centre sits on a straight line, or a straight rod lying along one, the line on the ground or another part. A rod's ends on its guide are not offered as pins to it.
+- **Freedoms:** each joint suggestion is counted (3 per part, less 2 per pin or slider, 3 per weld, 1 per gear, belt, rack, cam, slot or rope, with axles and sliders the accept would add; loose ink that would become a part counts as a free part). A suggestion that would take the parts it touches from one freedom or more to none is left out, and the Suggest card says how many were left out. A count, not a solve: redundant joints can fool it, so it only leaves out what plainly locks.
+
+## Out of scope
+
+Slots (a pin between two parallel lines) and ropes are not suggested (the Joint tool does them). There is no learning from the user's accepts and dismisses.
 
 ## Revisit if
 
-The fixtures show a ground-cue rule that misfires often, or the owner wants sliders suggested.
+The fixtures show a ground-cue rule that misfires often, the freedom count hides a suggestion that was wanted, or the owner wants slots suggested.

@@ -98,6 +98,8 @@ test('settings offer the three pen ink modes only inside the wrapper', async ({ 
     'Browser draws',
   ]);
   await expect(page.getByTestId('native-ink-stats')).toContainText('Firmware pen: on');
+  // What reached the page (for taps that do not act on the device).
+  await expect(page.getByTestId('input-diag')).toContainText('Page input:');
   await select.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `test-results/screenshots/${info.project.name}-native-ink-settings.png` });
   await select.selectOption('app');

@@ -245,3 +245,39 @@ test('Suggest: gears from two touching circles, a belt from two circles and two 
     'Nothing to suggest: draw links whose ends meet',
   );
 });
+
+test('Suggest: a cam whose follower rests on it, with the follower guided; locking pins left out', async ({
+  page,
+}, info) => {
+  // An egg-shaped cam turning about (200,300), and a rod standing on its top edge.
+  const egg: [number, number][] = Array.from({ length: 49 }, (_, k) => {
+    const t = (2 * Math.PI * k) / 48;
+    const r = 50 + 16 * Math.sin(t);
+    return [200 + r * Math.cos(t), 300 - r * Math.sin(t)];
+  });
+  await tool(page, 'pen');
+  await gesture(page, egg, { kind: 'pen', id: 3 });
+  await gesture(page, wobble([200, 300], [200, 340]), { kind: 'pen', id: 3 }); // a spoke at the shaft
+  await tool(page, 'select');
+  await page.keyboard.press('Escape');
+  await gesture(page, [[250, 300]], { kind: 'mouse', id: 1 });
+  await gesture(page, [[200, 320]], { kind: 'mouse', id: 1, shift: true });
+  await details(page);
+  await page.getByTestId('make-part').click();
+  await tool(page, 'joint');
+  await tap(page, 200, 300);
+  await tool(page, 'pen');
+  await gesture(page, wobble([200, 234], [200, 150]), { kind: 'pen', id: 3 }); // the follower
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  await tool(page, 'suggest');
+  await tap(page, 200, 234); // the C badge, at the follower's tip
+  const card = page.getByTestId('suggestion-card');
+  await expect(card).toContainText('Cam and guided follower');
+  await expect(card.getByTestId('suggestion-no-guide')).toBeVisible();
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-suggest-cam.png` });
+  await card.getByTestId('suggestion-accept').click();
+  await expect
+    .poll(async () => (await doc(page)).model.joints.map((j) => j.kind).sort())
+    .toEqual(['pinOnPath', 'prismatic', 'revolute']);
+  await expect(page.getByTestId('mechanism-status')).toHaveText('1 DOF');
+});

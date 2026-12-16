@@ -1730,7 +1730,7 @@ export class SuggestTool extends BaseTool {
     let best: Suggestion | null = null;
     let bestD = reach;
     for (const s of list) {
-      if (s.kind !== 'pin') continue;
+      if (s.kind !== 'pin' && s.kind !== 'cam' && s.kind !== 'slide' && s.kind !== 'rack') continue;
       const d = dist(s.at, at);
       if (d < bestD) ((best = s), (bestD = d));
     }
@@ -1741,7 +1741,10 @@ export class SuggestTool extends BaseTool {
           list.find(
             (s) =>
               ((s.kind === 'gear' || s.kind === 'belt') && s.wheels.includes(hit)) ||
-              (s.kind === 'belt' && s.lines.includes(hit)),
+              (s.kind === 'belt' && s.lines.includes(hit)) ||
+              (s.kind === 'rack' && (s.wheel === hit || s.rack === hit)) ||
+              (s.kind === 'cam' && (s.cam === hit || s.follower === hit)) ||
+              (s.kind === 'slide' && (s.slider === hit || s.guide === hit)),
           ) ??
           list.find(
             (s) => (s.kind === 'part' && s.itemIds.includes(hit)) || (s.kind === 'shape' && s.itemId === hit),

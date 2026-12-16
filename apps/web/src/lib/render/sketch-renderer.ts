@@ -1179,24 +1179,33 @@ function drawSuggestions(
       else ctx.moveTo(q.x, q.y);
     });
   };
+  /** An item's points in the world: ink and shapes on a part are kept in the part's frame. */
   const inkPoints = (id: string): Point[] => {
+    const toWorld = (owner: string | undefined) => {
+      const pose = owner ? display.model.bodies.find((b) => b.id === owner)?.pose : undefined;
+      return (q: Point): Point => (pose ? bodyPointToWorld(pose, q.x, q.y) : q);
+    };
     const st = display.sketch.strokes.find((x) => x.id === id);
     if (st) {
+      const w = toWorld(st.ownerBodyId);
       const pts: Point[] = [];
       for (let i = 0; i + 1 < st.samples.length; i += 4)
-        pts.push({ x: st.samples[i]!, y: st.samples[i + 1]! });
+        pts.push(w({ x: st.samples[i]!, y: st.samples[i + 1]! }));
       return pts;
     }
     const p = display.sketch.primitives.find((x) => x.id === id);
-    if (p?.kind === 'segment') return [p.start, p.end];
-    if (p?.kind === 'polyline') return p.closed ? [...p.points, p.points[0]] : p.points;
+    const w = toWorld(p?.ownerBodyId);
+    if (p?.kind === 'segment') return [p.start, p.end].map(w);
+    if (p?.kind === 'polyline') return (p.closed ? [...p.points, p.points[0]!] : p.points).map(w);
     if (p?.kind === 'circle' || p?.kind === 'arc') {
       const a0 = p.kind === 'arc' ? p.startAngle : 0;
       const sw = p.kind === 'arc' ? p.sweepAngle : 2 * Math.PI;
-      return Array.from({ length: 49 }, (_, i) => ({
-        x: p.center.x + p.radius * Math.cos(a0 + (sw * i) / 48),
-        y: p.center.y + p.radius * Math.sin(a0 + (sw * i) / 48),
-      }));
+      return Array.from({ length: 49 }, (_, i) =>
+        w({
+          x: p.center.x + p.radius * Math.cos(a0 + (sw * i) / 48),
+          y: p.center.y + p.radius * Math.sin(a0 + (sw * i) / 48),
+        }),
+      );
     }
     return [];
   };
@@ -1214,12 +1223,26 @@ function drawSuggestions(
         trace(inkPoints(id));
         ctx.stroke();
       }
-    } else if (x.kind === 'gear' || x.kind === 'belt') {
-      // Each wheel's ink with a halo, the belt's lines too, and a dashed link between centres.
+    } else if (
+      x.kind === 'gear' ||
+      x.kind === 'belt' ||
+      x.kind === 'rack' ||
+      x.kind === 'cam' ||
+      x.kind === 'slide'
+    ) {
+      // The ink it rests on with a halo, and a lettered badge where it acts.
       ctx.setLineDash([]);
       ctx.globalAlpha = on ? 0.4 : 0.16;
       ctx.lineWidth = on ? 12 : 9;
-      for (const id of [...x.wheels, ...(x.kind === 'belt' ? x.lines : [])]) {
+      const ids =
+        x.kind === 'gear' || x.kind === 'belt'
+          ? [...x.wheels, ...(x.kind === 'belt' ? x.lines : [])]
+          : x.kind === 'rack'
+            ? [x.wheel, x.rack]
+            : x.kind === 'cam'
+              ? [x.cam, x.follower]
+              : [x.slider, x.guide];
+      for (const id of ids) {
         trace(inkPoints(id));
         ctx.stroke();
       }
@@ -1237,7 +1260,19 @@ function drawSuggestions(
       ctx.font = '600 10px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(x.kind === 'gear' ? 'G' : x.crossed ? 'X' : 'B', c.x, c.y + 0.5);
+      const letter =
+        x.kind === 'gear'
+          ? 'G'
+          : x.kind === 'belt'
+            ? x.crossed
+              ? 'X'
+              : 'B'
+            : x.kind === 'rack'
+              ? 'R'
+              : x.kind === 'cam'
+                ? 'C'
+                : 'S';
+      ctx.fillText(letter, c.x, c.y + 0.5);
       ctx.textAlign = 'start';
     } else if (x.kind === 'shape') {
       ctx.globalAlpha = on ? 1 : 0.75;

@@ -548,6 +548,10 @@ export class Editor {
   suggestions = $derived(
     (this.recognition?.suggestions ?? []).filter((s) => this.showDismissed || !this.dismissed.has(s.id)),
   );
+  /** Joint suggestions left out because they would lock the mechanism. */
+  get lockingCount(): number {
+    return this.recognition?.locking.length ?? 0;
+  }
   get suggestion(): Suggestion | null {
     return this.suggestions.find((s) => s.id === this.selectedSuggestion) ?? null;
   }
@@ -625,12 +629,13 @@ export class Editor {
     }
   }
 
-  /** Accept every shown suggestion in one undo step: parts and shapes first, then pins. */
+  /** Accept every shown suggestion in one undo step: parts and shapes first, then joints. */
   acceptAllSuggestions(): void {
     let d = this.doc;
     const commands: Command[] = [];
     const shown = new Set(this.suggestions.map((s) => s.id));
-    const order = [...this.suggestions].sort((a, b) => Number(a.kind === 'pin') - Number(b.kind === 'pin'));
+    const joint = (s: Suggestion) => s.kind !== 'part' && s.kind !== 'shape';
+    const order = [...this.suggestions].sort((a, b) => Number(joint(a)) - Number(joint(b)));
     let n = 0;
     for (const s0 of order) {
       const all = recognize(d).suggestions;

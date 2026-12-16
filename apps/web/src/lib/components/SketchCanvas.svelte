@@ -8,6 +8,7 @@
     sizeCanvas,
     type Palette,
   } from '../render/sketch-renderer.ts';
+  import { inputDiag } from '../input-diag.svelte.ts';
   import { inkSyncer, installNativeInk, nativeBridge } from '../native-ink.ts';
 
   let { editor }: { editor: Editor } = $props();
@@ -106,6 +107,14 @@
     return installNativeInk({ bridge, host, router: editor.router, active: () => inkMode() !== 'off' });
   });
   const syncInk = bridge ? inkSyncer(bridge) : null;
+  // In the wrapper: count pointer-downs anywhere on the page too, to tell "never arrived" from
+  // "arrived elsewhere" (the settings line).
+  $effect(() => {
+    if (!bridge) return;
+    const any = (e: PointerEvent) => inputDiag.anywhere(e);
+    window.addEventListener('pointerdown', any, { capture: true });
+    return () => window.removeEventListener('pointerdown', any, { capture: true });
+  });
   $effect(() => {
     void editor.view; // the drawing's area changes with the layout
     syncInk?.(inkMode(), editor.prefs.inkWidthPx, host.getBoundingClientRect());
@@ -173,6 +182,7 @@
   }
 
   function onDown(e: PointerEvent) {
+    if (bridge) inputDiag.down(e, editor.toolName);
     if (e.pointerType === 'mouse' && e.button === 2) return;
     try {
       host.setPointerCapture(e.pointerId);
@@ -184,15 +194,18 @@
   }
 
   function onMove(e: PointerEvent) {
+    if (bridge) inputDiag.move(e);
     const list = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
     editor.router.move(sample(e), list.length ? list.map(sample) : undefined);
   }
 
   function onUp(e: PointerEvent) {
+    if (bridge) inputDiag.end(e, 'up');
     editor.router.up(sample(e));
   }
 
   function onCancel(e: PointerEvent) {
+    if (bridge) inputDiag.end(e, 'cancel');
     editor.router.cancel({ id: e.pointerId });
   }
 

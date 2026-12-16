@@ -38,6 +38,9 @@
       return sel.shape === 'line' ? 'Straight line' : sel.shape === 'circle' ? 'Circle' : 'Arc';
     if (sel.kind === 'gear') return sel.mesh === 'external' ? 'Gears' : 'Ring gear';
     if (sel.kind === 'belt') return sel.crossed ? 'Crossed belt' : 'Belt';
+    if (sel.kind === 'rack') return 'Rack and pinion';
+    if (sel.kind === 'cam') return sel.guide ? 'Cam and guided follower' : 'Cam';
+    if (sel.kind === 'slide') return 'Slider';
     const ground = sel.members.some((m) => m.kind === 'ground');
     const n = sel.members.length - (ground ? 1 : 0);
     return ground
@@ -196,6 +199,14 @@
                 </button>
               {/if}
             {/if}
+            {#if sel.kind === 'cam' && sel.guide}
+              <button
+                onclick={() => editor.acceptSuggestion(sel.id, { noGuide: true })}
+                data-testid="suggestion-no-guide"
+              >
+                Without the guide
+              </button>
+            {/if}
             {#if sel.kind === 'belt'}
               <button
                 onclick={() => editor.acceptSuggestion(sel.id, { flip: true })}
@@ -221,7 +232,9 @@
           <span class="count" data-testid="suggestion-count">
             {editor.suggestions.length === 0
               ? 'Nothing to suggest: draw links whose ends meet'
-              : `${editor.suggestions.length} suggestion${editor.suggestions.length === 1 ? '' : 's'}`}
+              : `${editor.suggestions.length} suggestion${editor.suggestions.length === 1 ? '' : 's'}`}{editor.lockingCount
+              ? ` · ${editor.lockingCount} left out: ${editor.lockingCount === 1 ? 'it' : 'they'} would stop the mechanism moving`
+              : ''}
           </span>
           {#if editor.suggestions.length}
             <button

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { inputDiag } from '../input-diag.svelte.ts';
   import { SHOW_LABELS, metresToUnit, unitToMetres } from '@mechsketch/app-core';
   import type { UnitSettings } from '@mechsketch/schema';
   import type { Editor } from '../editor.svelte.ts';
@@ -304,7 +305,10 @@
       {/if}
     </div>
     <p class="note">Ink width is at the current zoom.</p>
-    {#if native}<p class="note stats" data-testid="native-ink-stats">{inkStats}</p>{/if}
+    {#if native}
+      <p class="note stats" data-testid="native-ink-stats">{inkStats}</p>
+      <p class="note stats" data-testid="input-diag">{inputDiag.text()}</p>
+    {/if}
 
     <div class="ui-label">About</div>
     <div class="ui-group">

@@ -13,7 +13,7 @@ import { expectValid } from './helpers.ts';
  */
 const BASELINE = {
   parts: { precision: 0.92, recall: 0.95 },
-  joints: { precision: 0.96, recall: 0.96 },
+  joints: { precision: 0.96, recall: 1 },
   shapes: { precision: 1, recall: 1 },
   drives: { precision: 1, recall: 1 },
 };
@@ -76,18 +76,35 @@ function score(fx: Fixture, sugs: Suggestion[]) {
             parts.find((x) => x.kind === 'part' && x.itemIds.includes(m.id)) as
               { itemIds: string[] } | undefined
           )?.itemIds ?? [m.id]);
-  const pairs = pins.flatMap((s) =>
-    s.kind === 'pin'
-      ? s.members.slice(1).map((m) => ({ at: s.at, a: strokesOf(s.members[0]!), b: strokesOf(m) }))
-      : [],
-  );
+  const pairs = [
+    ...pins.flatMap((s) =>
+      s.kind === 'pin'
+        ? s.members
+            .slice(1)
+            .map((m) => ({ kind: 'revolute', at: s.at, a: strokesOf(s.members[0]!), b: strokesOf(m) }))
+        : [],
+    ),
+    // A slide: the slider's strokes on the guide's part (or the ground, for loose ground ink).
+    ...sugs.flatMap((s) => {
+      if (s.kind !== 'slide') return [];
+      const owner = doc.sketch.strokes.find((x) => x.id === s.guide)?.ownerBodyId;
+      return [
+        {
+          kind: 'prismatic',
+          at: s.at,
+          a: strokesOf({ kind: 'item', id: s.slider }),
+          b: owner ? strokesOf({ kind: 'body', id: owner }) : ['ground'],
+        },
+      ];
+    }),
+  ];
   const j: Score = zero();
   const used = new Set<number>();
   for (const w of fx.expect.joints) {
     const k = pairs.findIndex(
       (q, i) =>
         !used.has(i) &&
-        w.kind === 'revolute' &&
+        w.kind === q.kind &&
         dist(q.at, { x: w.at[0], y: w.at[1] }) < AT &&
         ((q.a.includes(w.strokes[0]) && q.b.includes(w.strokes[1])) ||
           (q.a.includes(w.strokes[1]) && q.b.includes(w.strokes[0]))),
