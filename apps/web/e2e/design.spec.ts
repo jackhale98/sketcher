@@ -269,3 +269,27 @@ test('duplicate a part; switch a pin to a weld and back', async ({ page }, info)
   await page.keyboard.press('Control+z');
   await expect(insp).toBeHidden();
 });
+
+test('Make part folds the details to one line, so the next line stays in reach', async ({ page }, info) => {
+  await tool(page, 'line');
+  await gesture(page, line([120, 300], [220, 240]), { kind: 'mouse', id: 1, alt: true });
+  await gesture(page, line([240, 300], [330, 250]), { kind: 'mouse', id: 1, alt: true });
+  await tool(page, 'select');
+  await page.keyboard.press('Escape');
+  await tap(page, 170, 270);
+  await details(page);
+  await page.getByTestId('make-part').click();
+  const insp = page.getByTestId('inspector');
+  await expect(insp).toContainText('Part 1');
+  await expect(insp.getByTestId('sweep')).toBeHidden(); // folded: no body
+  const h = (await insp.boundingBox())!.height;
+  expect(h).toBeLessThan(110);
+  await shot(page, 'made-part-folded', info.project.name);
+  // The next line: its quick action makes it a part without opening anything.
+  await tap(page, 285, 275);
+  await page.getByTestId('quick-make-part').click();
+  await expect(insp).toContainText('Part 2');
+  await expect(insp.getByTestId('sweep')).toBeHidden();
+  await details(page);
+  await expect(insp.getByTestId('sweep')).toBeVisible();
+});

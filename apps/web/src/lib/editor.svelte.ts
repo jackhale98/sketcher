@@ -213,6 +213,8 @@ export class Editor {
   multiSelect = $state(false);
   /** Bumped by a double tap on an item: the phone sheet opens its details. */
   detailsRequest = $state(0);
+  /** Bumped when Make part (or Add to part) runs: the details fold, so the next line stays in reach. */
+  partMade = $state(0);
   /** A select-tool drag is under way: the phone sheet steps out of the way. */
   dragging = $state(false);
   /** Bumped whenever the tool preview changes, to redraw the overlay. */
@@ -1140,6 +1142,7 @@ export class Editor {
     if (target) {
       const cmd = addToPartCommand(this.doc, target.id, this.selection);
       if (cmd && this.execute(cmd, `Add to ${target.name}`)) {
+        this.partMade++;
         this.selection = new Set([target.id]);
         this.setMultiSelect(false);
         this.setTool('select');
@@ -1152,6 +1155,7 @@ export class Editor {
       return;
     }
     if (this.execute(r.command, 'Make part')) {
+      this.partMade++;
       this.selection = new Set([r.bodyId]);
       this.setMultiSelect(false);
       this.setTool('select');

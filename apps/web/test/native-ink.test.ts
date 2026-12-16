@@ -23,6 +23,7 @@ function setup(active = true) {
       moves.push(c ?? [p]);
     },
     up: (p: PointerSample) => calls.push(`up ${p.x},${p.y}`),
+    notePen: (_t: number, held: boolean) => calls.push(`pen ${held ? 'held' : 'up'}`),
   };
   const remove = installNativeInk({
     bridge,
@@ -81,6 +82,9 @@ describe('native ink bridge', () => {
     on.remove();
     const off = setup(false);
     expect(off.g.__sketcherHit!(40, 120)).toBe(false);
+    // Every pen-down is reported, so the hand resting meanwhile is not taken for a finger.
+    expect(on.calls.filter((c) => c === 'pen held')).toHaveLength(2);
+    expect(off.calls).toContain('pen held');
     off.remove();
   });
 

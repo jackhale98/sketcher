@@ -194,4 +194,7 @@ export async function details(page: Page): Promise<void> {
   const t = page.getByTestId('inspector-toggle');
   await t.waitFor({ state: 'attached', timeout: 5_000 }).catch(() => undefined);
   if ((await t.isVisible()) && (await t.getAttribute('aria-expanded')) === 'false') await t.click();
+  // Wide screens: the details can be folded (Make part folds them).
+  const f = page.getByTestId('inspector-fold');
+  if ((await f.isVisible()) && (await f.getAttribute('aria-expanded')) === 'false') await f.click();
 }

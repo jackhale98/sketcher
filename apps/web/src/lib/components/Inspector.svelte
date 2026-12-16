@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { viewport } from '../viewport.svelte.ts';
   import { untrack } from 'svelte';
   import {
     findScaleDimension,
@@ -126,21 +127,26 @@
 
   /**
    * Phones: the inspector is a bottom sheet, collapsed to one row by default so the drawing stays
-   * visible; tap or swipe the handle to expand. The choice is kept between selections. Wider
-   * screens always show it in full (CSS).
+   * visible; tap or swipe the handle to expand. Wider screens show it in full unless folded with
+   * its chevron, and the fold is kept between selections. Make part folds it everywhere, so
+   * turning many lines into parts never works under a large panel.
    */
-  let expanded = $state(false);
-  // A new selection starts collapsed, so a tap or drag never covers the drawing; a double tap on
-  // the item (or the handle) opens the details.
+  let expanded = $state(untrack(() => viewport.wide));
+  // A new selection starts collapsed on phones, so a tap or drag never covers the drawing; a
+  // double tap on the item (or the handle) opens the details.
   let seenKey = '';
   let seenRequest = untrack(() => editor.detailsRequest);
+  let seenMade = untrack(() => editor.partMade);
   $effect(() => {
     const key = ids.join(',');
     const request = editor.detailsRequest;
+    const made = editor.partMade;
     if (request !== seenRequest) expanded = true;
-    else if (key !== seenKey) expanded = false;
+    else if (made !== seenMade) expanded = false;
+    else if (key !== seenKey && !viewport.wide) expanded = false;
     seenKey = key;
     seenRequest = request;
+    seenMade = made;
   });
   let swipeY: number | null = null;
   /** The whole top row is the handle: swipe it up or down, or tap it (its buttons excepted). */
@@ -246,9 +252,21 @@
         {#if summary && summary !== title}<span class="summary">{summary}</span>{/if}
       </div>
       {#if looseCount > 0 && !expanded}
-        <!-- Phones, collapsed sheet: the main action without expanding it. -->
+        <!-- Collapsed: the main action without expanding it. -->
         <button class="quick primary" onclick={() => editor.makePart()} data-testid="quick-make-part">
           {makeLabel}
+        </button>
+      {/if}
+      {#if viewport.wide}
+        <button
+          class="icon"
+          onclick={() => (expanded = !expanded)}
+          aria-expanded={expanded}
+          aria-label={expanded ? 'Fold the details' : 'Show the details'}
+          title={expanded ? 'Fold to one line' : 'Show the details'}
+          data-testid="inspector-fold"
+        >
+          <Icon name={expanded ? 'chevron' : 'up'} size={18} />
         </button>
       {/if}
       <button
@@ -785,6 +803,9 @@
   .quick {
     display: none;
   }
+  .collapsed .titles {
+    min-width: 0;
+  }
   .inspector {
     width: 320px;
     max-width: calc(100vw - 16px);
@@ -1042,7 +1063,21 @@
     height: 20px;
     accent-color: var(--ink);
   }
-  /* Phones: a bottom sheet with a grab handle; collapsed it is one row. */
+  /* Collapsed (phones by default, wide screens when folded): one row. */
+  .collapsed .body {
+    display: none;
+  }
+  .collapsed {
+    overflow: hidden;
+  }
+  .collapsed .quick {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 12px;
+    white-space: nowrap;
+  }
+  /* Phones: a bottom sheet with a grab handle. */
   @media (max-width: 719px) {
     .inspector {
       width: 100%;
@@ -1068,19 +1103,6 @@
       height: 5px;
       border-radius: 3px;
       background: var(--rule-strong);
-    }
-    .collapsed .body {
-      display: none;
-    }
-    .quick {
-      display: inline-flex;
-      align-items: center;
-      min-height: 40px;
-      padding: 0 12px;
-      white-space: nowrap;
-    }
-    .collapsed {
-      overflow: hidden;
     }
     .collapsed header {
       touch-action: none;

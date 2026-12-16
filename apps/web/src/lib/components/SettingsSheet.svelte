@@ -255,6 +255,7 @@
           <option value="auto">Draws until a stylus</option>
           <option value="always">Always draws</option>
           <option value="never">Always pans</option>
+          <option value="two">Does nothing (two fingers pan)</option>
         </select>
       </div>
       <div class="ui-row">

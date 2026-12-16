@@ -47,6 +47,8 @@ interface Router {
   down(p: PointerSample): void;
   move(p: PointerSample, coalesced?: PointerSample[]): void;
   up(p: PointerSample): void;
+  /** The pen is down (held) or up, drawn by the wrapper: for palm rejection. */
+  notePen(t: number, held: boolean): void;
 }
 
 export interface NativeInkOptions {
@@ -102,6 +104,8 @@ export function installNativeInk(o: NativeInkOptions): () => void {
   const hitTest = o.hitTest ?? ((x, y) => document.elementFromPoint(x, y));
 
   g.__sketcherHit = (x, y) => {
+    // The wrapper asks at every pen-down: the hand resting meanwhile is not a pan.
+    o.router.notePen(now(), true);
     if (!o.active()) return false;
     const el = hitTest(x / dpr(), y / dpr());
     return !!el && o.host.contains(el);

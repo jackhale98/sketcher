@@ -44,10 +44,75 @@ describe('InputRouter', () => {
     r.down(ev(2, 'pen', 0, 0));
     r.up(ev(2, 'pen', 0, 0));
     log.length = 0;
-    r.down(ev(3, 'touch', 0, 0));
-    r.move(ev(3, 'touch', 12, 5));
-    r.up(ev(3, 'touch', 12, 5, 100));
+    r.down(ev(3, 'touch', 0, 0, 1000)); // well after the pen lifted: a finger, not the hand
+    r.move(ev(3, 'touch', 12, 5, 1050));
+    r.up(ev(3, 'touch', 12, 5, 1100));
     expect(log).toEqual(['pan:12,5']);
+  });
+
+  it('palm rejection: the hand just after the pen, near a hovering pen, or palm-sized', () => {
+    const { r, log } = setup();
+    r.down(ev(1, 'pen', 0, 0, 0));
+    r.up(ev(1, 'pen', 0, 0, 100));
+    log.length = 0;
+    // 300 ms after the lift: the hand still resting.
+    r.down(ev(2, 'touch', 50, 50, 400));
+    r.move(ev(2, 'touch', 80, 50, 450));
+    r.up(ev(2, 'touch', 80, 50, 500));
+    // Hovering pen (moves with no button) keeps it so.
+    r.move(ev(3, 'pen', 10, 10, 2000));
+    r.down(ev(4, 'touch', 50, 50, 2300));
+    r.move(ev(4, 'touch', 80, 50, 2350));
+    r.up(ev(4, 'touch', 80, 50, 2400));
+    expect(log).toEqual(['hover']);
+    // Long after: a fingertip pans, a palm-wide contact does not.
+    r.down({ ...ev(5, 'touch', 50, 50, 9000), size: 60 });
+    r.move({ ...ev(5, 'touch', 80, 50, 9050), size: 60 });
+    r.up(ev(5, 'touch', 80, 50, 9100));
+    r.down({ ...ev(6, 'touch', 50, 50, 9500), size: 12 });
+    r.move({ ...ev(6, 'touch', 70, 50, 9550), size: 12 });
+    r.up(ev(6, 'touch', 70, 50, 9600));
+    expect(log).toEqual(['hover', 'pan:20,0']);
+  });
+
+  it('a wrapper drawing pen ink itself reports the pen: the hand is ignored while it is down', () => {
+    const { r, log } = setup();
+    r.down(ev(1, 'touch', 0, 0, 0));
+    r.notePen(100, true); // stops the finger gesture
+    r.move(ev(1, 'touch', 30, 0, 150));
+    r.down(ev(2, 'touch', 50, 50, 5000)); // still held: the hand
+    r.move(ev(2, 'touch', 80, 50, 5050));
+    r.notePen(6000, false);
+    r.down(ev(3, 'touch', 50, 50, 6300)); // just lifted: still the hand
+    r.move(ev(3, 'touch', 80, 50, 6350));
+    expect(log).toEqual(['down:touch', 'up:interrupted:null']);
+    r.down(ev(4, 'touch', 0, 0, 8000));
+    r.move(ev(4, 'touch', 5, 0, 8050));
+    expect(log.at(-1)).toBe('pan:5,0');
+    // A lift that never comes stops counting after 8 s; a pen event on the page ends it at once.
+    r.notePen(10_000, true);
+    r.down(ev(5, 'touch', 0, 0, 30_000));
+    r.move(ev(5, 'touch', 4, 0, 30_050));
+    expect(log.at(-1)).toBe('pan:4,0');
+    r.up(ev(5, 'touch', 4, 0, 30_100));
+    r.notePen(40_000, true);
+    r.up(ev(9, 'pen', 0, 0, 40_100));
+    r.down(ev(6, 'touch', 0, 0, 41_000));
+    r.move(ev(6, 'touch', 3, 0, 41_050));
+    expect(log.at(-1)).toBe('pan:3,0');
+  });
+
+  it("'two fingers only': one finger does nothing; two pan and zoom", () => {
+    const { r, log } = setup(true);
+    r.fingerMode = 'two';
+    r.down(ev(1, 'touch', 0, 0, 0));
+    r.move(ev(1, 'touch', 30, 0, 50));
+    r.up(ev(1, 'touch', 30, 0, 100));
+    expect(log).toEqual([]);
+    r.down(ev(2, 'touch', 0, 0, 1000));
+    r.down(ev(3, 'touch', 100, 0, 1010));
+    r.move(ev(3, 'touch', 110, 0, 1050));
+    expect(log.some((l) => l.startsWith('pan:') || l.startsWith('zoom:'))).toBe(true);
   });
 
   it("fingerMode 'always' and 'never' override auto", () => {

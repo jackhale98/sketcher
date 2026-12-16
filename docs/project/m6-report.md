@@ -33,6 +33,8 @@ Named layers with colours, show/hide, lock and "in the mechanism", plus options 
 - **Landing page**: four more recordings, drawn and driven in the app: a heart cam on the Cam joint with its offered guide, gears and a belt, a 2:1 block and tackle, and a rack and pinion (11 in all, now two to a row). `scripts/landing_animations.py` can rebuild just the named recordings.
 - **Switch a joint in place** (part details): a pin becomes a weld (holding the current angle) and back, an open belt becomes crossed and back (its zero angles move to where the pulleys are). The joint keeps its id; driven joints keep their kind until the drive is stopped.
 - **Suggest** (ADR-015 amendment, owner-approved 2026-12-16) now offers racks and pinions, cams (with the follower's guide) and slides, and leaves out joints that would stop the mechanism moving (the card says how many). Suggestion highlights on ink that belongs to a part were drawn in the wrong place; fixed.
+- **Palm rejection**: touches while the pen is down, hovering or lifted under 600 ms ago are the hand, as is a contact wider than 32 px once a pen has been seen. In the Supernote app the wrapper reports each pen-down (the page sees no pen events while the firmware draws). New finger setting: Does nothing (two fingers pan).
+- **Make part folds the details** to one line on every size (wide screens gained a fold button, and keep the fold between selections), so many lines can be made parts in a row; the folded header has the quick Make part.
 - **Rope pulleys drawn with the pen on the ground** count as pulleys (a fitted circle in the ground's frame), as on parts; before, the tap was taken as a tie point.
 
 ## Owner decisions taken during M6

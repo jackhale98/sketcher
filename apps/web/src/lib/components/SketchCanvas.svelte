@@ -178,6 +178,7 @@
       shift: e.shiftKey || (editor.multiSelect && editor.toolName === 'select'),
       alt: e.altKey,
       meta: e.metaKey || e.ctrlKey,
+      size: Math.max(e.width || 0, e.height || 0),
     };
   }
 

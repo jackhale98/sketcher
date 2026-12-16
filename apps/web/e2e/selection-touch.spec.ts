@@ -23,8 +23,9 @@ for (const kind of ['touch', 'pen'] as Kind[]) {
 test('Select more: tap strokes into one selection, make a part, then add another stroke to it', async ({
   page,
 }, info) => {
-  const phone = info.project.name === 'phone';
-  const make = () => page.getByTestId(phone ? 'quick-make-part' : 'make-part');
+  // Folded details (phones, or any size after Make part) show the action in their header.
+  const make = () =>
+    page.locator('[data-testid="quick-make-part"]:visible, [data-testid="make-part"]:visible').first();
   const heading = page.getByTestId('inspector').getByRole('heading');
   await tool(page, 'pen');
   await gesture(page, line([100, 260], [220, 260]), { kind: 'touch', id: 1 });
