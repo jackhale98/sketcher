@@ -80,6 +80,21 @@ const pathCache = new WeakMap<object, Path2D>();
  */
 let EINK = false;
 
+/**
+ * Text on the drawing. Chrome draws text on an opaque canvas with coloured LCD subpixel edges;
+ * on E Ink they go through a greyscale filter so the drawing stays without colour.
+ */
+function drawText(ctx: CanvasRenderingContext2D, s: string, x: number, y: number): void {
+  if (!EINK) {
+    ctx.fillText(s, x, y);
+    return;
+  }
+  const f = ctx.filter;
+  ctx.filter = 'grayscale(1)';
+  ctx.fillText(s, x, y);
+  ctx.filter = f;
+}
+
 function outlinePath(flat: number[]): Path2D {
   const p = new Path2D();
   if (flat.length < 4) return p;
@@ -145,8 +160,8 @@ function drawOrigin(ctx: CanvasRenderingContext2D, v: ViewTransform, dpr: number
   ctx.fill();
   ctx.font = '600 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
   ctx.textBaseline = 'middle';
-  ctx.fillText('x', o.x + L + 4, o.y);
-  ctx.fillText('y', o.x - 3, o.y - L - 8);
+  drawText(ctx, 'x', o.x + L + 4, o.y);
+  drawText(ctx, 'y', o.x - 3, o.y - L - 8);
 }
 
 function drawGrid(ctx: CanvasRenderingContext2D, v: ViewTransform, dpr: number, pal: Palette): void {
@@ -1074,7 +1089,7 @@ function label(
   ctx.stroke();
   ctx.fillStyle = color;
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, x0 + 5, y + 0.5);
+  drawText(ctx, text, x0 + 5, y + 0.5);
 }
 
 function drawMeasurements(ctx: CanvasRenderingContext2D, s: SceneState): void {
@@ -1382,7 +1397,7 @@ function drawSuggestions(
               : x.kind === 'cam'
                 ? 'C'
                 : 'S';
-      ctx.fillText(letter, c.x, c.y + 0.5);
+      drawText(ctx, letter, c.x, c.y + 0.5);
       ctx.textAlign = 'start';
     } else if (x.kind === 'shape') {
       ctx.globalAlpha = on || EINK ? 1 : 0.75;
@@ -1466,7 +1481,7 @@ function drawNotes(ctx: CanvasRenderingContext2D, s: SceneState): void {
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = pal.ink;
-    ctx.fillText(text, lx + 5, ly + 0.5);
+    drawText(ctx, text, lx + 5, ly + 0.5);
   }
   ctx.restore();
 }

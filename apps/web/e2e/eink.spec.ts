@@ -17,21 +17,34 @@ async function einkMode(page: Page, value: 'auto' | 'on' | 'off') {
   return s;
 }
 
-/** Pixels of the drawing that carry colour (any channel differing from the others by more than a hair). */
-async function colouredPixels(page: Page): Promise<number> {
+/**
+ * Pixels of the drawing that carry colour (any channel differing from the others by more than a
+ * hair), with their bounds in canvas px, so a failure says where they are.
+ */
+async function colour(page: Page): Promise<{ n: number; box: number[] }> {
   return page.evaluate(() => {
     const c = document.querySelector('canvas')!;
     const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
     let n = 0;
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
     for (let i = 0; i < d.length; i += 4) {
       const r = d[i]!;
       const g = d[i + 1]!;
       const b = d[i + 2]!;
-      if (Math.max(r, g, b) - Math.min(r, g, b) > 6) n++;
+      if (Math.max(r, g, b) - Math.min(r, g, b) <= 6) continue;
+      n++;
+      const x = (i / 4) % c.width;
+      const y = Math.floor(i / 4 / c.width);
+      box[0] = Math.min(box[0]!, x);
+      box[1] = Math.min(box[1]!, y);
+      box[2] = Math.max(box[2]!, x);
+      box[3] = Math.max(box[3]!, y);
     }
-    return n;
+    return { n, box: n ? box : [] };
   });
 }
+const colouredPixels = async (page: Page) => (await colour(page)).n;
+const NO_COLOUR = { n: 0, box: [] };
 
 /** A crank, coupler and rocker pinned to each other and the ground, with the crank driven. */
 async function drivenFourBar(page: Page) {
@@ -106,14 +119,14 @@ test('E Ink mode: black on white, motion in steps only, and the screen cleans on
   expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
     'rgb(255, 255, 255)',
   );
-  await expect.poll(() => colouredPixels(page)).toBe(0);
+  await expect.poll(() => colour(page)).toEqual(NO_COLOUR);
 
   // Motion: stepped, never played.
   await expect(page.getByTestId('study-play')).toHaveCount(0);
   await page.getByTestId('study-next').click();
   await page.getByTestId('study-next').click();
   await expect(page.getByTestId('study-position')).toContainText('3/');
-  await expect.poll(() => colouredPixels(page)).toBe(0);
+  await expect.poll(() => colour(page)).toEqual(NO_COLOUR);
   // The larger step buttons still leave the step and its value in view.
   const fit = await page.getByTestId('study-panel').evaluate((el) => ({
     scroll: el.scrollWidth,
