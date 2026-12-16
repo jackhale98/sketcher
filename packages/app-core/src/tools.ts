@@ -1198,6 +1198,8 @@ function driveGeometry(
   p: Point,
   tol: number,
   want: 'circle' | 'segment',
+  /** Ink on the ground counts too (rope pulleys fixed to the frame); gears and racks need parts. */
+  ground = false,
 ): { id: string; add?: Primitive } | string {
   const hit = hitTest(ctx.index, p, tol);
   if (!hit) return 'nothing there.';
@@ -1209,7 +1211,7 @@ function driveGeometry(
   }
   const st = ctx.doc.sketch.strokes.find((x) => x.id === hit);
   if (!st) return 'nothing there.';
-  if (!st.ownerBodyId) return 'make it a part first (Make part).';
+  if (!st.ownerBodyId && !ground) return 'make it a part first (Make part).';
   // A fitted copy already made from this stroke is used again.
   const made = ctx.doc.sketch.primitives.find((x) => x.kind === want && x.sourceStrokeIds?.includes(st.id));
   if (made) return { id: made.id };
@@ -1218,7 +1220,8 @@ function driveGeometry(
     return want === 'circle'
       ? 'that stroke is not round enough to be a circle.'
       : 'that stroke is not straight enough.';
-  const b = bodyById(ctx.doc, st.ownerBodyId)!;
+  // Ground ink's fitted copy belongs to no part: in the ground's frame, like other ground geometry.
+  const b = bodyById(ctx.doc, st.ownerBodyId ?? ctx.doc.model.groundBodyId)!;
   const local =
     fit.kind === 'circle'
       ? { ...fit, center: worldToLocal(b.pose, fit.center) }
@@ -1228,7 +1231,7 @@ function driveGeometry(
   const add = {
     ...local,
     id: ulid(),
-    ownerBodyId: b.id,
+    ...(st.ownerBodyId ? { ownerBodyId: b.id } : {}),
     sourceStrokeIds: [st.id],
     ...(st.layerId ? { layerId: st.layerId } : {}),
   } as Primitive;
@@ -1553,7 +1556,7 @@ export class JointTool extends BaseTool {
     let circle: { prim: Extract<Primitive, { kind: 'circle' }>; add?: Primitive } | null = null;
     if (prim?.kind === 'circle') circle = { prim };
     else if (hit && ctx.doc.sketch.strokes.some((x) => x.id === hit)) {
-      const got = driveGeometry(ctx, at, tol, 'circle');
+      const got = driveGeometry(ctx, at, tol, 'circle', true);
       if (typeof got !== 'string') {
         const c = got.add ?? ctx.doc.sketch.primitives.find((x) => x.id === got.id);
         if (c?.kind === 'circle') circle = { prim: c, ...(got.add ? { add: got.add } : {}) };

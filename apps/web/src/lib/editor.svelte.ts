@@ -90,6 +90,8 @@ import {
   joinShaftCommand,
   freeRopeBodies,
   freeFollower,
+  duplicatePartCommand,
+  switchJointCommand,
   sketchThumbnail,
   type Thumbnail,
   guideFollowerCommand,
@@ -1147,6 +1149,34 @@ export class Editor {
     if (this.execute(r.command, 'Make part')) {
       this.selection = new Set([r.bodyId]);
       this.setMultiSelect(false);
+      this.setTool('select');
+    }
+  }
+
+  /** Pin ↔ weld, open ↔ crossed belt, in place (one undo step). */
+  switchJoint(jointId: string, to: JointMode): void {
+    try {
+      this.execute(switchJointCommand(this.doc, jointId, to), 'Change joint');
+    } catch (e) {
+      this.notice = describeError(e);
+    }
+  }
+
+  /** The selected part, when exactly one part is selected. */
+  selectedPart(): string | null {
+    if (this.selection.size !== 1) return null;
+    const [id] = this.selection;
+    return id && id !== this.doc.model.groundBodyId && this.doc.model.bodies.some((b) => b.id === id)
+      ? id
+      : null;
+  }
+
+  /** Copy a part (no joints), a little down and right of it on screen, and select the copy. */
+  duplicatePart(bodyId: string): void {
+    const px = this.view.metresPerCssPx / this.view.zoom;
+    const r = duplicatePartCommand(this.doc, bodyId, { x: 28 * px, y: -28 * px });
+    if (r && this.execute(r.command, 'Duplicate part')) {
+      this.selection = new Set([r.bodyId]);
       this.setTool('select');
     }
   }

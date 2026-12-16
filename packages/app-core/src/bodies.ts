@@ -309,3 +309,54 @@ export function ownerOf(doc: ProjectDocument, id: string): string | undefined {
   return (doc.sketch.strokes.find((s) => s.id === id) ?? doc.sketch.primitives.find((p) => p.id === id))
     ?.ownerBodyId;
 }
+
+/**
+ * Duplicate a part: a new part with copies of its ink, shapes, notes and reference points (new
+ * ids), placed `offset` (world, m) from the original. Joints are not copied: the copy starts free.
+ */
+export function duplicatePartCommand(
+  doc: ProjectDocument,
+  bodyId: string,
+  offset: Point,
+): { command: Command; bodyId: string } | null {
+  const body = doc.model.bodies.find((b) => b.id === bodyId);
+  if (!body || bodyId === doc.model.groundBodyId) return null;
+  const id = ulid();
+  const ids = new Map<string, string>();
+  const fresh = (old: string) => {
+    const n = ulid();
+    ids.set(old, n);
+    return n;
+  };
+  const taken = new Set(doc.model.bodies.map((b) => b.name));
+  let name = `${body.name} copy`;
+  for (let k = 2; taken.has(name); k++) name = `${body.name} copy ${k}`;
+  const copy: Body = {
+    id,
+    name,
+    pose: { x: body.pose.x + offset.x, y: body.pose.y + offset.y, theta: body.pose.theta },
+    referencePoints: body.referencePoints.map((r) => ({ ...r, id: fresh(r.id) })),
+  };
+  const strokes = doc.sketch.strokes
+    .filter((s) => s.ownerBodyId === bodyId)
+    .map((s) => ({ ...s, id: fresh(s.id), ownerBodyId: id }));
+  const primitives = doc.sketch.primitives
+    .filter((p) => p.ownerBodyId === bodyId)
+    .map((p) => ({ ...p, id: fresh(p.id), ownerBodyId: id }));
+  // A fitted shape keeps pointing at its own copy of the stroke it was fitted to.
+  for (const p of primitives)
+    if (p.sourceStrokeIds) p.sourceStrokeIds = p.sourceStrokeIds.map((s) => ids.get(s) ?? s);
+  const annotations = (doc.annotations ?? [])
+    .filter((a) => a.ownerBodyId === bodyId)
+    .map((a) => ({ ...a, id: ulid(), ownerBodyId: id }));
+  return {
+    bodyId: id,
+    command: {
+      type: 'add',
+      bodies: [copy],
+      strokes,
+      primitives,
+      ...(annotations.length ? { annotations } : {}),
+    },
+  };
+}

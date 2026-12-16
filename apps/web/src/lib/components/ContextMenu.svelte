@@ -79,6 +79,7 @@
         },
         {
           items: [
+            { label: 'Duplicate', hint: 'Ctrl D', run: () => editor.duplicatePart(t.id) },
             { label: 'Set pivot', run: () => editor.pickPivot(t.id) },
             { label: 'Ungroup', run: () => editor.dissolvePart(t.id) },
             { label: 'Delete part', hint: 'Del', danger: true, run: () => editor.deleteSelection() },

@@ -2,6 +2,8 @@
   import { untrack } from 'svelte';
   import {
     findScaleDimension,
+    jointSwitches,
+    type JointMode,
     formatAngle,
     formatLength,
     isApproximate,
@@ -200,6 +202,20 @@
       target: { op, value, ...(tolerance ? { tolerance } : {}) },
     } as Measurement);
   }
+
+  /** In-place switches (a driven joint keeps its kind: stop driving it first). */
+  const SWITCH_LABEL: Partial<Record<JointMode, string>> = {
+    weld: 'Weld instead',
+    pin: 'Pin instead',
+    crossed: 'Cross it',
+    belt: 'Uncross',
+  };
+  const SWITCH_TITLE: Partial<Record<JointMode, string>> = {
+    weld: 'Lock the parts together where they are now',
+    pin: 'Let the parts turn about this point',
+    crossed: 'Cross the belt: the pulleys turn opposite ways',
+    belt: 'An open belt: the pulleys turn the same way',
+  };
 </script>
 
 {#if ids.length > 0}
@@ -501,6 +517,18 @@
                       Driven ▸
                     </button>
                   {/if}
+                  {#if !driver}
+                    {#each jointSwitches(j) as to (to)}
+                      <button
+                        class="mini"
+                        onclick={() => editor.switchJoint(j.id, to)}
+                        title={SWITCH_TITLE[to]}
+                        data-testid="switch-joint"
+                      >
+                        {SWITCH_LABEL[to]}
+                      </button>
+                    {/each}
+                  {/if}
                   {#if driver}
                     <button
                       class="mini"
@@ -533,6 +561,9 @@
         <div class="group list">
           <button onclick={() => editor.groundPart(b.id)} data-testid="fix-to-ground">
             <Icon name="ground" size={18} /><span>Fix to the ground</span>
+          </button>
+          <button onclick={() => editor.duplicatePart(b.id)} data-testid="duplicate-part">
+            <Icon name="copy" size={18} /><span>Duplicate</span>
           </button>
           <button onclick={() => editor.pickPivot(b.id)}>
             <Icon name="pick" size={18} /><span>Set pivot</span>

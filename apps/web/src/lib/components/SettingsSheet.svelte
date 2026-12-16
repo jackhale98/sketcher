@@ -350,8 +350,8 @@
     {/if}
     <p class="note">
       Schema v{build.schemaVersion}. Shortcuts: V select · P pen · L line · C circle · A arc · E erase · J
-      joint · M measure · K set scale · O origin · Ctrl/⌘Z undo · ⇧Ctrl/⌘Z redo · Del delete · F fit ·
-      Space+drag pan
+      joint · M measure · K set scale · O origin · Ctrl/⌘Z undo · ⇧Ctrl/⌘Z redo · Ctrl/⌘D duplicate a part ·
+      Del delete · F fit · Space+drag pan
     </p>
   </div>
 </dialog>

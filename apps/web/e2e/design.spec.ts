@@ -227,3 +227,45 @@ test('the motion panel shrinks to its play controls', async ({ page }, info) => 
   await panel.getByTestId('study-fold').click();
   await expect(panel.getByTestId('motion-from')).toBeVisible();
 });
+
+test('duplicate a part; switch a pin to a weld and back', async ({ page }, info) => {
+  await tool(page, 'line');
+  await gesture(page, line([120, 300], [220, 240]), { kind: 'mouse', id: 1, alt: true });
+  await tool(page, 'select');
+  await page.keyboard.press('Escape');
+  await tap(page, 170, 270);
+  await details(page);
+  await page.getByTestId('make-part').click();
+  await tool(page, 'joint');
+  await tap(page, 120, 300);
+  await tool(page, 'select');
+  await tap(page, 170, 270);
+  await details(page);
+  const insp = page.getByTestId('inspector');
+  // Pin → weld → pin, in place.
+  await insp.getByTestId('switch-joint').click();
+  await expect
+    .poll(async () => ((await savedDoc(page)) as unknown as Doc).model.joints.map((j) => j.kind))
+    .toEqual(['fixed']);
+  await expect(insp.getByTestId('switch-joint')).toHaveText('Pin instead');
+  await shot(page, 'joint-switch', info.project.name);
+  await insp.getByTestId('switch-joint').click();
+  await expect
+    .poll(async () => ((await savedDoc(page)) as unknown as Doc).model.joints.map((j) => j.kind))
+    .toEqual(['revolute']);
+  // Duplicate: a free copy, selected.
+  await insp.getByTestId('duplicate-part').click();
+  await expect(insp).toContainText('Part 1 copy');
+  await expect(insp).toContainText('No joints yet');
+  type D = { model: { bodies: { name: string }[]; joints: unknown[] } };
+  await expect
+    .poll(async () => ((await savedDoc(page)) as unknown as D).model.bodies.map((b) => b.name))
+    .toContain('Part 1 copy');
+  if (info.project.name === 'desktop') {
+    await page.keyboard.press('Control+d');
+    await expect(insp).toContainText('Part 1 copy copy');
+  }
+  expect(((await savedDoc(page)) as unknown as D).model.joints).toHaveLength(1);
+  await page.keyboard.press('Control+z');
+  await expect(insp).toBeHidden();
+});

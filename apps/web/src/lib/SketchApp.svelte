@@ -100,6 +100,13 @@
     } else if (mod && k === 'y') {
       e.preventDefault();
       editor.redo();
+    } else if (mod && k === 'd') {
+      // Duplicate the one selected part (the browser's bookmark shortcut otherwise).
+      const one = editor.selectedPart();
+      if (one) {
+        e.preventDefault();
+        editor.duplicatePart(one);
+      }
     } else if (mod) {
       return;
     } else if (e.key === ' ') {

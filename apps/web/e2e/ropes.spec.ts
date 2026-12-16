@@ -75,3 +75,23 @@ test('a cable can end on a drum', async ({ page }) => {
   const rope = (await joints(page)).find((j) => j.kind === 'rope')!;
   expect(rope.stops!.map((s) => !!s.drum)).toEqual([false, false, true]);
 });
+
+test('a pulley drawn with the pen on the ground is a pulley, not a tie point', async ({ page }) => {
+  // A second ceiling pulley, drawn with the pen and left on the ground, right of the first.
+  await tool(page, 'pen');
+  const ring: [number, number][] = Array.from({ length: 49 }, (_, k) => {
+    const t = (2 * Math.PI * k) / 48;
+    return [620 + 30 * Math.cos(t) + 0.6 * Math.sin(k * 1.7), 200 - 30 * Math.sin(t)];
+  });
+  await gesture(page, ring, { kind: 'pen', id: 3 });
+  await tool(page, 'joint');
+  await jointMode(page, 'rope');
+  await tap(page, 300, 200); // anchor
+  await tap(page, 300, 400); // under the block
+  await tap(page, 590, 200); // over the pen-drawn pulley (its left side)
+  await tap(page, 460, 540); // to the hand
+  await expect.poll(async () => (await joints(page)).map((j) => j.kind)).toEqual(['prismatic', 'rope']);
+  const rope = (await joints(page)).find((j) => j.kind === 'rope')!;
+  expect(rope.stops!.map((s) => s.radius > 0)).toEqual([false, true, true, false]);
+  expect(rope.stops![2]!.side).toBe('cw');
+});

@@ -58,8 +58,8 @@
     {/each}
   </div>
   <p class="tip">
-    Pin, Slide and Drive have variants (Weld, Pin in slot, Belt and more): pick one in the card at the bottom
-    after choosing.
+    Pin, Slide and Drive have variants (Weld, Pin in slot, Belt and more): pick one in the card at the bottom.
+    A pin can become a weld later, and a belt crossed, from the part's joints.
   </p>
 </dialog>
 

@@ -710,3 +710,58 @@ export function jointLimitsCommand(
       : [];
   return { type: 'replace', items: { joints: [next], ...(drivers.length ? { drivers } : {}) } };
 }
+
+/**
+ * The other kinds a joint can become in place, keeping its parts and points: a pin and a weld,
+ * an open and a crossed belt. Others are made afresh with the Joint tool.
+ */
+export function jointSwitches(j: Joint): JointMode[] {
+  switch (j.kind) {
+    case 'revolute':
+      return ['weld'];
+    case 'fixed':
+      return ['pin'];
+    case 'belt':
+      return [j.crossed ? 'belt' : 'crossed'];
+    default:
+      return [];
+  }
+}
+
+/**
+ * Turn a joint into another kind of the same family, from where the parts are now (one undoable
+ * replace; the joint keeps its id, so drivers and motions that use it stay).
+ */
+export function switchJointCommand(doc: ProjectDocument, jointId: string, to: JointMode): Command {
+  const j = doc.model.joints.find((x) => x.id === jointId);
+  if (!j) throw new JointError('That joint was deleted.');
+  if (!jointSwitches(j).includes(to)) throw new JointError('That joint cannot become that kind.');
+  const A = body(doc, j.bodyA);
+  const B = body(doc, j.bodyB);
+  const ground = body(doc, doc.model.groundBodyId);
+  let next: Joint;
+  if (j.kind === 'revolute' || j.kind === 'fixed') {
+    // A weld has no range, so a pin's limits go with it.
+    const common = {
+      id: j.id,
+      bodyA: j.bodyA,
+      bodyB: j.bodyB,
+      purpose: j.purpose,
+      pointA: j.pointA,
+      pointB: j.pointB,
+    };
+    next =
+      to === 'weld'
+        ? { ...common, kind: 'fixed', relativeAngle: B.pose.theta - A.pose.theta }
+        : { ...common, kind: 'revolute' };
+  } else if (j.kind === 'belt') {
+    // Turning the other way from here: the belt's zero angles move to where the pulleys are now.
+    next = {
+      ...j,
+      crossed: to === 'crossed',
+      thetaA0: A.pose.theta - ground.pose.theta,
+      thetaB0: B.pose.theta - ground.pose.theta,
+    };
+  } else throw new JointError('That joint cannot become that kind.');
+  return { type: 'replace', items: { joints: [next] } };
+}
