@@ -215,16 +215,39 @@
         };
       }),
   );
+
+  /** Shrunk to its name and play controls, so more of the drawing shows (kept between motions). */
+  let folded = $state(false);
 </script>
 
 {#if r && study}
   <section
     class="panel"
+    class:folded
     aria-label="{noun === 'motion' ? 'Motion' : 'Sweep'} {study.name}"
     data-testid="study-panel"
   >
+    <button
+      class="grip"
+      onclick={() => (folded = !folded)}
+      aria-expanded={!folded}
+      aria-label={folded ? 'Show the whole panel' : 'Shrink the panel to its controls'}
+      data-testid="study-fold-handle"
+    >
+      <span aria-hidden="true"></span>
+    </button>
     <header>
       <h2>{study.name}</h2>
+      <button
+        class="icon"
+        onclick={() => (folded = !folded)}
+        aria-expanded={!folded}
+        aria-label={folded ? 'Show the whole panel' : 'Shrink the panel'}
+        title={folded ? 'Show the whole panel' : 'Shrink to the play controls'}
+        data-testid="study-fold"
+      >
+        <Icon name={folded ? 'up' : 'chevron'} size={18} />
+      </button>
       <button class="icon" onclick={() => editor.closeStudy()} aria-label="Close {noun}">
         <Icon name="close" size={18} />
       </button>
@@ -274,171 +297,175 @@
           {editor.studyIndex + 1}/{n} · {coordText(r.coords[editor.studyIndex] ?? 0)}
         </span>
       </div>
-      {#if driver}
-        <form class="range" onsubmit={applyRange} aria-label="Motion range">
-          <label>
-            From <input class="num" inputmode="decimal" bind:value={from} data-testid="motion-from" />
-          </label>
-          <label>to <input class="num" inputmode="decimal" bind:value={to} data-testid="motion-to" /></label>
-          <span class="unit">{angleDriven ? '°' : u.length}</span>
-          <label>
-            Steps <input class="num" inputmode="numeric" bind:value={steps} data-testid="motion-steps" />
-          </label>
-          <button type="submit" data-testid="motion-apply">Apply</button>
-          <button
-            type="button"
-            onclick={() => editor.openRangeDial(driver.jointId)}
-            data-testid="motion-dial"
-          >
-            Drag ends…
-          </button>
-          <button
-            type="button"
-            onclick={() => editor.undriveJoint(driver.jointId)}
-            data-testid="motion-undrive"
-          >
-            Stop driving
-          </button>
-        </form>
-      {/if}
-      {#if here === 2}
-        <p class="summary bad" role="status" data-testid="study-step-state">Not solved at this step.</p>
-      {:else if here === 1}
-        <p class="summary bad" role="status" data-testid="study-step-state">
-          A joint is outside its range at this step.
-        </p>
-      {/if}
-      {#if r.stop}
-        <div class="summary bad" data-testid="study-stop">
-          {r.stop.text}
-          {#if r.stop.detail}
-            <details class="why">
-              <summary>Why</summary>
-              {r.stop.detail}
-            </details>
-          {/if}
-        </div>
-      {/if}
-      {#if limitSteps.length}
-        <p class="summary bad" data-testid="study-limits">
-          Outside a joint's range at {limitSteps.length} of {n} steps.
-          <button class="link" onclick={() => editor.setStudyIndex(limitSteps[0]!)}>Go to the first</button>
-        </p>
-      {/if}
-      {#if r.minClearance}
-        {@const mc = r.minClearance}
-        <p class="summary num" class:bad={mc.overlap} data-testid="min-clearance">
-          Minimum clearance {mc.overlap ? 'overlap' : L(mc.value)} at {coordText(r.coords[mc.index] ?? 0)}
-          <button class="link" onclick={() => editor.setStudyIndex(mc.index)}>Go to it</button>
-        </p>
-      {/if}
-      {#if r.failures.length}
-        <p class="summary bad">
-          {#each r.failures as f (f.measurementId)}
-            {editor.doc.measurements.find((m) => m.id === f.measurementId)?.name ?? 'A measurement'} misses its
-            target at {f.indices.length} of {n} steps.
-          {/each}
-        </p>
-      {/if}
-      {#if measurements.length}
-        <table class="num">
-          <thead><tr><th>Measurement</th><th>Now</th><th>Min</th><th>Max</th></tr></thead>
-          <tbody>
-            {#each measurements as m (m.id)}
-              {@const e = r.probes.get(m.id)?.[editor.studyIndex]}
-              {@const rg = range(m.id, m)}
-              <tr
-                class:on={shownIds.some((x) => x === m.id || x.startsWith(`${m.id}:`))}
-                onclick={() => pickMeasurement(m)}
-              >
-                <td class="name">{m.name}</td>
-                <td class:fail={e?.status === 'fail'} class:pass={e?.status === 'pass'}>{text(m, e)}</td>
-                <td>{rg.min}</td>
-                <td>{rg.max}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      {:else}
-        <p class="msg">
-          This {noun} reads no measurements. Pin some (Measure tool){noun === 'sweep'
-            ? ' and run a new sweep'
-            : '; new ones are read automatically'}.
-        </p>
-      {/if}
-      {#if series.length}
-        <div class="plots-head">
-          <select
-            aria-label="Add a plot"
-            data-testid="plot-add"
-            value=""
-            onchange={(e) => {
-              const el = e.currentTarget as HTMLSelectElement;
-              if (el.value) shown = [...shownIds.filter((x) => x !== el.value), el.value];
-              el.value = '';
-            }}
-          >
-            <option value="">Add a plot…</option>
-            {#each groups as g (g.name)}
-              <optgroup label={g.name}>
-                {#each g.items as x (x.id)}
-                  <option value={x.id} disabled={shownIds.includes(x.id)}>{x.label}</option>
-                {/each}
-              </optgroup>
-            {/each}
-          </select>
-          {#if hasRates}
-            <label class="speed">
-              at <input
-                class="num"
-                inputmode="decimal"
-                bind:value={speedText}
-                aria-label="Input speed"
-                data-testid="plot-speed"
-              />
-              {angleDriven ? 'rpm' : `${u.length}/s`}
+      <div class="rest">
+        {#if driver}
+          <form class="range" onsubmit={applyRange} aria-label="Motion range">
+            <label>
+              From <input class="num" inputmode="decimal" bind:value={from} data-testid="motion-from" />
             </label>
+            <label>
+              to <input class="num" inputmode="decimal" bind:value={to} data-testid="motion-to" />
+            </label>
+            <span class="unit">{angleDriven ? '°' : u.length}</span>
+            <label>
+              Steps <input class="num" inputmode="numeric" bind:value={steps} data-testid="motion-steps" />
+            </label>
+            <button type="submit" data-testid="motion-apply">Apply</button>
             <button
-              class="link"
-              aria-pressed={byTime}
-              onclick={() => (byTime = !byTime)}
-              data-testid="plot-time"
+              type="button"
+              onclick={() => editor.openRangeDial(driver.jointId)}
+              data-testid="motion-dial"
             >
-              {byTime ? 'Against time' : 'Against input'}
+              Drag ends…
             </button>
-          {/if}
-          <button class="link" onclick={exportCsv} data-testid="export-csv">Export CSV</button>
-        </div>
-        {#each plots as p (p.s.id)}
-          {@const now = p.ys[editor.studyIndex]}
-          <div class="plot-title" data-testid="plot-title">
-            <span class="name">{p.s.label}</span>
-            <span class="num now">{now === null || now === undefined ? '—' : fmt(now)} {p.unit}</span>
             <button
-              class="icon small"
-              onclick={() => (shown = shownIds.filter((x) => x !== p.s.id))}
-              aria-label="Remove the plot of {p.s.label}"
+              type="button"
+              onclick={() => editor.undriveJoint(driver.jointId)}
+              data-testid="motion-undrive"
             >
-              <Icon name="close" size={14} />
+              Stop driving
             </button>
+          </form>
+        {/if}
+        {#if here === 2}
+          <p class="summary bad" role="status" data-testid="study-step-state">Not solved at this step.</p>
+        {:else if here === 1}
+          <p class="summary bad" role="status" data-testid="study-step-state">
+            A joint is outside its range at this step.
+          </p>
+        {/if}
+        {#if r.stop}
+          <div class="summary bad" data-testid="study-stop">
+            {r.stop.text}
+            {#if r.stop.detail}
+              <details class="why">
+                <summary>Why</summary>
+                {r.stop.detail}
+              </details>
+            {/if}
           </div>
-          <Plot
-            {xs}
-            ys={p.ys}
-            index={editor.studyIndex}
-            fails={p.fails}
-            target={p.target}
-            height={plots.length > 1 ? 110 : 150}
-            xLabel={(x) =>
-              byTime && hasRates
-                ? `${fmt(x)} s`
-                : `${Number(x.toFixed(1))}${r.coordinate === 'angle' ? '°' : ` ${u.length}`}`}
-            yLabel={(y) => `${fmt(y)}${p.unit === '°' ? '°' : ''}`}
-            onpick={(i) => editor.setStudyIndex(i)}
-            label="{p.s.label} ({p.unit}) across the {noun}"
-          />
-        {/each}
-      {/if}
+        {/if}
+        {#if limitSteps.length}
+          <p class="summary bad" data-testid="study-limits">
+            Outside a joint's range at {limitSteps.length} of {n} steps.
+            <button class="link" onclick={() => editor.setStudyIndex(limitSteps[0]!)}>Go to the first</button>
+          </p>
+        {/if}
+        {#if r.minClearance}
+          {@const mc = r.minClearance}
+          <p class="summary num" class:bad={mc.overlap} data-testid="min-clearance">
+            Minimum clearance {mc.overlap ? 'overlap' : L(mc.value)} at {coordText(r.coords[mc.index] ?? 0)}
+            <button class="link" onclick={() => editor.setStudyIndex(mc.index)}>Go to it</button>
+          </p>
+        {/if}
+        {#if r.failures.length}
+          <p class="summary bad">
+            {#each r.failures as f (f.measurementId)}
+              {editor.doc.measurements.find((m) => m.id === f.measurementId)?.name ?? 'A measurement'} misses its
+              target at {f.indices.length} of {n} steps.
+            {/each}
+          </p>
+        {/if}
+        {#if measurements.length}
+          <table class="num">
+            <thead><tr><th>Measurement</th><th>Now</th><th>Min</th><th>Max</th></tr></thead>
+            <tbody>
+              {#each measurements as m (m.id)}
+                {@const e = r.probes.get(m.id)?.[editor.studyIndex]}
+                {@const rg = range(m.id, m)}
+                <tr
+                  class:on={shownIds.some((x) => x === m.id || x.startsWith(`${m.id}:`))}
+                  onclick={() => pickMeasurement(m)}
+                >
+                  <td class="name">{m.name}</td>
+                  <td class:fail={e?.status === 'fail'} class:pass={e?.status === 'pass'}>{text(m, e)}</td>
+                  <td>{rg.min}</td>
+                  <td>{rg.max}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {:else}
+          <p class="msg">
+            This {noun} reads no measurements. Pin some (Measure tool){noun === 'sweep'
+              ? ' and run a new sweep'
+              : '; new ones are read automatically'}.
+          </p>
+        {/if}
+        {#if series.length}
+          <div class="plots-head">
+            <select
+              aria-label="Add a plot"
+              data-testid="plot-add"
+              value=""
+              onchange={(e) => {
+                const el = e.currentTarget as HTMLSelectElement;
+                if (el.value) shown = [...shownIds.filter((x) => x !== el.value), el.value];
+                el.value = '';
+              }}
+            >
+              <option value="">Add a plot…</option>
+              {#each groups as g (g.name)}
+                <optgroup label={g.name}>
+                  {#each g.items as x (x.id)}
+                    <option value={x.id} disabled={shownIds.includes(x.id)}>{x.label}</option>
+                  {/each}
+                </optgroup>
+              {/each}
+            </select>
+            {#if hasRates}
+              <label class="speed">
+                at <input
+                  class="num"
+                  inputmode="decimal"
+                  bind:value={speedText}
+                  aria-label="Input speed"
+                  data-testid="plot-speed"
+                />
+                {angleDriven ? 'rpm' : `${u.length}/s`}
+              </label>
+              <button
+                class="link"
+                aria-pressed={byTime}
+                onclick={() => (byTime = !byTime)}
+                data-testid="plot-time"
+              >
+                {byTime ? 'Against time' : 'Against input'}
+              </button>
+            {/if}
+            <button class="link" onclick={exportCsv} data-testid="export-csv">Export CSV</button>
+          </div>
+          {#each plots as p (p.s.id)}
+            {@const now = p.ys[editor.studyIndex]}
+            <div class="plot-title" data-testid="plot-title">
+              <span class="name">{p.s.label}</span>
+              <span class="num now">{now === null || now === undefined ? '—' : fmt(now)} {p.unit}</span>
+              <button
+                class="icon small"
+                onclick={() => (shown = shownIds.filter((x) => x !== p.s.id))}
+                aria-label="Remove the plot of {p.s.label}"
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+            <Plot
+              {xs}
+              ys={p.ys}
+              index={editor.studyIndex}
+              fails={p.fails}
+              target={p.target}
+              height={plots.length > 1 ? 110 : 150}
+              xLabel={(x) =>
+                byTime && hasRates
+                  ? `${fmt(x)} s`
+                  : `${Number(x.toFixed(1))}${r.coordinate === 'angle' ? '°' : ` ${u.length}`}`}
+              yLabel={(y) => `${fmt(y)}${p.unit === '°' ? '°' : ''}`}
+              onpick={(i) => editor.setStudyIndex(i)}
+              label="{p.s.label} ({p.unit}) across the {noun}"
+            />
+          {/each}
+        {/if}
+      </div>
     {/if}
   </section>
 {/if}
@@ -459,6 +486,33 @@
   header {
     display: flex;
     align-items: center;
+  }
+  .folded .rest {
+    display: none;
+  }
+  .grip {
+    display: none;
+  }
+  @media (max-width: 719px) {
+    .panel {
+      padding-top: 0;
+    }
+    .grip {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      width: 100%;
+      min-height: 22px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+    }
+    .grip span {
+      width: 40px;
+      height: 5px;
+      border-radius: 3px;
+      background: var(--rule-strong);
+    }
   }
   h2 {
     flex: 1;

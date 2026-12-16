@@ -155,6 +155,17 @@ export class Store {
     return { doc: createDocument(), recovered: { reason, from: 'new' } };
   }
 
+  /** Retitle a stored sketch in place (not the open one: that is an undoable edit). */
+  async retitle(id: string, title: string): Promise<boolean> {
+    const d = this.d;
+    return d.transaction('rw', d.documents, async () => {
+      const row = await d.documents.get(id);
+      if (!row) return false;
+      await d.documents.put({ ...row, title, doc: { ...row.doc, title } });
+      return true;
+    });
+  }
+
   /** A stored sketch if it reads cleanly, else null; no recovery and no quarantine (previews). */
   async peek(id: string): Promise<ProjectDocument | null> {
     const row = await this.d.documents.get(id);

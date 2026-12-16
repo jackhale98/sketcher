@@ -16,6 +16,19 @@
   let confirmPurge = $state<string | null>(null);
   /** The card whose ⋯ menu is open. */
   let menuFor = $state<string | null>(null);
+  /** The card whose title is being edited. */
+  let renaming = $state<string | null>(null);
+
+  async function commitRename(id: string, value: string) {
+    if (renaming !== id) return;
+    renaming = null;
+    await editor.renameDocument(id, value);
+    await refresh();
+  }
+  function focusSelect(el: HTMLInputElement) {
+    el.focus();
+    el.select();
+  }
 
   async function refresh() {
     docs = await editor.listDocuments();
@@ -30,6 +43,7 @@
       dialog.showModal();
       query = '';
       menuFor = null;
+      renaming = null;
       void refresh();
     }
     if (!open && dialog.open) dialog.close();
@@ -61,6 +75,17 @@
     onclose();
   }
 </script>
+
+{#snippet thumbOf(t: Thumbnail | null | undefined)}
+  <span class="thumb" aria-hidden="true">
+    {#if t}
+      <svg viewBox="0 0 160 104" width="100%" height="100%">
+        {#if t.ink}<path d={t.ink} fill="var(--ink)" />{/if}
+        <path d={t.lines} fill="none" stroke="var(--ink)" stroke-width="1.6" stroke-linecap="round" />
+      </svg>
+    {/if}
+  </span>
+{/snippet}
 
 <svelte:window
   onpointerdown={(e) => menuFor && !(e.target as Element).closest('.card-menu, .more') && (menuFor = null)}
@@ -111,31 +136,42 @@
           {@const t = thumbs[d.id]}
           {@const current = d.id === editor.doc.id}
           <li class="card" class:current>
-            <button
-              class="open"
-              onclick={() => openDoc(d.id)}
-              aria-label="{current ? 'Back to' : 'Open'} {d.title}"
-              data-testid="open-sketch"
-            >
-              <span class="thumb" aria-hidden="true">
-                {#if t}
-                  <svg viewBox="0 0 160 104" width="100%" height="100%">
-                    {#if t.ink}<path d={t.ink} fill="var(--ink)" />{/if}
-                    <path
-                      d={t.lines}
-                      fill="none"
-                      stroke="var(--ink)"
-                      stroke-width="1.6"
-                      stroke-linecap="round"
-                    />
-                  </svg>
-                {/if}
-              </span>
-              <span class="meta">
-                <b>{d.title}</b>
-                <span>{current ? 'Open now' : when(d.modifiedAt)}</span>
-              </span>
-            </button>
+            {#if renaming === d.id}
+              <div class="open editing">
+                {@render thumbOf(t)}
+                <span class="meta">
+                  <input
+                    class="title-edit"
+                    value={d.title}
+                    aria-label="New name for {d.title}"
+                    use:focusSelect
+                    onkeydown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Enter') void commitRename(d.id, e.currentTarget.value);
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        renaming = null;
+                      }
+                    }}
+                    onblur={(e) => void commitRename(d.id, e.currentTarget.value)}
+                    data-testid="rename-input"
+                  />
+                </span>
+              </div>
+            {:else}
+              <button
+                class="open"
+                onclick={() => openDoc(d.id)}
+                aria-label="{current ? 'Back to' : 'Open'} {d.title}"
+                data-testid="open-sketch"
+              >
+                {@render thumbOf(t)}
+                <span class="meta">
+                  <b>{d.title}</b>
+                  <span>{current ? 'Open now' : when(d.modifiedAt)}</span>
+                </span>
+              </button>
+            {/if}
             <button
               class="more"
               aria-label="More for {d.title}"
@@ -147,6 +183,16 @@
             </button>
             {#if menuFor === d.id}
               <div class="card-menu" role="menu">
+                <button
+                  role="menuitem"
+                  onclick={() => {
+                    menuFor = null;
+                    renaming = d.id;
+                  }}
+                  data-testid="rename-sketch"
+                >
+                  <Icon name="pencil" size={18} />Rename
+                </button>
                 <button
                   role="menuitem"
                   class="danger"
@@ -338,6 +384,16 @@
   .meta span {
     font-size: 12px;
     color: var(--ink-3);
+  }
+  .title-edit {
+    width: 100%;
+    min-height: 36px;
+    padding: 0 8px;
+    font-size: 16px;
+    font-weight: 600;
+    border: 1px solid var(--ink);
+    border-radius: var(--radius-sm);
+    background: var(--card);
   }
   .more {
     position: absolute;

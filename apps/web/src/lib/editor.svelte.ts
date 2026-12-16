@@ -1790,6 +1790,21 @@ export class Editor {
     this.notice = `“${title}” moved to Recently deleted (in this menu) for ${TRASH_DAYS} days.`;
   }
 
+  /**
+   * Rename a sketch from the library. The open one is renamed as an undoable edit; another is
+   * renamed in storage (there is no open history for it to join).
+   */
+  async renameDocument(id: string, title: string): Promise<void> {
+    if (id === this.doc.id) {
+      this.rename(title);
+      await this.flush();
+      return;
+    }
+    if (this.saveStatus === 'unavailable') return;
+    const t = title.trim().slice(0, 200) || 'Untitled sketch';
+    if (!(await this.store.retitle(id, t))) this.notice = 'That sketch is gone, so it was not renamed.';
+  }
+
   async restoreDocument(id: string): Promise<void> {
     await this.store.restore(id);
   }

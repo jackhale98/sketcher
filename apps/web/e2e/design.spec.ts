@@ -164,3 +164,64 @@ test('Select: no card; hold the button for box or lasso, and a tap keeps the las
   await page.locator('[data-select-area="box"]').click();
   await expect(sel).toContainText('Select');
 });
+
+test('any sketch can be renamed from the library', async ({ page }) => {
+  await tool(page, 'pen');
+  await gesture(page, line([120, 260], [260, 220]), { kind: 'pen' });
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  await page.getByTestId('doc-title').click();
+  const lib = page.getByTestId('sketches');
+  await lib.getByTestId('new-sketch').click();
+  await expect(lib).toBeHidden();
+  await gesture(page, line([100, 200], [200, 200]), { kind: 'pen' });
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  await page.getByTestId('doc-title').click();
+  const list = lib.getByTestId('sketch-list');
+  await expect(list.getByRole('listitem')).toHaveCount(2);
+  // The older sketch (not open): renamed in storage.
+  const old = list.getByRole('listitem').filter({ hasNotText: 'Open now' });
+  await old.getByRole('button', { name: /^More for/ }).click();
+  await old.getByTestId('rename-sketch').click();
+  // While renaming, the card holds the name field (one at a time).
+  await list.getByTestId('rename-input').fill('Bracket');
+  await list.getByTestId('rename-input').press('Enter');
+  await expect(list).toContainText('Bracket');
+  // The open one: an undoable edit.
+  const cur = list.getByRole('listitem').filter({ hasText: 'Open now' });
+  await cur.getByRole('button', { name: /^More for/ }).click();
+  await cur.getByTestId('rename-sketch').click();
+  await list.getByTestId('rename-input').fill('Gripper');
+  await list.getByTestId('rename-input').press('Enter');
+  await expect(page.getByTestId('doc-title')).toContainText('Gripper');
+  await lib.getByRole('button', { name: 'Close' }).click();
+  await page.reload();
+  await page.getByTestId('doc-title').click();
+  await expect(lib.getByTestId('sketch-list')).toContainText('Bracket');
+  await expect(lib.getByTestId('sketch-list')).toContainText('Gripper');
+});
+
+test('the motion panel shrinks to its play controls', async ({ page }, info) => {
+  await tool(page, 'line');
+  await gesture(page, line([120, 300], [220, 240]), { kind: 'mouse', id: 1, alt: true });
+  await tool(page, 'select');
+  await page.keyboard.press('Escape');
+  await tap(page, 170, 270);
+  await details(page);
+  await page.getByTestId('make-part').click();
+  await tool(page, 'joint');
+  await tap(page, 120, 300);
+  await tool(page, 'select');
+  await tap(page, 170, 270);
+  await details(page);
+  await page.getByTestId('part-joints').getByTestId('drive-joint').first().click();
+  const panel = page.getByTestId('study-panel');
+  await expect(panel.getByTestId('motion-from')).toBeVisible();
+  const tall = (await panel.boundingBox())!.height;
+  await panel.getByTestId('study-fold').click();
+  await expect(panel.getByTestId('motion-from')).toBeHidden();
+  await expect(panel.getByTestId('study-play')).toBeVisible();
+  expect((await panel.boundingBox())!.height).toBeLessThan(tall / 2);
+  await shot(page, 'motion-folded', info.project.name);
+  await panel.getByTestId('study-fold').click();
+  await expect(panel.getByTestId('motion-from')).toBeVisible();
+});
