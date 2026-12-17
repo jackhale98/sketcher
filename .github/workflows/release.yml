@@ -1,0 +1,89 @@
+# Releases (M8 task 8; docs/project/releasing.md). `pnpm release <version>` commits and tags on
+# main; pushing the tag runs this. It waits for CI on the tagged commit, then publishes a GitHub
+# release with the changelog's notes, the Supernote APK and a self-hostable copy of the web app.
+# The site itself is deployed by CI from main as always.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  WASM_BINDGEN_VERSION: 0.2.130 # MUST match ci.yml, Cargo.toml and scripts/build-wasm.sh
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the APK's version code is the commit count; the tag must be on main
+      - name: The tag is on main, matches the version, and has notes
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          have=$(node -p "require('./package.json').version")
+          [ "$have" = "$v" ] || { echo "::error::tag $GITHUB_REF_NAME, but package.json says $have (use pnpm release)"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+          node scripts/release.mjs notes "$v" > notes.md
+      - name: Wait for CI to pass on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 90); do
+            r=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --json status,conclusion --jq '.[0] | .status + " " + .conclusion')
+            case "$r" in
+              "completed success") echo "CI passed"; exit 0 ;;
+              completed*) echo "::error::CI on this commit: $r"; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "::error::CI did not finish within 45 minutes"; exit 1
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ env.WASM_BINDGEN_VERSION }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:wasm
+      - name: Web app, to serve from the root of any site (works offline once loaded)
+        run: |
+          pnpm build
+          (cd apps/web/dist && zip -qr "$GITHUB_WORKSPACE/sketcher-web-$VERSION.zip" .)
+      # The same key as every test build, so the release installs over them and keeps the
+      # sketches saved in the app. A release never makes a new key.
+      - name: Restore signing key
+        id: key
+        uses: actions/cache/restore@v4
+        with:
+          path: spikes/supernote-wrapper/keystore/spike.p12
+          key: supernote-spike-keystore-v1
+      - name: Supernote APK
+        env:
+          SPIKE_KEYSTORE: ${{ secrets.SPIKE_KEYSTORE }}
+          KEY_FOUND: ${{ steps.key.outputs.cache-hit }}
+        run: |
+          if [ "$KEY_FOUND" != "true" ] && [ -z "$SPIKE_KEYSTORE" ]; then
+            echo "::error::the signing key is missing: a new key would not install over earlier builds"; exit 1
+          fi
+          VERSION_NAME="$VERSION" bash spikes/supernote-wrapper/build.sh
+          cp spikes/supernote-wrapper/build/sketcher-supernote.apk "sketcher-supernote-$VERSION.apk"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""; case "$VERSION" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag $pre \
+            --title "Mechanical Sketchbook $VERSION" --notes-file notes.md \
+            "sketcher-supernote-$VERSION.apk" "sketcher-web-$VERSION.zip"

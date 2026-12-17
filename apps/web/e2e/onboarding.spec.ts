@@ -84,7 +84,7 @@ test('every sample opens, solves and steps', async ({ page }, info) => {
   }
 });
 
-test('samples open offline', async ({ page, context }) => {
+test('samples open offline', { tag: '@browsers' }, async ({ page, context }) => {
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });

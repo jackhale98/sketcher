@@ -95,60 +95,66 @@ print(json.dumps({'w':r.get('width'),'title':r.find(ns+'title').text,'paths':len
   await page.screenshot({ path: `test-results/screenshots/${info.project.name}-exports.png` });
 });
 
-test('project file: images embedded, opened back as a copy with its picture', async ({ page }, info) => {
-  await drawing(page);
-  await page.getByTestId('open-panel').click();
-  await page.getByRole('tab', { name: 'Images' }).click();
-  await page
-    .getByTestId('image-file')
-    .setInputFiles({ name: 'plate.png', mimeType: 'image/png', buffer: PNG });
-  await expect(page.getByTestId('drawer')).toContainText('plate.png');
-  await page.getByTestId('drawer').getByRole('button', { name: 'Close panel' }).click();
-  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+test(
+  'project file: images embedded, opened back as a copy with its picture',
+  { tag: '@browsers' },
+  async ({ page }, info) => {
+    await drawing(page);
+    await page.getByTestId('open-panel').click();
+    await page.getByRole('tab', { name: 'Images' }).click();
+    await page
+      .getByTestId('image-file')
+      .setInputFiles({ name: 'plate.png', mimeType: 'image/png', buffer: PNG });
+    await expect(page.getByTestId('drawer')).toContainText('plate.png');
+    await page.getByTestId('drawer').getByRole('button', { name: 'Close panel' }).click();
+    await expect(page.getByTestId('save-status')).toHaveText('Saved');
 
-  const path = info.outputPath('project.mechsketch.json');
-  expect(await save(page, 'export-project', path)).toBe('Bracket pin.mechsketch.json');
-  const file = JSON.parse(readFileSync(path, 'utf8'));
-  expect(Object.keys(file)[0]).toBe('schemaVersion');
-  expect(file.exportedBy).toMatchObject({ app: 'Mechanical Sketchbook' });
-  expect(file.underlays[0].source).toEqual({
-    kind: 'embedded',
-    mediaType: 'image/png',
-    data: PNG.toString('base64'),
-  });
+    const path = info.outputPath('project.mechsketch.json');
+    expect(await save(page, 'export-project', path)).toBe('Bracket pin.mechsketch.json');
+    const file = JSON.parse(readFileSync(path, 'utf8'));
+    expect(Object.keys(file)[0]).toBe('schemaVersion');
+    expect(file.exportedBy).toMatchObject({ app: 'Mechanical Sketchbook' });
+    expect(file.underlays[0].source).toEqual({
+      kind: 'embedded',
+      mediaType: 'image/png',
+      data: PNG.toString('base64'),
+    });
 
-  const s = await sketches(page);
-  await s.getByTestId('import-project').setInputFiles(path);
-  await expect(page.getByTestId('sketches')).toBeHidden();
-  await expect(page.getByTestId('save-status')).toHaveText('Saved');
-  const d = (await savedDoc(page)) as unknown as {
-    title: string;
-    exportedBy?: unknown;
-    underlays: { source: { kind: string; blobId: string } }[];
-    measurements: unknown[];
-  };
-  expect(d.title).toBe('Bracket & pin (copy)');
-  expect(d.exportedBy).toBeUndefined();
-  expect(d.measurements).toHaveLength(1);
-  expect(d.underlays[0]!.source.kind).toBe('blob');
-  const stored = await page.evaluate(
-    (id) =>
-      new Promise<number>((resolve) => {
-        const req = indexedDB.open('mechsketch');
-        req.onsuccess = () => {
-          const g = req.result.transaction('blobs').objectStore('blobs').get(id);
-          g.onsuccess = () =>
-            resolve((g.result?.blob as Blob | undefined)?.size ?? (g.result as Blob | undefined)?.size ?? 0);
-        };
-      }),
-    d.underlays[0]!.source.blobId,
-  );
-  expect(stored).toBe(PNG.length);
+    const s = await sketches(page);
+    await s.getByTestId('import-project').setInputFiles(path);
+    await expect(page.getByTestId('sketches')).toBeHidden();
+    await expect(page.getByTestId('save-status')).toHaveText('Saved');
+    const d = (await savedDoc(page)) as unknown as {
+      title: string;
+      exportedBy?: unknown;
+      underlays: { source: { kind: string; blobId: string } }[];
+      measurements: unknown[];
+    };
+    expect(d.title).toBe('Bracket & pin (copy)');
+    expect(d.exportedBy).toBeUndefined();
+    expect(d.measurements).toHaveLength(1);
+    expect(d.underlays[0]!.source.kind).toBe('blob');
+    const stored = await page.evaluate(
+      (id) =>
+        new Promise<number>((resolve) => {
+          const req = indexedDB.open('mechsketch');
+          req.onsuccess = () => {
+            const g = req.result.transaction('blobs').objectStore('blobs').get(id);
+            g.onsuccess = () =>
+              resolve(
+                (g.result?.blob as Blob | undefined)?.size ?? (g.result as Blob | undefined)?.size ?? 0,
+              );
+          };
+        }),
+      d.underlays[0]!.source.blobId,
+    );
+    expect(stored).toBe(PNG.length);
 
-  // Not a project file: said plainly, nothing changes.
-  const bad = info.outputPath('notes.json');
-  execFileSync('python3', ['-c', `open(${JSON.stringify(bad)},'w').write('{"hello": 1}')`]);
-  const s2 = await sketches(page);
-  await s2.getByTestId('import-project').setInputFiles(bad);
-  await expect(page.getByText(/cannot be opened/)).toBeVisible();
-});
+    // Not a project file: said plainly, nothing changes.
+    const bad = info.outputPath('notes.json');
+    execFileSync('python3', ['-c', `open(${JSON.stringify(bad)},'w').write('{"hello": 1}')`]);
+    const s2 = await sketches(page);
+    await s2.getByTestId('import-project').setInputFiles(bad);
+    await expect(page.getByText(/cannot be opened/)).toBeVisible();
+  },
+);

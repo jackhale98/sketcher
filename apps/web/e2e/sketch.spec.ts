@@ -189,44 +189,50 @@ test('display units change readouts, not stored values', async ({ page }) => {
   expect(d.units.length).toBe('in');
 });
 
-test('an unreadable saved sketch is recovered from a snapshot and kept', async ({ page }) => {
-  await gesture(page, line([60, 200], [200, 200]), { kind: 'pen' });
-  await savedDoc(page);
-  await corruptSavedDoc(page);
-  await page.reload();
-  await expect(page.getByRole('alert')).toContainText('could not be read');
-  await expect(page.getByRole('alert')).toContainText('earlier copy');
-  expect((await savedDoc(page))!.sketch.strokes.length).toBeGreaterThanOrEqual(0);
-  // The damaged copy is listed, as it was stored (plan §12).
-  await page.getByTestId('doc-title').click();
-  await expect(page.getByTestId('kept-list').getByRole('listitem')).toContainText('damaged');
-});
+test(
+  'an unreadable saved sketch is recovered from a snapshot and kept',
+  { tag: '@browsers' },
+  async ({ page }) => {
+    await gesture(page, line([60, 200], [200, 200]), { kind: 'pen' });
+    await savedDoc(page);
+    await corruptSavedDoc(page);
+    await page.reload();
+    await expect(page.getByRole('alert')).toContainText('could not be read');
+    await expect(page.getByRole('alert')).toContainText('earlier copy');
+    expect((await savedDoc(page))!.sketch.strokes.length).toBeGreaterThanOrEqual(0);
+    // The damaged copy is listed, as it was stored (plan §12).
+    await page.getByTestId('doc-title').click();
+    await expect(page.getByTestId('kept-list').getByRole('listitem')).toContainText('damaged');
+  },
+);
 
-test('a sketch saved by a newer version of the app is kept as it was and can be saved as a file', async ({
-  page,
-}, info) => {
-  await gesture(page, line([60, 200], [200, 200]), { kind: 'pen' });
-  await savedDoc(page);
-  await corruptSavedDoc(page, 'newer');
-  await page.reload();
-  await expect(page.getByRole('alert')).toContainText('saved by a newer version of the app');
-  await page.getByTestId('doc-title').click();
-  const row = page.getByTestId('kept-list').getByRole('listitem');
-  await expect(row).toHaveCount(1);
-  await expect(row).toContainText('saved by a newer version of the app');
-  await row.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-kept-copy.png` });
-  const [file] = await Promise.all([page.waitForEvent('download'), row.getByTestId('save-kept').click()]);
-  expect(file.suggestedFilename()).toBe('Untitled sketch kept copy.mechsketch.json');
-  const raw = JSON.parse(readFileSync((await file.path())!, 'utf8'));
-  expect(raw.schemaVersion).toBe(99);
-  expect(raw.sketch.strokes).toHaveLength(1);
-  // Discard takes two taps.
-  await row.getByTestId('discard-kept').click();
-  await expect(row).toHaveCount(1);
-  await row.getByTestId('discard-kept').click();
-  await expect(page.getByTestId('kept-list')).toHaveCount(0);
-});
+test(
+  'a sketch saved by a newer version of the app is kept as it was and can be saved as a file',
+  { tag: '@browsers' },
+  async ({ page }, info) => {
+    await gesture(page, line([60, 200], [200, 200]), { kind: 'pen' });
+    await savedDoc(page);
+    await corruptSavedDoc(page, 'newer');
+    await page.reload();
+    await expect(page.getByRole('alert')).toContainText('saved by a newer version of the app');
+    await page.getByTestId('doc-title').click();
+    const row = page.getByTestId('kept-list').getByRole('listitem');
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('saved by a newer version of the app');
+    await row.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `test-results/screenshots/${info.project.name}-kept-copy.png` });
+    const [file] = await Promise.all([page.waitForEvent('download'), row.getByTestId('save-kept').click()]);
+    expect(file.suggestedFilename()).toBe('Untitled sketch kept copy.mechsketch.json');
+    const raw = JSON.parse(readFileSync((await file.path())!, 'utf8'));
+    expect(raw.schemaVersion).toBe(99);
+    expect(raw.sketch.strokes).toHaveLength(1);
+    // Discard takes two taps.
+    await row.getByTestId('discard-kept').click();
+    await expect(row).toHaveCount(1);
+    await row.getByTestId('discard-kept').click();
+    await expect(page.getByTestId('kept-list')).toHaveCount(0);
+  },
+);
 
 test('screenshots of a small sketch', async ({ page }, info) => {
   const pts: [number, number][] = [];
@@ -241,19 +247,23 @@ test('screenshots of a small sketch', async ({ page }, info) => {
   await page.screenshot({ path: `test-results/screenshots/${info.project.name}-sketch.png` });
 });
 
-test('works offline: the sketch reopens and you can keep drawing', async ({ page, context }) => {
-  await gesture(page, line([60, 200], [200, 200]), { kind: 'pen' });
-  await savedDoc(page);
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-  });
-  await context.setOffline(true);
-  await page.reload();
-  await expect(page.getByTestId('save-status')).toHaveText('Saved');
-  await gesture(page, line([60, 260], [200, 260]), { kind: 'pen', id: 12 });
-  expect((await savedDoc(page))!.sketch.strokes).toHaveLength(2);
-  await context.setOffline(false);
-});
+test(
+  'works offline: the sketch reopens and you can keep drawing',
+  { tag: '@browsers' },
+  async ({ page, context }) => {
+    await gesture(page, line([60, 200], [200, 200]), { kind: 'pen' });
+    await savedDoc(page);
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.getByTestId('save-status')).toHaveText('Saved');
+    await gesture(page, line([60, 260], [200, 260]), { kind: 'pen', id: 12 });
+    expect((await savedDoc(page))!.sketch.strokes).toHaveLength(2);
+    await context.setOffline(false);
+  },
+);
 
 // WebKit (iPhone/iPad) drops single straight segments stroked under the large metre→pixel
 // transform, so the renderer must draw straight lines in device pixels. Chrome draws them either

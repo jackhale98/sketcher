@@ -36,5 +36,14 @@ export default defineConfig({
       name: 'phone',
       use: { ...devices['Pixel 7'], launchOptions },
     },
+    // Supported browsers beyond Chrome (M8 exit: offline, recovery and migration on supported
+    // browsers): Safari's engine on an iPhone and Firefox, for the tests tagged @browsers. Only
+    // when PW_BROWSERS is set (CI's browsers job installs them).
+    ...(process.env.PW_BROWSERS
+      ? [
+          { name: 'webkit', use: { ...devices['iPhone 13'] }, grep: /@browsers/ },
+          { name: 'firefox', use: { ...devices['Desktop Firefox'] }, grep: /@browsers/ },
+        ]
+      : []),
   ],
 });

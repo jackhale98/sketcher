@@ -54,7 +54,7 @@ test.describe('solver check (M0)', () => {
     }
   });
 
-  test('works offline after the first visit', async ({ page, context }) => {
+  test('works offline after the first visit', { tag: '@browsers' }, async ({ page, context }) => {
     await page.goto('/#solver-check');
     await expect(page.getByTestId('solver-state')).toHaveText('Converged', { timeout: 15_000 });
     // Prompt-mode SW does not claim the first page; once active, the next navigation is served from cache.

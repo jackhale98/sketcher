@@ -22,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version code is the commit count
       # The signing key lives in the repository's Actions cache (the secrets API is not
       # reachable from the agent that set this up). Same key every build: updates install over.
       - name: Restore signing key
@@ -48,11 +50,12 @@ jobs:
             --prerelease --target "$GITHUB_SHA" --title "Sketcher for Supernote (test builds)" \
             --notes "Test builds of the Supernote app (ADR-010). See spikes/supernote-wrapper/README.md."
           # Each build also under its own name, so a browser never offers the copy it already has.
-          numbered="sketcher-supernote-$GITHUB_RUN_NUMBER.apk"
+          code=$(git rev-list --count HEAD)
+          numbered="sketcher-supernote-$code.apk"
           cp spikes/supernote-wrapper/build/sketcher-supernote.apk "$numbered"
           for old in $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/supernote" \
               --jq '.assets[] | select(.name | test("^sketcher-supernote-[0-9]+\\.apk$")) | .id'); do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$old"
           done
           gh release upload supernote spikes/supernote-wrapper/build/sketcher-supernote.apk "$numbered" --clobber
-          gh release edit supernote --notes "Latest build: $numbered (build $GITHUB_RUN_NUMBER, $(date -u +%F\ %H:%M) UTC). Test build of the Supernote app (ADR-010); see spikes/supernote-wrapper/README.md."
+          gh release edit supernote --notes "Latest build: $numbered (test build $code, $(date -u +%F\ %H:%M) UTC). Releases are on the Releases page. Test build of the Supernote app (ADR-010); see spikes/supernote-wrapper/README.md."

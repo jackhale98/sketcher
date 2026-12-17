@@ -10,6 +10,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "release": "node scripts/release.mjs",
     "build:wasm": "bash scripts/build-wasm.sh",
     "gen:types": "pnpm --filter @mechsketch/schema gen",
     "check:generated": "pnpm gen:types && git diff --exit-code -- packages/schema/src/generated",

@@ -2,6 +2,8 @@
 #  - rust:    fmt, clippy, tests (solver fixtures, Jacobian checks, schema round-trip)
 #  - web:     WASM build, contracts (generated types, boundaries), format, typecheck, unit tests,
 #             production build, Playwright E2E at three sizes, screenshots artifact
+#  - browsers: the offline, recovery and migration tests (tagged @browsers) on WebKit (Safari's
+#             engine) and Firefox (M8 exit). Not needed for deploy; a release waits for it.
 #  - guarded: tolerance/threshold/fixture changes need the `owner-approved` label (plan §17.3, §19)
 #  - deploy:  GitHub Pages on every push to main, after rust and web pass
 #             (https://<owner>.github.io/<repo>/). Pull requests are tested but not deployed.
@@ -92,6 +94,39 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: apps/web/dist/
+
+  browsers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ env.WASM_BINDGEN_VERSION }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:wasm
+      - run: pnpm build
+      - run: pnpm build:spikes
+      - name: Install Playwright WebKit and Firefox
+        run: pnpm --filter @mechsketch/web exec playwright install --with-deps webkit firefox
+      - name: Offline, recovery and migration on WebKit and Firefox
+        env:
+          PW_BROWSERS: '1'
+        run: pnpm --filter @mechsketch/web exec playwright test --project=webkit --project=firefox
+      - name: Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-browsers
+          path: apps/web/playwright-report/
 
   guarded:
     if: github.event_name == 'pull_request'

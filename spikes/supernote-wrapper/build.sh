@@ -6,7 +6,10 @@ cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?set ANDROID_HOME}}"
 BT="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)"
 JAR="$(ls -d "$SDK"/platforms/android-* | sort -V | tail -1)/android.jar"
-VERSION_CODE="${GITHUB_RUN_NUMBER:-1}"
+# Version code: the number of commits, so every later build (test or release) installs over an
+# earlier one. Version name: the release's version, or "test build N".
+VERSION_CODE="${VERSION_CODE:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
+VERSION_NAME="${VERSION_NAME:-test build $VERSION_CODE}"
 OUT=build
 rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/dex"
 
@@ -15,7 +18,7 @@ rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/dex"
 "$BT/aapt2" compile --dir res -o "$OUT/res.zip"
 "$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -R "$OUT/res.zip" --auto-add-overlay \
   --min-sdk-version 29 --target-sdk-version 29 \
-  --version-code "$VERSION_CODE" --version-name "M7 build $VERSION_CODE" -o "$OUT/base.apk"
+  --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" -o "$OUT/base.apk"
 javac -source 8 -target 8 -Xlint:-options -bootclasspath "$JAR" -d "$OUT/classes" $(find src -name '*.java')
 # The launcher activity must be a class we compiled (a wrong name crashes before any code runs).
 ACT="$("$BT/aapt2" dump badging "$OUT/base.apk" | sed -n "s/^launchable-activity: name='\([^']*\)'.*/\1/p")"
