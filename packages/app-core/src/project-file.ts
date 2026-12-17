@@ -4,13 +4,7 @@
  * file and hands back the embedded images so the app can store them as blobs again. The file
  * records the app and time that wrote it (`exportedBy`, ADR-011); it is dropped on import.
  */
-import {
-  describeValidation,
-  SCHEMA_VERSION,
-  validateDocument,
-  type ProjectDocument,
-  type Underlay,
-} from '@mechsketch/schema';
+import { loadDocument, type ProjectDocument, type Underlay } from '@mechsketch/schema';
 import type { ExportInfo } from './export-csv.ts';
 
 /** Keys sorted, `schemaVersion` first; arrays keep their order. */
@@ -63,7 +57,7 @@ export type ProjectFileResult =
   | { ok: true; doc: ProjectDocument; images: { underlayId: string; mediaType: string; data: string }[] }
   | { ok: false; message: string };
 
-/** Read a project file: JSON, then schema and integrity validation. */
+/** Read a project file: JSON, then migration to the current format, schema and integrity validation. */
 export function readProjectFile(text: string): ProjectFileResult {
   let raw: unknown;
   try {
@@ -71,15 +65,18 @@ export function readProjectFile(text: string): ProjectFileResult {
   } catch {
     return { ok: false, message: 'This is not a project file: it is not valid JSON.' };
   }
-  const version = (raw as { schemaVersion?: unknown } | null)?.schemaVersion;
-  if (typeof version === 'number' && version > SCHEMA_VERSION)
+  // Older formats are migrated, then everything is validated (ADR-007).
+  const r = loadDocument(raw);
+  if (!r.ok)
     return {
       ok: false,
-      message: `This project file was saved by a newer version of the app (format ${version}); update the app to open it.`,
+      message:
+        r.reason === 'newer'
+          ? `This project file was saved by a newer version of the app (format ${r.from}); update the app to open it.`
+          : r.reason === 'invalid'
+            ? `This project file cannot be opened: ${r.message}`
+            : `This project file cannot be opened. ${r.message}`,
     };
-  const r = validateDocument(raw);
-  if (!r.ok || !r.document)
-    return { ok: false, message: `This project file cannot be opened: ${describeValidation(r)}` };
   // Where a file came from is the file's, not the sketch's.
   const { exportedBy: _from, ...doc } = r.document;
   void _from;

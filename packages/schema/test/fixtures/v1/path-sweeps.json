@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "id": "01JFM8Q7ZX0000000000000312",
+  "title": "Part following drawn paths",
+  "createdAt": "2026-12-14T18:00:00.000Z",
+  "modifiedAt": "2026-12-14T18:00:00.000Z",
+  "units": {
+    "length": "mm",
+    "lengthPrecision": 1,
+    "angle": "deg",
+    "anglePrecision": 1
+  },
+  "scale": {
+    "status": "declared",
+    "nominalMetresPerCssPx": 0.0001
+  },
+  "sketch": {
+    "strokes": [
+      {
+        "id": "01JFM8Q7ZX0000000000000305",
+        "sampleLayout": "x,y,t,p",
+        "samples": [0, 0.05, 0, -1, 0.02, 0.06, 16, -1, 0.04, 0.065, 32, -1, 0.06, 0.06, 48, -1],
+        "style": {
+          "color": "#1c1b19",
+          "width": 0.0005
+        },
+        "pointerType": "pen"
+      }
+    ],
+    "primitives": [
+      {
+        "kind": "segment",
+        "id": "01JFM8Q7ZX0000000000000304",
+        "start": {
+          "x": 0,
+          "y": 0
+        },
+        "end": {
+          "x": 0.05,
+          "y": 0
+        }
+      },
+      {
+        "kind": "arc",
+        "id": "01JFM8Q7ZX0000000000000303",
+        "center": {
+          "x": 0.05,
+          "y": 0.02
+        },
+        "radius": 0.02,
+        "startAngle": -1.5707963267948966,
+        "sweepAngle": 1.5707963267948966
+      }
+    ]
+  },
+  "model": {
+    "groundBodyId": "01JFM8Q7ZX0000000000000300",
+    "bodies": [
+      {
+        "id": "01JFM8Q7ZX0000000000000300",
+        "name": "Ground",
+        "pose": {
+          "x": 0,
+          "y": 0,
+          "theta": 0
+        },
+        "referencePoints": []
+      },
+      {
+        "id": "01JFM8Q7ZX0000000000000301",
+        "name": "Slider",
+        "pose": {
+          "x": 0,
+          "y": 0,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01JFM8Q7ZX0000000000000302",
+            "name": "Path pin",
+            "x": 0,
+            "y": 0
+          }
+        ]
+      }
+    ],
+    "joints": [
+      {
+        "kind": "pinOnPath",
+        "id": "01JFM8Q7ZX0000000000000306",
+        "bodyA": "01JFM8Q7ZX0000000000000300",
+        "bodyB": "01JFM8Q7ZX0000000000000301",
+        "purpose": "sweep",
+        "pin": "01JFM8Q7ZX0000000000000302",
+        "path": {
+          "primitiveIds": ["01JFM8Q7ZX0000000000000304", "01JFM8Q7ZX0000000000000303"]
+        },
+        "orientation": "tangent",
+        "relativeAngle": 0
+      },
+      {
+        "kind": "pinOnPath",
+        "id": "01JFM8Q7ZX0000000000000309",
+        "bodyA": "01JFM8Q7ZX0000000000000300",
+        "bodyB": "01JFM8Q7ZX0000000000000301",
+        "purpose": "sweep",
+        "pin": "01JFM8Q7ZX0000000000000302",
+        "path": {
+          "strokeId": "01JFM8Q7ZX0000000000000305",
+          "reversed": true
+        },
+        "orientation": "fixed",
+        "relativeAngle": 0
+      }
+    ],
+    "drivers": [
+      {
+        "id": "01JFM8Q7ZX0000000000000307",
+        "jointId": "01JFM8Q7ZX0000000000000306",
+        "coordinate": "displacement",
+        "law": {
+          "kind": "linear",
+          "start": 0,
+          "end": 0.0814
+        },
+        "purpose": "sweep"
+      },
+      {
+        "id": "01JFM8Q7ZX0000000000000310",
+        "jointId": "01JFM8Q7ZX0000000000000309",
+        "coordinate": "displacement",
+        "law": {
+          "kind": "linear",
+          "start": 0,
+          "end": 0.06
+        },
+        "purpose": "sweep"
+      }
+    ]
+  },
+  "measurements": [],
+  "studies": [
+    {
+      "id": "01JFM8Q7ZX0000000000000308",
+      "name": "Along the line and arc",
+      "kind": "sweep",
+      "driverIds": ["01JFM8Q7ZX0000000000000307"],
+      "range": [0, 1],
+      "steps": 40,
+      "measurementIds": [],
+      "onInvalid": "continue"
+    },
+    {
+      "id": "01JFM8Q7ZX0000000000000311",
+      "name": "Along the stroke",
+      "kind": "sweep",
+      "driverIds": ["01JFM8Q7ZX0000000000000310"],
+      "range": [0, 1],
+      "steps": 40,
+      "measurementIds": [],
+      "onInvalid": "continue"
+    }
+  ],
+  "underlays": []
+}

@@ -4,12 +4,15 @@ import type { ProjectDocument } from './generated/project.ts';
 // Precompiled (scripts/generate-validator.mjs): no runtime code generation, CSP-safe, no Ajv in the bundle.
 import { validate as validateSchemaFn } from './generated/validate-v1.js';
 import { checkIntegrity, type IntegrityIssue } from './integrity.ts';
+import { migrateDocument } from './migrate.ts';
 
 export type * from './generated/project.ts';
 export { checkIntegrity } from './integrity.ts';
 export type { IntegrityIssue, IntegrityReport } from './integrity.ts';
 export { schema as projectSchemaV1 };
 export { SCHEMA_VERSION } from './constants.ts';
+export { MIGRATIONS, migrateDocument } from './migrate.ts';
+export type { Migration, MigrationResult, RawDocument } from './migrate.ts';
 
 export interface ValidationResult {
   ok: boolean;
@@ -55,4 +58,33 @@ export function describeValidation(r: ValidationResult): string {
     .slice(0, 5)
     .map((e) => `${e.path} ${e.message}`)
     .join('; ');
+}
+
+export type LoadResult =
+  | { ok: true; document: ProjectDocument; from: number; migrated: boolean; brokenMeasurementIds: string[] }
+  | {
+      ok: false;
+      /** `newer`: saved by a newer app; the others: damaged or not a sketch. */
+      reason: 'not-a-document' | 'newer' | 'no-migration' | 'failed' | 'invalid';
+      message: string;
+      from?: number;
+    };
+
+/**
+ * Every way into the app goes through here (ADR-007): migrate the raw document up to the current
+ * version, then validate it. The raw value is never modified, so a failure loses nothing.
+ */
+export function loadDocument(raw: unknown): LoadResult {
+  const m = migrateDocument(raw);
+  if (!m.ok) return m.from === undefined ? { ok: false, reason: m.reason, message: m.message } : m;
+  const r = validateDocument(m.doc);
+  if (!r.ok || !r.document)
+    return { ok: false, reason: 'invalid', from: m.from, message: describeValidation(r) };
+  return {
+    ok: true,
+    document: r.document,
+    from: m.from,
+    migrated: m.migrated,
+    brokenMeasurementIds: r.brokenMeasurementIds,
+  };
 }

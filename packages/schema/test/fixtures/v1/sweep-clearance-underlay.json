@@ -1,0 +1,234 @@
+{
+  "schemaVersion": 1,
+  "id": "01JFM8Q7ZX0000000000000017",
+  "title": "Bracket fit check",
+  "createdAt": "2026-12-14T18:00:00.000Z",
+  "modifiedAt": "2026-12-14T18:00:00.000Z",
+  "units": {
+    "length": "mm",
+    "lengthPrecision": 1,
+    "angle": "deg",
+    "anglePrecision": 1
+  },
+  "scale": {
+    "status": "declared",
+    "nominalMetresPerCssPx": 0.0001
+  },
+  "sketch": {
+    "strokes": [],
+    "primitives": [
+      {
+        "kind": "polyline",
+        "id": "01JFM8Q7ZX000000000000001G",
+        "points": [
+          {
+            "x": 0,
+            "y": 0
+          },
+          {
+            "x": 0.06,
+            "y": 0
+          },
+          {
+            "x": 0.06,
+            "y": 0.04
+          }
+        ],
+        "closed": false,
+        "ownerBodyId": "01JFM8Q7ZX0000000000000019"
+      },
+      {
+        "kind": "segment",
+        "id": "01JFM8Q7ZX000000000000001H",
+        "start": {
+          "x": 0,
+          "y": 0
+        },
+        "end": {
+          "x": 0.05,
+          "y": 0
+        },
+        "ownerBodyId": "01JFM8Q7ZX000000000000001A"
+      }
+    ]
+  },
+  "model": {
+    "groundBodyId": "01JFM8Q7ZX0000000000000016",
+    "bodies": [
+      {
+        "id": "01JFM8Q7ZX0000000000000016",
+        "name": "Ground",
+        "pose": {
+          "x": 0,
+          "y": 0,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01JFM8Q7ZX0000000000000018",
+            "name": "Pivot",
+            "x": 0.02,
+            "y": 0.01
+          }
+        ]
+      },
+      {
+        "id": "01JFM8Q7ZX0000000000000019",
+        "name": "Bracket",
+        "pose": {
+          "x": 0,
+          "y": 0,
+          "theta": 0
+        },
+        "referencePoints": [
+          {
+            "id": "01JFM8Q7ZX000000000000001D",
+            "x": 0.02,
+            "y": 0.01
+          }
+        ]
+      },
+      {
+        "id": "01JFM8Q7ZX000000000000001A",
+        "name": "Lever",
+        "pose": {
+          "x": 0.02,
+          "y": 0.01,
+          "theta": 0.3
+        },
+        "referencePoints": [
+          {
+            "id": "01JFM8Q7ZX000000000000001B",
+            "name": "Pivot",
+            "x": 0,
+            "y": 0
+          }
+        ]
+      }
+    ],
+    "joints": [
+      {
+        "kind": "fixed",
+        "id": "01JFM8Q7ZX000000000000001C",
+        "bodyA": "01JFM8Q7ZX0000000000000016",
+        "bodyB": "01JFM8Q7ZX0000000000000019",
+        "purpose": "mechanism",
+        "pointA": "01JFM8Q7ZX0000000000000018",
+        "pointB": "01JFM8Q7ZX000000000000001D",
+        "relativeAngle": 0
+      },
+      {
+        "kind": "revolute",
+        "id": "01JFM8Q7ZX000000000000001E",
+        "bodyA": "01JFM8Q7ZX0000000000000016",
+        "bodyB": "01JFM8Q7ZX000000000000001A",
+        "purpose": "sweep",
+        "pointA": "01JFM8Q7ZX0000000000000018",
+        "pointB": "01JFM8Q7ZX000000000000001B",
+        "limits": {
+          "min": -0.2
+        }
+      }
+    ],
+    "drivers": [
+      {
+        "id": "01JFM8Q7ZX000000000000001F",
+        "jointId": "01JFM8Q7ZX000000000000001E",
+        "coordinate": "angle",
+        "law": {
+          "kind": "expression",
+          "expr": "0.3 + 1.2*s"
+        },
+        "purpose": "sweep"
+      }
+    ]
+  },
+  "measurements": [
+    {
+      "kind": "clearance",
+      "id": "01JFM8Q7ZX000000000000001J",
+      "name": "Lever to bracket",
+      "bodyA": "01JFM8Q7ZX000000000000001A",
+      "bodyB": "01JFM8Q7ZX0000000000000019",
+      "strokeTolerance": 0.0002,
+      "target": {
+        "op": ">=",
+        "value": 0.002,
+        "tolerance": 0.0001
+      }
+    },
+    {
+      "kind": "distance",
+      "id": "01JFM8Q7ZX000000000000001K",
+      "name": "Deleted hole to pivot",
+      "from": {
+        "kind": "primitivePoint",
+        "primitiveId": "01JFM8Q7ZX000000000000001M",
+        "role": "center"
+      },
+      "to": {
+        "kind": "bodyPoint",
+        "bodyId": "01JFM8Q7ZX0000000000000016",
+        "pointId": "01JFM8Q7ZX0000000000000018"
+      }
+    }
+  ],
+  "studies": [
+    {
+      "id": "01JFM8Q7ZX000000000000001N",
+      "name": "Lever swing",
+      "kind": "sweep",
+      "driverIds": ["01JFM8Q7ZX000000000000001F"],
+      "range": [0, 1],
+      "steps": 48,
+      "measurementIds": ["01JFM8Q7ZX000000000000001J"],
+      "onInvalid": "continue"
+    }
+  ],
+  "underlays": [
+    {
+      "id": "01JFM8Q7ZX000000000000001P",
+      "name": "Photo of part",
+      "source": {
+        "kind": "embedded",
+        "mediaType": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+      },
+      "imageSize": {
+        "width": 1,
+        "height": 1
+      },
+      "transform": {
+        "x": -0.01,
+        "y": 0.05,
+        "theta": 0,
+        "metresPerImagePx": 0.08
+      },
+      "opacity": 0.4,
+      "locked": true,
+      "hidden": false,
+      "calibrated": true
+    },
+    {
+      "id": "01JFM8Q7ZX000000000000001Q",
+      "source": {
+        "kind": "blob",
+        "blobId": "01JFM8Q7ZX000000000000001R",
+        "mediaType": "image/jpeg"
+      },
+      "imageSize": {
+        "width": 4032,
+        "height": 3024
+      },
+      "transform": {
+        "x": 0,
+        "y": 0,
+        "theta": 0.01,
+        "metresPerImagePx": 5e-5
+      },
+      "opacity": 0.25,
+      "locked": false,
+      "hidden": true
+    }
+  ]
+}

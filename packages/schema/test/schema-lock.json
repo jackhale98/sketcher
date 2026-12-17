@@ -1,0 +1,4 @@
+{
+  "_": "sha256 of each released format's schema (ADR-007). Changing a released schema fails the lock test: bump SCHEMA_VERSION, add project.v{N+1}.schema.json, MIGRATIONS[N] and test/fixtures/v{N+1}/, then add its hash here. Never edit a released entry.",
+  "1": "15f03bd7553dbc7927cb1ff9b7cbb291b0e7f01b6c579a2ad11d03c0e5428f46"
+}

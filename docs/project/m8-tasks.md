@@ -7,7 +7,7 @@ Plan §15 M8. Deliverables: onboarding and sample projects, docs and shortcuts, 
 | 1   | Sample projects: hand-drawn mechanisms that open as sketches of their own, offline                            | Done   |
 | 2   | Onboarding: a first-run welcome (draw, make parts, join, move) with the samples one tap away                  | Done   |
 | 3   | Help and shortcuts: tools, gestures and keys in the app                                                       | Done   |
-| 4   | Migration coverage: schema versioning from the first release on; old files keep opening                       |        |
+| 4   | Migration coverage: schema versioning from the first release on; old files keep opening                       | Done   |
 | 5   | Accessibility and responsive polish: keyboard-only use, screen readers, odd sizes                             |        |
 | 6   | Performance regression suite: render and solve budgets in CI, dense sketches                                  |        |
 | 7   | License and dependency inventory: AGPL-3.0-or-later (owner, 2026-12-16; ADR-012); register in dependencies.md | Done   |
@@ -23,3 +23,7 @@ Plan §15 M8. Deliverables: onboarding and sample projects, docs and shortcuts, 
 ## Help (task 3)
 
 Settings → About → Help and shortcuts, the ? key, `#help`, or the link at the foot of the welcome. It lists every tool with its key, the touch and pen gestures, and the mouse and keyboard shortcuts (⌘ on Apple devices, Ctrl elsewhere). An end-to-end test presses each listed tool key and checks it picks that tool, so the help cannot drift from the keys.
+
+## Migrations (task 4)
+
+ADR-007's policy, now in code: one load path (`loadDocument`: migrate, then validate) for project files and stored sketches; frozen version 1 files and a schema lock in the schema package's tests; sketches that cannot be opened are kept and can be saved as files from the sketch list; a sketch saved by a newer version of the app says so instead of "could not be read". No format change: version 1 stays, with no migrations yet.

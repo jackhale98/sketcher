@@ -11,7 +11,7 @@
 
 import Dexie, { type Table } from 'dexie';
 import { createDocument } from '@mechsketch/app-core';
-import { describeValidation, validateDocument, type ProjectDocument } from '@mechsketch/schema';
+import { loadDocument, type ProjectDocument } from '@mechsketch/schema';
 
 interface DocRow {
   id: string;
@@ -73,8 +73,11 @@ const SNAPSHOTS_KEPT = 5;
 
 export interface LoadResult {
   doc: ProjectDocument;
-  /** Set when the stored document was invalid and a snapshot (or a new document) was used. */
-  recovered?: { reason: string; from: 'snapshot' | 'new'; snapshotAt?: number };
+  /**
+   * Set when the stored document could not be opened and a snapshot (or a new document) was used.
+   * `newer`: it was saved by a newer version of the app, not damaged.
+   */
+  recovered?: { reason: string; newer: boolean; from: 'snapshot' | 'new'; snapshotAt?: number };
 }
 
 export interface DocSummary {
@@ -142,17 +145,19 @@ export class Store {
     const d = this.d;
     const row = await d.documents.get(id);
     if (!row) return null;
-    const r = validateDocument(row.doc);
-    if (r.ok && r.document) return { doc: r.document };
-    const reason = describeValidation(r);
+    // Older formats are migrated (the stored original stays until the next save), then validated.
+    const r = loadDocument(row.doc);
+    if (r.ok) return { doc: r.document };
+    const reason = r.message;
     await d.quarantine.add({ docId: id, raw: row.doc, reason, at: new Date().toISOString() });
+    const newer = r.reason === 'newer';
     const snaps = await d.snapshots.where('docId').equals(id).reverse().sortBy('savedAt');
     for (const s of snaps) {
-      const v = validateDocument(s.doc);
-      if (v.ok && v.document)
-        return { doc: v.document, recovered: { reason, from: 'snapshot', snapshotAt: s.savedAt } };
+      const v = loadDocument(s.doc);
+      if (v.ok)
+        return { doc: v.document, recovered: { reason, newer, from: 'snapshot', snapshotAt: s.savedAt } };
     }
-    return { doc: createDocument(), recovered: { reason, from: 'new' } };
+    return { doc: createDocument(), recovered: { reason, newer, from: 'new' } };
   }
 
   /** Retitle a stored sketch in place (not the open one: that is an undoable edit). */
@@ -170,8 +175,8 @@ export class Store {
   async peek(id: string): Promise<ProjectDocument | null> {
     const row = await this.d.documents.get(id);
     if (!row) return null;
-    const r = validateDocument(row.doc);
-    return r.ok && r.document ? r.document : null;
+    const r = loadDocument(row.doc);
+    return r.ok ? r.document : null;
   }
 
   async list(): Promise<DocSummary[]> {
@@ -223,6 +228,11 @@ export class Store {
 
   async quarantined(): Promise<QuarantineRow[]> {
     return this.d.quarantine.toArray();
+  }
+
+  /** Let go of a kept copy (after it has been saved elsewhere, or is not wanted). */
+  async discardQuarantined(seq: number): Promise<void> {
+    await this.d.quarantine.delete(seq);
   }
 
   async putBlob(id: string, blob: Blob): Promise<void> {

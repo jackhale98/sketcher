@@ -133,11 +133,39 @@ import type {
   Underlay,
   UnitSettings,
 } from '@mechsketch/schema';
+import { SCHEMA_VERSION } from '@mechsketch/schema';
 import { requestPersistence, Store, TRASH_DAYS, type DocSummary, type TrashSummary } from './persist/db.ts';
 import { startSolver } from './solver/index.ts';
 import { download, fileName } from './download.ts';
 import { nativeFiles, saveNative } from './native-files.ts';
 import { sampleUrl, type Sample } from './samples.ts';
+import type { LoadResult } from './persist/db.ts';
+
+/** A sketch that could not be opened, kept as stored (plan §12). */
+export interface KeptCopy {
+  seq: number;
+  title: string;
+  reason: string;
+  /** ISO time it was set aside. */
+  at: string;
+  /** Saved by a newer version of the app (not damaged). */
+  newer: boolean;
+}
+
+/** What to tell people when a stored sketch could not be opened. */
+function recoveredNotice(r: NonNullable<LoadResult['recovered']>): string {
+  const what = r.newer
+    ? 'This sketch was saved by a newer version of the app, so this one cannot open it'
+    : 'The saved sketch could not be read';
+  const instead =
+    r.from === 'snapshot'
+      ? `an earlier copy from ${new Date(r.snapshotAt!).toLocaleString()} was opened`
+      : 'a new sketch was started';
+  const kept = r.newer
+    ? 'It is kept as it was: update the app, or save that copy from the sketch list.'
+    : 'The unreadable copy is kept in the sketch list.';
+  return `${what}; ${instead}. ${kept}`;
+}
 import { build } from './version.ts';
 import { MechanismSession } from './mechanism-session.svelte.ts';
 import { einkDetected as detectEink, einkOn, type EinkPref } from './eink.ts';
@@ -371,10 +399,7 @@ export class Editor {
       if (loaded) {
         this.resetTo(loaded.doc);
         if (loaded.recovered) {
-          this.notice =
-            loaded.recovered.from === 'snapshot'
-              ? `The saved sketch could not be read, so an earlier copy from ${new Date(loaded.recovered.snapshotAt!).toLocaleString()} was opened. The unreadable copy is kept.`
-              : 'The saved sketch could not be read, and there was no earlier copy, so a new sketch was started. The unreadable copy is kept.';
+          this.notice = recoveredNotice(loaded.recovered);
           this.autosave.schedule(this.docForSave());
         }
       } else {
@@ -1770,6 +1795,39 @@ export class Editor {
     return true;
   }
 
+  /** Sketches that could not be opened, kept as they were (plan §12): newest first. */
+  async keptCopies(): Promise<KeptCopy[]> {
+    const rows = await this.store.quarantined();
+    return rows
+      .map((r) => {
+        const raw = r.raw as { title?: unknown; schemaVersion?: unknown } | null;
+        return {
+          seq: r.seq!,
+          title: typeof raw?.title === 'string' && raw.title.trim() ? raw.title : 'Untitled sketch',
+          reason: r.reason,
+          at: r.at,
+          newer: typeof raw?.schemaVersion === 'number' && raw.schemaVersion > SCHEMA_VERSION,
+        };
+      })
+      .reverse();
+  }
+
+  /** A kept copy, exactly as it was stored, as a file (open it in a newer app, or send it on). */
+  async saveKeptCopy(seq: number): Promise<void> {
+    const row = (await this.store.quarantined()).find((r) => r.seq === seq);
+    if (!row) return;
+    const title = (row.raw as { title?: unknown } | null)?.title;
+    const name = fileName(
+      `${typeof title === 'string' && title.trim() ? title : 'Untitled sketch'} (kept copy)`,
+      'mechsketch.json',
+    );
+    this.saveOut(name, `${JSON.stringify(row.raw, null, 2)}\n`, 'application/json');
+  }
+
+  async discardKeptCopy(seq: number): Promise<void> {
+    await this.store.discardQuarantined(seq);
+  }
+
   /** A sample project (M8): a new sketch of its own, its motion open and ready to step. */
   async openSample(s: Sample): Promise<boolean> {
     let text: string;
@@ -1918,8 +1976,7 @@ export class Editor {
     const r = await this.store.load(id);
     if (!r) return;
     this.resetTo(r.doc);
-    if (r.recovered)
-      this.notice = 'That sketch could not be read; an earlier copy was opened. The unreadable copy is kept.';
+    if (r.recovered) this.notice = recoveredNotice(r.recovered);
     this.scheduleSave();
   }
 

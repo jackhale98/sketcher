@@ -149,10 +149,10 @@ export async function savedDoc(page: Page): Promise<{
   );
 }
 
-/** Overwrite the stored current document (to test recovery). */
-export async function corruptSavedDoc(page: Page): Promise<void> {
+/** Spoil the stored current sketch: `damaged` (its sketch is not one) or `newer` (a future format). */
+export async function corruptSavedDoc(page: Page, how: 'damaged' | 'newer' = 'damaged'): Promise<void> {
   await page.evaluate(
-    () =>
+    (how) =>
       new Promise<void>((resolve, reject) => {
         const req = indexedDB.open('mechsketch');
         req.onerror = () => reject(req.error);
@@ -166,7 +166,8 @@ export async function corruptSavedDoc(page: Page): Promise<void> {
             const g = store.get(id);
             g.onsuccess = () => {
               const row = g.result as { doc: Record<string, unknown> };
-              row.doc = { ...row.doc, schemaVersion: 99 };
+              row.doc =
+                how === 'newer' ? { ...row.doc, schemaVersion: 99 } : { ...row.doc, sketch: 'broken' };
               store.put(row);
             };
           };
@@ -176,6 +177,7 @@ export async function corruptSavedDoc(page: Page): Promise<void> {
           };
         };
       }),
+    how,
   );
 }
 

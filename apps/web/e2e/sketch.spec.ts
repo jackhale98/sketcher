@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { corruptSavedDoc, gesture, line, savedDoc, tool, details } from './helpers';
 
@@ -193,8 +194,38 @@ test('an unreadable saved sketch is recovered from a snapshot and kept', async (
   await savedDoc(page);
   await corruptSavedDoc(page);
   await page.reload();
+  await expect(page.getByRole('alert')).toContainText('could not be read');
   await expect(page.getByRole('alert')).toContainText('earlier copy');
   expect((await savedDoc(page))!.sketch.strokes.length).toBeGreaterThanOrEqual(0);
+  // The damaged copy is listed, as it was stored (plan §12).
+  await page.getByTestId('doc-title').click();
+  await expect(page.getByTestId('kept-list').getByRole('listitem')).toContainText('damaged');
+});
+
+test('a sketch saved by a newer version of the app is kept as it was and can be saved as a file', async ({
+  page,
+}, info) => {
+  await gesture(page, line([60, 200], [200, 200]), { kind: 'pen' });
+  await savedDoc(page);
+  await corruptSavedDoc(page, 'newer');
+  await page.reload();
+  await expect(page.getByRole('alert')).toContainText('saved by a newer version of the app');
+  await page.getByTestId('doc-title').click();
+  const row = page.getByTestId('kept-list').getByRole('listitem');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('saved by a newer version of the app');
+  await row.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `test-results/screenshots/${info.project.name}-kept-copy.png` });
+  const [file] = await Promise.all([page.waitForEvent('download'), row.getByTestId('save-kept').click()]);
+  expect(file.suggestedFilename()).toBe('Untitled sketch kept copy.mechsketch.json');
+  const raw = JSON.parse(readFileSync((await file.path())!, 'utf8'));
+  expect(raw.schemaVersion).toBe(99);
+  expect(raw.sketch.strokes).toHaveLength(1);
+  // Discard takes two taps.
+  await row.getByTestId('discard-kept').click();
+  await expect(row).toHaveCount(1);
+  await row.getByTestId('discard-kept').click();
+  await expect(page.getByTestId('kept-list')).toHaveCount(0);
 });
 
 test('screenshots of a small sketch', async ({ page }, info) => {

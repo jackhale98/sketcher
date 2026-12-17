@@ -6,6 +6,7 @@
   import { TRASH_DAYS, type DocSummary, type TrashSummary } from '../persist/db.ts';
   import Icon from './Icon.svelte';
   import { listNative, nativeFiles, readNative, type NativeFile } from '../native-files.ts';
+  import type { KeptCopy } from '../editor.svelte.ts';
 
   let {
     editor,
@@ -17,6 +18,9 @@
   let dialog: HTMLDialogElement;
   let docs = $state<DocSummary[]>([]);
   let trash = $state<TrashSummary[]>([]);
+  /** Sketches that could not be opened, kept as stored (plan §12). */
+  let kept = $state<KeptCopy[]>([]);
+  let confirmDiscard = $state<number | null>(null);
   let thumbs = $state<Record<string, Thumbnail | null>>({});
   let query = $state('');
   let newScale = $state('later');
@@ -97,6 +101,7 @@
   async function refresh() {
     docs = await editor.listDocuments();
     trash = await editor.listTrash();
+    kept = await editor.keptCopies();
     const t: Record<string, Thumbnail | null> = {};
     for (const d of docs) t[d.id] = await editor.thumbnail(d.id);
     thumbs = t;
@@ -357,6 +362,44 @@
         </label>
       </div>
       <p class="note">Sketches stay on this device and work offline. Export a project file to keep a copy.</p>
+    {/if}
+
+    {#if kept.length}
+      <div class="ui-label">Could not be opened</div>
+      <div class="ui-group" role="list" data-testid="kept-list">
+        {#each kept as k (k.seq)}
+          <div class="ui-row" role="listitem">
+            <span class="ui-grow gone">
+              {k.title}
+              <span class="ui-value">
+                {k.newer ? 'saved by a newer version of the app' : 'damaged'} · kept {new Date(
+                  k.at,
+                ).toLocaleDateString()}
+              </span>
+            </span>
+            <button onclick={() => editor.saveKeptCopy(k.seq)} data-testid="save-kept">Save copy</button>
+            <button
+              class:danger={confirmDiscard === k.seq}
+              onclick={async () => {
+                if (confirmDiscard !== k.seq) {
+                  confirmDiscard = k.seq;
+                  return;
+                }
+                confirmDiscard = null;
+                await editor.discardKeptCopy(k.seq);
+                await refresh();
+              }}
+              data-testid="discard-kept"
+            >
+              {confirmDiscard === k.seq ? 'Tap again to discard' : 'Discard'}
+            </button>
+          </div>
+        {/each}
+      </div>
+      <p class="note">
+        Kept exactly as stored. Save a copy to open it in a newer version of the app, or to send it on for
+        repair.
+      </p>
     {/if}
 
     {#if trash.length}
