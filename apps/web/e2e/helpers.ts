@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
 
 export type Kind = 'pen' | 'touch' | 'mouse';
 
@@ -211,4 +211,23 @@ export async function primeOffline(page: Page): Promise<void> {
   });
   await page.reload();
   await page.waitForFunction(() => !!navigator.serviceWorker.controller, undefined, { timeout: 15_000 });
+}
+
+/**
+ * Cut the network. Chromium and Firefox use the browser's offline switch. WebKit's switch crashes
+ * Playwright's WebKit on reload with a service worker ("internal error"), so there every request
+ * that reaches the network is refused instead: only what the service worker serves gets through.
+ */
+export async function goOffline(context: BrowserContext): Promise<void> {
+  if (context.browser()?.browserType().name() === 'webkit') {
+    await context.route('**/*', (route) => route.abort('internetdisconnected'));
+  } else {
+    await context.setOffline(true);
+  }
+}
+
+/** Undo goOffline. */
+export async function goOnline(context: BrowserContext): Promise<void> {
+  await context.unrouteAll();
+  await context.setOffline(false);
 }

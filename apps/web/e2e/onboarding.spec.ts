@@ -1,4 +1,4 @@
-import { primeOffline } from './helpers';
+import { primeOffline, goOffline, goOnline } from './helpers';
 import { expect, test } from '@playwright/test';
 
 /**
@@ -88,14 +88,14 @@ test('every sample opens, solves and steps', async ({ page }, info) => {
 test('samples open offline', { tag: '@browsers' }, async ({ page, context }) => {
   // The service worker in control first (one online reload), then offline.
   await primeOffline(page);
-  await context.setOffline(true);
+  await goOffline(context);
   await page.reload();
   await expect(page.getByTestId('save-status')).toHaveText('Saved', { timeout: 10_000 });
   await page.getByTestId('doc-title').click();
   await page.getByTestId('sketches').getByRole('button', { name: 'Open the sample Trammel' }).click();
   await expect(page.getByTestId('doc-title')).toContainText('Trammel');
   await expect(page.getByTestId('study-panel')).toBeVisible();
-  await context.setOffline(false);
+  await goOnline(context);
 });
 
 test('Help lists every tool, gesture and shortcut; ? opens it, and each tool key picks its tool', async ({

@@ -1,6 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { corruptSavedDoc, gesture, line, savedDoc, tool, details, primeOffline } from './helpers';
+import {
+  corruptSavedDoc,
+  gesture,
+  line,
+  savedDoc,
+  tool,
+  details,
+  primeOffline,
+  goOffline,
+  goOnline,
+} from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -256,12 +266,12 @@ test(
     await savedDoc(page);
     // The service worker in control first (one online reload), then offline.
     await primeOffline(page);
-    await context.setOffline(true);
+    await goOffline(context);
     await page.reload();
     await expect(page.getByTestId('save-status')).toHaveText('Saved');
     await gesture(page, line([60, 260], [200, 260]), { kind: 'pen', id: 12 });
     expect((await savedDoc(page))!.sketch.strokes).toHaveLength(2);
-    await context.setOffline(false);
+    await goOnline(context);
   },
 );
 

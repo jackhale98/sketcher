@@ -110,7 +110,8 @@ test(
     await expect(page.getByTestId('save-status')).toHaveText('Saved');
 
     const path = info.outputPath('project.mechsketch.json');
-    expect(await save(page, 'export-project', path)).toBe('Bracket pin.mechsketch.json');
+    // WebKit writes spaces in a downloaded name as underscores.
+    expect((await save(page, 'export-project', path)).replace(/_/g, ' ')).toBe('Bracket pin.mechsketch.json');
     const file = JSON.parse(readFileSync(path, 'utf8'));
     expect(Object.keys(file)[0]).toBe('schemaVersion');
     expect(file.exportedBy).toMatchObject({ app: 'Mechanical Sketchbook' });
