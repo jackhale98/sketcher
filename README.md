@@ -50,6 +50,10 @@ docs/                    plan, ADRs, conventions, API, risks, performance
 - `/spikes/rendering/` — rendering benchmark at 1k/5k/10k strokes.
 - In the app, ⓘ → _Run benchmark_ measures solver timing on the device.
 
+## Known limitations
+
+What the app does not do, or does only in part: [docs/product/known-limitations.md](docs/product/known-limitations.md). Releases and their notes: [CHANGELOG.md](CHANGELOG.md), [docs/project/releasing.md](docs/project/releasing.md).
+
 ## License
 
 Copyright (C) 2026 the Mechanical Sketchbook authors.

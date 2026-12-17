@@ -142,7 +142,9 @@ test(
             const g = req.result.transaction('blobs').objectStore('blobs').get(id);
             g.onsuccess = () =>
               resolve(
-                (g.result?.blob as Blob | undefined)?.size ?? (g.result as Blob | undefined)?.size ?? 0,
+                (g.result?.data as ArrayBuffer | undefined)?.byteLength ??
+                  (g.result?.blob as Blob | undefined)?.size ??
+                  0,
               );
           };
         }),

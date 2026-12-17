@@ -1,3 +1,4 @@
+import { primeOffline } from './helpers';
 import { expect, test } from '@playwright/test';
 
 test.describe('solver check (M0)', () => {
@@ -57,10 +58,8 @@ test.describe('solver check (M0)', () => {
   test('works offline after the first visit', { tag: '@browsers' }, async ({ page, context }) => {
     await page.goto('/#solver-check');
     await expect(page.getByTestId('solver-state')).toHaveText('Converged', { timeout: 15_000 });
-    // Prompt-mode SW does not claim the first page; once active, the next navigation is served from cache.
-    await page.evaluate(async () => {
-      await navigator.serviceWorker.ready;
-    });
+    // The service worker in control first (one online reload), then offline.
+    await primeOffline(page);
     await context.setOffline(true);
     await page.reload();
     await expect(page.getByTestId('solver-state')).toHaveText('Converged', { timeout: 15_000 });

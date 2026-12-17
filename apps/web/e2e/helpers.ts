@@ -200,3 +200,15 @@ export async function details(page: Page): Promise<void> {
   const f = page.getByTestId('inspector-fold');
   if ((await f.isVisible()) && (await f.getAttribute('aria-expanded')) === 'false') await f.click();
 }
+
+/**
+ * Get ready to go offline: the service worker installed, and this page under its control (one
+ * online reload). WebKit will not reload offline a page its service worker did not load.
+ */
+export async function primeOffline(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload();
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, undefined, { timeout: 15_000 });
+}

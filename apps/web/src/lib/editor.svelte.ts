@@ -336,7 +336,7 @@ export class Editor {
   private history = new History(this.doc);
   private store = new Store();
   private autosave: AutosaveScheduler<ProjectDocument>;
-  private persisted = false;
+  private persistAsked = false;
   private loadingImages = new Set<string>();
 
   constructor() {
@@ -344,7 +344,12 @@ export class Editor {
     this.autosave = new AutosaveScheduler<ProjectDocument>(
       async (doc) => {
         await this.store.save(doc);
-        if (!this.persisted) this.persisted = await requestPersistence();
+        // Ask once to keep the storage, without waiting: Firefox answers through a prompt, and a
+        // save that waited for it would hold up every save after it.
+        if (!this.persistAsked) {
+          this.persistAsked = true;
+          void requestPersistence();
+        }
       },
       (s) => {
         this.saveStatus = s;

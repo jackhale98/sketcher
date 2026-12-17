@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { corruptSavedDoc, gesture, line, savedDoc, tool, details } from './helpers';
+import { corruptSavedDoc, gesture, line, savedDoc, tool, details, primeOffline } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -222,7 +222,8 @@ test(
     await row.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `test-results/screenshots/${info.project.name}-kept-copy.png` });
     const [file] = await Promise.all([page.waitForEvent('download'), row.getByTestId('save-kept').click()]);
-    expect(file.suggestedFilename()).toBe('Untitled sketch kept copy.mechsketch.json');
+    // WebKit writes spaces in a downloaded name as underscores.
+    expect(file.suggestedFilename().replace(/_/g, ' ')).toBe('Untitled sketch kept copy.mechsketch.json');
     const raw = JSON.parse(readFileSync((await file.path())!, 'utf8'));
     expect(raw.schemaVersion).toBe(99);
     expect(raw.sketch.strokes).toHaveLength(1);
@@ -253,9 +254,8 @@ test(
   async ({ page, context }) => {
     await gesture(page, line([60, 200], [200, 200]), { kind: 'pen' });
     await savedDoc(page);
-    await page.evaluate(async () => {
-      await navigator.serviceWorker.ready;
-    });
+    // The service worker in control first (one online reload), then offline.
+    await primeOffline(page);
     await context.setOffline(true);
     await page.reload();
     await expect(page.getByTestId('save-status')).toHaveText('Saved');

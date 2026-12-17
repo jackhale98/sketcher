@@ -148,6 +148,16 @@
       </tbody>
     </table>
     <p class="note">Tool keys: the letter beside each tool above.</p>
+    <p class="note">
+      What the app does not do yet:
+      <a
+        href="https://github.com/jackhale98/sketcher/blob/main/docs/product/known-limitations.md"
+        target="_blank"
+        rel="noopener"
+      >
+        known limitations
+      </a>.
+    </p>
   </div>
 </dialog>
 

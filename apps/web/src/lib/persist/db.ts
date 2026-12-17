@@ -34,7 +34,9 @@ interface QuarantineRow {
 }
 interface BlobRow {
   id: string;
-  blob: Blob;
+  /** The image's bytes. (Older rows hold a Blob instead, still read.) */
+  data?: ArrayBuffer;
+  blob?: Blob;
   type: string;
 }
 interface TrashRow extends DocRow {
@@ -235,12 +237,18 @@ export class Store {
     await this.d.quarantine.delete(seq);
   }
 
+  /**
+   * Images are stored as their bytes, not as Blobs: WebKit refuses Blobs in IndexedDB in private
+   * sessions (Safari Private Browsing, and test browsers), and bytes work everywhere.
+   */
   async putBlob(id: string, blob: Blob): Promise<void> {
-    await this.d.blobs.put({ id, blob, type: blob.type });
+    await this.d.blobs.put({ id, data: await blob.arrayBuffer(), type: blob.type });
   }
 
   async getBlob(id: string): Promise<Blob | null> {
-    return (await this.d.blobs.get(id))?.blob ?? null;
+    const row = await this.d.blobs.get(id);
+    if (!row) return null;
+    return row.data ? new Blob([row.data], { type: row.type }) : (row.blob ?? null);
   }
 
   async getPrefs<T>(): Promise<Partial<T> | null> {

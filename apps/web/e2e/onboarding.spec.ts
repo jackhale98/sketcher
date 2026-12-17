@@ -1,3 +1,4 @@
+import { primeOffline } from './helpers';
 import { expect, test } from '@playwright/test';
 
 /**
@@ -85,9 +86,8 @@ test('every sample opens, solves and steps', async ({ page }, info) => {
 });
 
 test('samples open offline', { tag: '@browsers' }, async ({ page, context }) => {
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-  });
+  // The service worker in control first (one online reload), then offline.
+  await primeOffline(page);
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByTestId('save-status')).toHaveText('Saved', { timeout: 10_000 });

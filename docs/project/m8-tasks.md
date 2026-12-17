@@ -2,17 +2,17 @@
 
 Plan §15 M8. Deliverables: onboarding and sample projects, docs and shortcuts, migration coverage, accessibility and responsive polish, performance regression suite, license and dependency inventory, release automation. Exit: CI green; offline, recovery and migration tests pass on supported browsers; known limitations documented. Started 2026-12-16 at the owner's request, with M7 open only for the owner's device check of project files and Gate G4.
 
-| #   | Task                                                                                                          | Status                   |
-| --- | ------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| 1   | Sample projects: hand-drawn mechanisms that open as sketches of their own, offline                            | Done                     |
-| 2   | Onboarding: a first-run welcome (draw, make parts, join, move) with the samples one tap away                  | Done                     |
-| 3   | Help and shortcuts: tools, gestures and keys in the app                                                       | Done                     |
-| 4   | Migration coverage: schema versioning from the first release on; old files keep opening                       | Done                     |
-| 5   | Accessibility and responsive polish: keyboard-only use, screen readers, odd sizes                             | Done                     |
-| 6   | Performance regression suite: render and solve budgets in CI, dense sketches                                  | Done (CI); 👤 device run |
-| 7   | License and dependency inventory: AGPL-3.0-or-later (owner, 2026-12-16; ADR-012); register in dependencies.md | Done                     |
-| 8   | Release automation: versions, changelog, tagged releases of the web app and the APK                           |                          |
-| 9   | Known limitations documented; offline, recovery and migration tests on supported browsers; M8 report          |                          |
+| #   | Task                                                                                                          | Status                      |
+| --- | ------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| 1   | Sample projects: hand-drawn mechanisms that open as sketches of their own, offline                            | Done                        |
+| 2   | Onboarding: a first-run welcome (draw, make parts, join, move) with the samples one tap away                  | Done                        |
+| 3   | Help and shortcuts: tools, gestures and keys in the app                                                       | Done                        |
+| 4   | Migration coverage: schema versioning from the first release on; old files keep opening                       | Done                        |
+| 5   | Accessibility and responsive polish: keyboard-only use, screen readers, odd sizes                             | Done                        |
+| 6   | Performance regression suite: render and solve budgets in CI, dense sketches                                  | Done (CI); 👤 device run    |
+| 7   | License and dependency inventory: AGPL-3.0-or-later (owner, 2026-12-16; ADR-012); register in dependencies.md | Done                        |
+| 8   | Release automation: versions, changelog, tagged releases of the web app and the APK                           | Done                        |
+| 9   | Known limitations documented; offline, recovery and migration tests on supported browsers; M8 report          | Done (report: m8-report.md) |
 
 ## Samples and the welcome (tasks 1–2)
 
