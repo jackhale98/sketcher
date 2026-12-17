@@ -79,6 +79,51 @@
     menu = null;
     editor.setTool(t.name);
   }
+  // Keyboard (menu button pattern): the arrow keys, Enter or Space open a menu and move into it;
+  // in it the arrows move, Home and End jump, Escape closes it back to its button, Tab leaves.
+  let opener: HTMLElement | null = null;
+  let focusFirst = false;
+  function openByKeys(which: NonNullable<typeof menu>, e: KeyboardEvent) {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    opener = e.currentTarget as HTMLElement;
+    focusFirst = true;
+    menu = which;
+  }
+  /** A click from the keyboard (Enter or Space) that opens a menu moves into it too. */
+  function keyClickOpens(e: MouseEvent) {
+    if (e.detail === 0) {
+      opener = e.currentTarget as HTMLElement;
+      focusFirst = true;
+    }
+  }
+  $effect(() => {
+    if (!menu || !focusFirst) return;
+    focusFirst = false;
+    queueMicrotask(() => {
+      const items = [...document.querySelectorAll<HTMLElement>('.slot-menu [role^="menuitem"]')];
+      (items.find((i) => i.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
+    });
+  });
+  function menuKeys(e: KeyboardEvent) {
+    const items = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const go = (j: number) => {
+      e.preventDefault();
+      items[(j + items.length) % items.length]?.focus();
+    };
+    if (e.key === 'ArrowDown') go(i + 1);
+    else if (e.key === 'ArrowUp') go(i - 1);
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(items.length - 1);
+    else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      menu = null;
+      opener?.focus();
+    } else if (e.key === 'Tab') menu = null;
+  }
+
   function outside(e: PointerEvent) {
     if (menu && !(e.target as Element).closest('.slot-menu, [data-group], [data-tool="select"]')) menu = null;
   }
@@ -109,6 +154,7 @@
     aria-haspopup="menu"
     aria-expanded={menu === 'select'}
     onclick={selectClick}
+    onkeydown={(e) => openByKeys('select', e)}
     onpointerdown={holdStart}
     onpointerup={holdEnd}
     onpointerleave={holdEnd}
@@ -116,6 +162,11 @@
     oncontextmenu={(e) => {
       e.preventDefault();
       clearTimeout(holdTimer);
+      // From the keyboard (Shift+F10, the Menu key) the menu takes focus.
+      if (e.button !== 2) {
+        opener = e.currentTarget as HTMLElement;
+        focusFirst = true;
+      }
       menu = 'select';
     }}
     data-tool="select"
@@ -125,7 +176,13 @@
     <span class="more-mark" aria-hidden="true"></span>
   </button>
   {#if menu === 'select'}
-    <div class="slot-menu sel" role="menu" aria-label="Drag to select with">
+    <div
+      class="slot-menu sel"
+      role="menu"
+      aria-label="Drag to select with"
+      tabindex="-1"
+      onkeydown={menuKeys}
+    >
       {#each AREAS as o (o.a)}
         <button
           role="menuitemradio"
@@ -186,7 +243,11 @@
       aria-haspopup="menu"
       aria-expanded={menu === 'shapes'}
       aria-label="Shapes: line, circle, arc"
-      onclick={() => (menu = menu === 'shapes' ? null : 'shapes')}
+      onclick={(e) => {
+        keyClickOpens(e);
+        menu = menu === 'shapes' ? null : 'shapes';
+      }}
+      onkeydown={(e) => openByKeys('shapes', e)}
       data-group="shapes"
     >
       <Icon name={inShapes ? lastShape.icon : 'shapes'} />
@@ -200,18 +261,22 @@
       aria-haspopup="menu"
       aria-expanded={menu === 'more'}
       aria-label="More tools"
-      onclick={() => (menu = menu === 'more' ? null : 'more')}
+      onclick={(e) => {
+        keyClickOpens(e);
+        menu = menu === 'more' ? null : 'more';
+      }}
+      onkeydown={(e) => openByKeys('more', e)}
       data-group="more"
     >
       <Icon name={inMore ? moreTools.find((t) => t.name === editor.toolName)!.icon : 'grid'} />
       <span class="lbl">{inMore ? moreTools.find((t) => t.name === editor.toolName)!.label : 'More'}</span>
     </button>
     {#if menu === 'shapes'}
-      <div class="slot-menu left" role="menu" aria-label="Shapes">
+      <div class="slot-menu left" role="menu" aria-label="Shapes" tabindex="-1" onkeydown={menuKeys}>
         {#each shapes as t (t.name)}{@render menuRow(t)}{/each}
       </div>
     {:else if menu === 'more'}
-      <div class="slot-menu right" role="menu" aria-label="More tools">
+      <div class="slot-menu right" role="menu" aria-label="More tools" tabindex="-1" onkeydown={menuKeys}>
         {#each moreTools as t (t.name)}{@render menuRow(t)}{/each}
         <span class="msep" aria-hidden="true"></span>
         <button
@@ -290,6 +355,25 @@
     font-weight: 500;
     line-height: 1.1;
     white-space: nowrap;
+  }
+
+  /* Short wide screens (a phone on its side): two columns, so every tool fits the height without
+     a slot going below 44 px. */
+  @media (max-height: 600px) {
+    .rail {
+      display: grid;
+      grid-template-columns: repeat(2, 52px);
+      gap: 2px;
+      padding: 4px;
+    }
+    .rail .sep {
+      grid-column: 1 / -1;
+      width: auto;
+      margin: 2px 6px;
+    }
+    .rail .tool {
+      min-height: 44px;
+    }
   }
 
   /* Phones: six equal slots that never shrink below a touch target. */

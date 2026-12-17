@@ -505,7 +505,8 @@
       justify-content: center;
       align-items: center;
       width: 100%;
-      min-height: 22px;
+      /* A finger-sized grip (WCAG 2.2 target size), though the bar drawn on it is small. */
+      min-height: 32px;
       padding: 0;
       border: 0;
       background: transparent;
@@ -543,6 +544,9 @@
   .step input {
     flex: 1;
     min-width: 60px;
+    /* The slider's box is what a finger can hit: as tall as the step buttons. */
+    height: 36px;
+    margin: 0;
     accent-color: var(--ink);
   }
   /* E Ink: stepping is the only motion, so the step buttons are large and outlined. */

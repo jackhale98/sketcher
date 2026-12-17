@@ -18,21 +18,22 @@ Not added: `ulid` (a 60-line local implementation in app-core instead, monotonic
 
 ## Build and test tooling
 
-| Package                      | Version    | License        | Purpose                                                                                   |
-| ---------------------------- | ---------- | -------------- | ----------------------------------------------------------------------------------------- |
-| vite                         | 8.4        | MIT            | Dev server and bundler                                                                    |
-| @sveltejs/vite-plugin-svelte | 7.3        | MIT            | Svelte compilation                                                                        |
-| vite-plugin-pwa              | 2.0        | MIT            | Manifest + Workbox service worker (versioned, prompt-to-update)                           |
-| typescript                   | ~6.0.3     | Apache-2.0     | Types. 7.x (native port) not yet supported by svelte-check at the time of writing         |
-| svelte-check                 | 4.8        | MIT            | Svelte/TS typecheck                                                                       |
-| json-schema-to-typescript    | 16.0       | MIT            | Generate TS types from the schema                                                         |
-| ajv + ajv-formats            | 8.20 / 3.0 | MIT            | Build time only: precompiles the standalone validator; tests check it against runtime Ajv |
-| vitest                       | 5.1        | MIT            | Unit tests                                                                                |
-| @playwright/test             | 1.63.0     | Apache-2.0     | E2E tests, screenshots                                                                    |
-| binaryen                     | 132.0.0    | Apache-2.0     | `wasm-opt` for the WASM build                                                             |
-| prettier (+ plugin-svelte)   | 3.10 / 4.2 | MIT            | Formatting                                                                                |
-| wasm-bindgen-cli (cargo)     | 0.2.130    | MIT/Apache-2.0 | Generates JS bindings. Used instead of wasm-pack per plan §7.3                            |
-| proptest (cargo, dev)        | 1.12       | MIT/Apache-2.0 | Property tests (Jacobians, invariance)                                                    |
+| Package                         | Version    | License        | Purpose                                                                                             |
+| ------------------------------- | ---------- | -------------- | --------------------------------------------------------------------------------------------------- |
+| vite                            | 8.4        | MIT            | Dev server and bundler                                                                              |
+| @sveltejs/vite-plugin-svelte    | 7.3        | MIT            | Svelte compilation                                                                                  |
+| vite-plugin-pwa                 | 2.0        | MIT            | Manifest + Workbox service worker (versioned, prompt-to-update)                                     |
+| typescript                      | ~6.0.3     | Apache-2.0     | Types. 7.x (native port) not yet supported by svelte-check at the time of writing                   |
+| svelte-check                    | 4.8        | MIT            | Svelte/TS typecheck                                                                                 |
+| json-schema-to-typescript       | 16.0       | MIT            | Generate TS types from the schema                                                                   |
+| ajv + ajv-formats               | 8.20 / 3.0 | MIT            | Build time only: precompiles the standalone validator; tests check it against runtime Ajv           |
+| vitest                          | 5.1        | MIT            | Unit tests                                                                                          |
+| @playwright/test                | 1.63.0     | Apache-2.0     | E2E tests, screenshots                                                                              |
+| @axe-core/playwright (axe-core) | 4.14.1     | MPL-2.0        | Accessibility rules in the E2E tests (WCAG A/AA); test-only, not shipped. Owner approved 2026-12-16 |
+| binaryen                        | 132.0.0    | Apache-2.0     | `wasm-opt` for the WASM build                                                                       |
+| prettier (+ plugin-svelte)      | 3.10 / 4.2 | MIT            | Formatting                                                                                          |
+| wasm-bindgen-cli (cargo)        | 0.2.130    | MIT/Apache-2.0 | Generates JS bindings. Used instead of wasm-pack per plan §7.3                                      |
+| proptest (cargo, dev)           | 1.12       | MIT/Apache-2.0 | Property tests (Jacobians, invariance)                                                              |
 
 CI-only readers for the export tests (M5 exit: exports open in external tools), installed with apt in the E2E job; nothing ships (owner-approved 2026-12-15): qpdf (Apache-2.0, `qpdf --check`), poppler-utils (GPL-2.0, `pdfinfo`, `pdftotext`, `pdftoppm`), librsvg2-bin (LGPL-2.1, `rsvg-convert`). Python's standard `csv` and `xml.etree` read the CSV and SVG. The PDF writer is ~250 lines in app-core (`export-pdf.ts`), so no PDF library was added (ADR-011).
 

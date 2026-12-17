@@ -8,7 +8,7 @@ Plan §15 M8. Deliverables: onboarding and sample projects, docs and shortcuts, 
 | 2   | Onboarding: a first-run welcome (draw, make parts, join, move) with the samples one tap away                  | Done   |
 | 3   | Help and shortcuts: tools, gestures and keys in the app                                                       | Done   |
 | 4   | Migration coverage: schema versioning from the first release on; old files keep opening                       | Done   |
-| 5   | Accessibility and responsive polish: keyboard-only use, screen readers, odd sizes                             |        |
+| 5   | Accessibility and responsive polish: keyboard-only use, screen readers, odd sizes                             | Done   |
 | 6   | Performance regression suite: render and solve budgets in CI, dense sketches                                  |        |
 | 7   | License and dependency inventory: AGPL-3.0-or-later (owner, 2026-12-16; ADR-012); register in dependencies.md | Done   |
 | 8   | Release automation: versions, changelog, tagged releases of the web app and the APK                           |        |
@@ -27,3 +27,11 @@ Settings → About → Help and shortcuts, the ? key, `#help`, or the link at th
 ## Migrations (task 4)
 
 ADR-007's policy, now in code: one load path (`loadDocument`: migrate, then validate) for project files and stored sketches; frozen version 1 files and a schema lock in the schema package's tests; sketches that cannot be opened are kept and can be saved as files from the sketch list; a sketch saved by a newer version of the app says so instead of "could not be read". No format change: version 1 stays, with no migrations yet.
+
+## Accessibility and odd sizes (task 5)
+
+- `e2e/a11y.spec.ts` checks every main screen (empty sketch, settings, sketch list, a sample with its motion open, the joint picker, welcome, help, E Ink mode) with an in-page audit (`e2e/a11y-audit.ts`: names, contrast, targets of 24 px or more per WCAG 2.2 AA, nothing wider than the screen) and with axe-core's WCAG 2.2 A/AA rules (`@axe-core/playwright`, test-only, owner approved).
+- Odd sizes (320×568, 568×320, 844×390, 1920×1080): nothing off the screen, every tool slot 44 px or more and on screen. Fixed: the header pushed a 320 px page 27 px wide (the title now truncates); a phone on its side cut the rail off (short screens get a two-column rail).
+- Keyboard: every tool reachable with a visible focus ring; the Select, Shapes and More menus open with the arrow keys (and Enter, Space, Shift+F10), move with the arrows, Home and End, and close to their button with Escape.
+- Fixed: buttons whose spoken name did not contain their visible text (WCAG 2.5.3): sketch and sample cards, the sketch title. The motion panel's grip and slider were under 24 px. On wide screens the tool card sat under the motion panel; it now sits beside it.
+- The drawing area tells screen readers what is drawn ("Sketch: 3 parts, 4 joints, 12 strokes. Tool: pen.").

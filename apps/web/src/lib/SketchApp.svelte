@@ -238,18 +238,14 @@
 
 <div class="shell">
   <header class="top">
-    <button
-      class="title"
-      onclick={() => (sketchesOpen = true)}
-      title="All sketches"
-      aria-label="{editor.doc.title}: all sketches"
-      data-testid="doc-title"
-    >
+    <button class="title" onclick={() => (sketchesOpen = true)} title="All sketches" data-testid="doc-title">
+      <!-- Named by what it shows, then where it goes (WCAG 2.5.3, label in name). -->
       <span class="name">{editor.doc.title}<Icon name="chevron" size={14} /></span>
       <span class="sub" class:warn={save.warn}>
         <span data-testid="save-status">{save.text}</span>
         · {editor.doc.units.length}
       </span>
+      <span class="visually-hidden">: all sketches</span>
     </button>
     <span class="spacer"></span>
     {#if editor.eink}
@@ -388,6 +384,8 @@
   .shell {
     display: grid;
     grid-template-rows: auto 1fr auto;
+    /* No row may push the page wider than the screen (a long title truncates instead). */
+    grid-template-columns: minmax(0, 1fr);
     height: 100%;
     padding-top: env(safe-area-inset-top);
     background: var(--paper);
@@ -402,6 +400,7 @@
     border-bottom: 1px solid var(--rule);
   }
   .title {
+    flex: 0 1 auto;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -470,6 +469,9 @@
     align-items: center;
     padding: 8px 0 8px 8px;
     z-index: 2;
+    /* A very short screen scrolls the tools rather than cutting them off. */
+    max-height: 100%;
+    overflow-y: auto;
   }
   .stage {
     position: relative;
@@ -568,6 +570,10 @@
   }
   /* Wide screens: the details float as a docked panel on the right, full height. */
   @media (min-width: 720px) {
+    /* The tool card stays usable beside the motion panel (420 px at the left), not under it. */
+    .studying .bottom {
+      left: 440px;
+    }
     .inspector {
       top: 8px;
       display: flex;

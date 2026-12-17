@@ -229,6 +229,22 @@
   const cursor = $derived(
     editor.toolName === 'select' ? 'default' : editor.toolName === 'erase' ? 'cell' : 'crosshair',
   );
+
+  // For screen readers: what is drawn, in words (the canvases themselves are hidden from them).
+  const TOOL_WORDS: Record<string, string> = { calibrate: 'set scale' };
+  const summary = $derived.by(() => {
+    const d = editor.doc;
+    const n = (k: number, one: string, many = `${one}s`) => (k ? `${k} ${k === 1 ? one : many}` : '');
+    const parts = [
+      n(d.model.bodies.filter((b) => b.id !== d.model.groundBodyId).length, 'part'),
+      n(d.model.joints.length, 'joint'),
+      n(d.sketch.strokes.length, 'stroke'),
+      n(d.sketch.primitives.length, 'shape'),
+      n(d.measurements.length, 'measurement'),
+    ].filter(Boolean);
+    const tool = TOOL_WORDS[editor.toolName] ?? editor.toolName;
+    return `Sketch: ${parts.length ? parts.join(', ') : 'empty'}. Tool: ${tool}.`;
+  });
 </script>
 
 <div
@@ -236,7 +252,7 @@
   bind:this={host}
   style:cursor
   role="application"
-  aria-label="Sketch canvas. Tool: {editor.toolName}."
+  aria-label={summary}
   onpointerdown={onDown}
   onpointermove={onMove}
   onpointerup={onUp}

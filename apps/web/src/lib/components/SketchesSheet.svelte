@@ -233,15 +233,11 @@
                 </span>
               </div>
             {:else}
-              <button
-                class="open"
-                onclick={() => openDoc(d.id)}
-                aria-label="{current ? 'Back to' : 'Open'} {d.title}"
-                data-testid="open-sketch"
-              >
+              <button class="open" onclick={() => openDoc(d.id)} data-testid="open-sketch">
                 {@render thumbOf(t)}
                 <span class="meta">
-                  <b>{d.title}</b>
+                  <!-- The name is the visible text, after an unseen verb (WCAG 2.5.3, label in name). -->
+                  <b><span class="visually-hidden">{current ? 'Back to ' : 'Open '}</span>{d.title}</b>
                   <span>{current ? 'Open now' : when(d.modifiedAt)}</span>
                 </span>
               </button>
@@ -293,15 +289,10 @@
     <ul class="cards" data-testid="sample-list">
       {#each SAMPLES as x (x.file)}
         <li class="card">
-          <button
-            class="open"
-            onclick={() => openSample(x)}
-            aria-label="Open the sample {x.title}"
-            data-testid="open-sample"
-          >
+          <button class="open" onclick={() => openSample(x)} data-testid="open-sample">
             {@render thumbOf(sampleThumbs[x.file])}
             <span class="meta">
-              <b>{x.title}</b>
+              <b><span class="visually-hidden">{'Open the sample '}</span>{x.title}</b>
               <span class="about">{x.about}</span>
             </span>
           </button>

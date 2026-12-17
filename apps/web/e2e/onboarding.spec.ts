@@ -58,7 +58,9 @@ test('All samples opens the sketch list at the samples; each opens again as a fr
   await sheet.getByRole('button', { name: 'Open the sample Heart cam' }).click();
   await page.getByTestId('doc-title').click();
   // Two sketches of that name (a fresh copy each time), besides the first empty one.
-  await expect(sheet.getByTestId('sketch-list').getByText('Heart cam', { exact: true })).toHaveCount(2);
+  await expect(
+    sheet.getByTestId('sketch-list').getByRole('button', { name: /^(Open|Back to) Heart cam / }),
+  ).toHaveCount(2);
 });
 
 test('every sample opens, solves and steps', async ({ page }, info) => {
@@ -68,7 +70,7 @@ test('every sample opens, solves and steps', async ({ page }, info) => {
   const names = await sheet
     .getByTestId('open-sample')
     .evaluateAll((els) =>
-      els.map((e) => (e.getAttribute('aria-label') ?? '').replace('Open the sample ', '')),
+      els.map((e) => (e.querySelector('b')?.textContent ?? '').replace('Open the sample ', '').trim()),
     );
   expect(names).toHaveLength(11);
   for (const name of names) {
