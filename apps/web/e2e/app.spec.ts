@@ -40,6 +40,18 @@ test.describe('solver check (M0)', () => {
     console.log(text);
     // Every sample of both cycles solved (360 each).
     expect(text.match(/\(360 solved\)/g)).toHaveLength(2);
+    // The budgets themselves (plan §14.4), as a regression check on this machine.
+    const num = (re: RegExp) => [...text.matchAll(re)].map((m) => Number(m[1]));
+    const [solveMean] = num(/single solve \(worker\): mean ([\d.]+) ms/g);
+    expect(solveMean, 'four-bar single solve').toBeLessThan(0.5);
+    for (const c of num(/360-sample cycle with velocities\+accelerations ([\d.]+) ms/g))
+      expect(c, '360-sample cycle').toBeLessThan(50);
+    const drags = [...text.matchAll(/drag step mean ([\d.]+) ms, worst ([\d.]+) ms/g)];
+    expect(drags.length).toBeGreaterThan(0);
+    for (const [, mean, worst] of drags) {
+      expect(Number(mean), 'drag step, mean').toBeLessThan(4);
+      expect(Number(worst), 'drag step, worst').toBeLessThan(4);
+    }
   });
 
   test('works offline after the first visit', async ({ page, context }) => {

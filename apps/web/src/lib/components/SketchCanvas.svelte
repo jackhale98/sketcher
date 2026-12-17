@@ -48,6 +48,23 @@
     else requestAnimationFrame(render);
   }
 
+  /**
+   * How long each redraw of the drawing took, as standard performance measures (DevTools shows them;
+   * the performance tests read them, plan §14.4). Old ones are cleared so they cannot pile up.
+   */
+  let measured = 0;
+  function timed(name: string, start: number) {
+    try {
+      performance.measure(name, { start, end: performance.now() });
+      if (++measured > 2000) {
+        performance.clearMeasures(name);
+        measured = 0;
+      }
+    } catch {
+      // Older browsers without measure options: nothing to record.
+    }
+  }
+
   function render() {
     pending = false;
     if (destroyed) return;
@@ -57,6 +74,7 @@
     if (sceneDirty) {
       sceneDirty = false;
       const ctx = scene.getContext('2d', { alpha: false });
+      const t0 = performance.now();
       if (ctx)
         drawScene(ctx, {
           doc: editor.doc,
@@ -78,10 +96,12 @@
               ? { list: editor.suggestions, selected: editor.selectedSuggestion }
               : undefined,
         });
+      timed('sketch:scene', t0);
     }
     if (overlayDirty) {
       overlayDirty = false;
       const ctx = overlay.getContext('2d', { desynchronized: true });
+      const t0 = performance.now();
       if (ctx)
         drawOverlay(ctx, {
           view: v,
@@ -93,6 +113,7 @@
           units: editor.doc.units,
           doc: editor.doc,
         });
+      timed('sketch:overlay', t0);
     }
   }
 

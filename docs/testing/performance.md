@@ -101,3 +101,19 @@ Android 11 WebView (Chrome 109). Works; not within the phone budgets (which targ
 | Four-bar single solve, mean                | 0.85 ms                 | < 0.5 ms |
 | 360-sample cycle, four-bar / gripper       | 64 / 207 ms             | < 50 ms  |
 | Drag step mean (worst), four-bar / gripper | 1.4 (5) / 6.3 (17.6) ms | < 4 ms   |
+
+### 2026-12-16 · M8 regression suite · CI sandbox (headless Chrome, software rendering) — indicative only
+
+Checked on every CI run (`apps/web/e2e/perf.spec.ts`, and the benchmark in `e2e/app.spec.ts`); the test fails if a budget is missed on this machine. Drawing times are the app's own `sketch:scene` / `sketch:overlay` performance measures (visible in DevTools); start-up is its `sketcher:ready` mark.
+
+| Metric                                                       | Result (desktop / tablet / phone sizes)             | Budget (§14.4)                     |
+| ------------------------------------------------------------ | --------------------------------------------------- | ---------------------------------- |
+| Pan and zoom, 5,000 strokes all on screen: redraw            | median 6.2 / 6.5 / 6.9 ms, p95 9.8 / 11.1 / 11.0 ms | 60 fps (16.7 ms); never < 30 fps   |
+| Live ink while drawing over 5,000 strokes: overlay per frame | median 0.1 ms, worst 1.4 ms                         | no added frames (< 8.3 ms checked) |
+| Stroke landing over 5,000 strokes: full redraw               | 9.2–9.9 ms                                          | < 33 ms                            |
+| Cold offline start, 5,000-stroke sketch open                 | ready 215 ms, sketch drawn 353 ms                   | < 2 s                              |
+| Four-bar single solve (WASM worker), mean                    | 0.10 ms                                             | < 0.5 ms                           |
+| 360-sample cycle with rates (four-bar / compound gripper)    | 13.9 / 15.3 ms                                      | < 50 ms                            |
+| Drag step, mean / worst (four-bar; gripper)                  | 0.10 / 2.7 ms; 0.42 / 1.3 ms                        | < 4 ms                             |
+
+Still to measure on a mid-range phone and the Supernote: pan and zoom at 5,000 strokes (import the dense sketch from the test, or run `/spikes/rendering/`). The iPhone met the solver budgets (M3).

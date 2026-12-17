@@ -2,17 +2,17 @@
 
 Plan §15 M8. Deliverables: onboarding and sample projects, docs and shortcuts, migration coverage, accessibility and responsive polish, performance regression suite, license and dependency inventory, release automation. Exit: CI green; offline, recovery and migration tests pass on supported browsers; known limitations documented. Started 2026-12-16 at the owner's request, with M7 open only for the owner's device check of project files and Gate G4.
 
-| #   | Task                                                                                                          | Status |
-| --- | ------------------------------------------------------------------------------------------------------------- | ------ |
-| 1   | Sample projects: hand-drawn mechanisms that open as sketches of their own, offline                            | Done   |
-| 2   | Onboarding: a first-run welcome (draw, make parts, join, move) with the samples one tap away                  | Done   |
-| 3   | Help and shortcuts: tools, gestures and keys in the app                                                       | Done   |
-| 4   | Migration coverage: schema versioning from the first release on; old files keep opening                       | Done   |
-| 5   | Accessibility and responsive polish: keyboard-only use, screen readers, odd sizes                             | Done   |
-| 6   | Performance regression suite: render and solve budgets in CI, dense sketches                                  |        |
-| 7   | License and dependency inventory: AGPL-3.0-or-later (owner, 2026-12-16; ADR-012); register in dependencies.md | Done   |
-| 8   | Release automation: versions, changelog, tagged releases of the web app and the APK                           |        |
-| 9   | Known limitations documented; offline, recovery and migration tests on supported browsers; M8 report          |        |
+| #   | Task                                                                                                          | Status                   |
+| --- | ------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| 1   | Sample projects: hand-drawn mechanisms that open as sketches of their own, offline                            | Done                     |
+| 2   | Onboarding: a first-run welcome (draw, make parts, join, move) with the samples one tap away                  | Done                     |
+| 3   | Help and shortcuts: tools, gestures and keys in the app                                                       | Done                     |
+| 4   | Migration coverage: schema versioning from the first release on; old files keep opening                       | Done                     |
+| 5   | Accessibility and responsive polish: keyboard-only use, screen readers, odd sizes                             | Done                     |
+| 6   | Performance regression suite: render and solve budgets in CI, dense sketches                                  | Done (CI); 👤 device run |
+| 7   | License and dependency inventory: AGPL-3.0-or-later (owner, 2026-12-16; ADR-012); register in dependencies.md | Done                     |
+| 8   | Release automation: versions, changelog, tagged releases of the web app and the APK                           |                          |
+| 9   | Known limitations documented; offline, recovery and migration tests on supported browsers; M8 report          |                          |
 
 ## Samples and the welcome (tasks 1–2)
 
@@ -35,3 +35,7 @@ ADR-007's policy, now in code: one load path (`loadDocument`: migrate, then vali
 - Keyboard: every tool reachable with a visible focus ring; the Select, Shapes and More menus open with the arrow keys (and Enter, Space, Shift+F10), move with the arrows, Home and End, and close to their button with Escape.
 - Fixed: buttons whose spoken name did not contain their visible text (WCAG 2.5.3): sketch and sample cards, the sketch title. The motion panel's grip and slider were under 24 px. On wide screens the tool card sat under the motion panel; it now sits beside it.
 - The drawing area tells screen readers what is drawn ("Sketch: 3 parts, 4 joints, 12 strokes. Tool: pen.").
+
+## Performance (task 6)
+
+Every CI run now fails if a §14.4 budget is missed on the CI machine: pan and zoom with 5,000 strokes on screen (median within a 60 fps frame, p95 within 30 fps), the live ink while drawing over them (under half a frame), the redraw when a stroke lands, a cold offline start with that sketch open (under 2 s to the sketch on screen), and the solver (single solve, 360-sample cycles, drag steps). The app records its redraws as standard performance measures (`sketch:scene`, `sketch:overlay`) and start-up as a mark (`sketcher:ready`). Figures: docs/testing/performance.md. The budgets are for a mid-range phone, so a device run is still owed.

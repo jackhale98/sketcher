@@ -411,6 +411,8 @@ export class Editor {
       this.saveError = describeError(e);
     }
     this.ready = true;
+    // Start-up time, for DevTools and the performance tests (plan §14.4: cold offline start < 2 s).
+    performance.mark?.('sketcher:ready');
   }
 
   flush(): Promise<void> {
