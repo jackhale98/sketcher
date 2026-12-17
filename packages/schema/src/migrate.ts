@@ -67,7 +67,8 @@ export function migrateDocument(
       message: `It was saved by a newer version of the app (format ${from}; this one reads up to ${target}). Update the app to open it.`,
     };
   if (from === target) return { ok: true, doc: raw, from, migrated: false };
-  let doc = structuredClone(raw) as RawDocument;
+  // A deep copy (documents are plain JSON; no DOM or Node needed to type-check this package).
+  let doc = JSON.parse(JSON.stringify(raw)) as RawDocument;
   for (let v = from; v < target; v++) {
     const step = migrations[v];
     if (!step)
