@@ -61,6 +61,42 @@ test(
   },
 );
 
+test(
+  'a page whose last database writes are dropped still keeps what was drawn (as Safari does)',
+  { tag: '@browsers' },
+  async ({ page }) => {
+    // WebKit abandons what a closing page asks of the database: from then on, nothing gets through.
+    await page.addInitScript(() => {
+      const drop = () => {
+        IDBDatabase.prototype.transaction = () => {
+          throw new DOMException('page is going', 'AbortError');
+        };
+      };
+      window.addEventListener('pagehide', drop, true);
+    });
+    await page.reload();
+    await saved(page);
+    await stroke(page, 200);
+    await savedDoc(page);
+    const [first] = (await stored(page)).documents.map((d) => d.doc.sketch.strokes);
+    await stroke(page, 240);
+    await page.reload();
+    await saved(page);
+    const docs = (await stored(page)).documents;
+    expect(docs).toHaveLength(1);
+    expect(docs[0]!.doc.sketch.strokes).toHaveLength(2);
+    // The stroke saved before is as it was, though only the new one was written while leaving.
+    expect(docs[0]!.doc.sketch.strokes[0]).toEqual(first![0]);
+    // Taken in once: nothing is left behind, and later work is not mistaken for another window's.
+    expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([]);
+    await stroke(page, 280);
+    await savedDoc(page);
+    await page.reload();
+    await saved(page);
+    expect(await strokes(page)).toEqual([3]);
+  },
+);
+
 test('two windows: an idle one shows what the other saved, and keeps its own undo', async ({
   page,
   context,

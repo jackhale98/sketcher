@@ -11,12 +11,14 @@
  * Several windows can share this storage. Each stored sketch counts its saves (`rev`), and a save
  * from a window that has not seen the latest one is refused (ChangedElsewhere) instead of
  * overwriting it. A page that is going away has no time for a normal save, so it leaves its
- * unsaved document as one write (`leaving:<window>` in meta), which the next start puts in place.
+ * unsaved document in one write, which the next start puts in place. It is left twice: in meta
+ * (`leaving:<window>`), and in localStorage, because WebKit drops what a closing page writes to
+ * IndexedDB. localStorage is small, so there the strokes already saved are only named.
  */
 
 import Dexie, { type Table } from 'dexie';
 import { clampName, createDocument, TITLE_MAX, ulid } from '@mechsketch/app-core';
-import { loadDocument, type ProjectDocument } from '@mechsketch/schema';
+import { loadDocument, type ProjectDocument, type Stroke } from '@mechsketch/schema';
 
 interface DocRow {
   id: string;
@@ -29,6 +31,13 @@ interface DocRow {
 /** What a closing page left unsaved, and the save it was based on (null: never saved). */
 interface LeftBehind {
   doc: ProjectDocument;
+  seen: number | null;
+}
+/** The same for localStorage: strokes that are in the save it was based on are given by id. */
+interface LeftBrief {
+  doc: Omit<ProjectDocument, 'sketch'> & {
+    sketch: Omit<ProjectDocument['sketch'], 'strokes'> & { strokes: (Stroke | string)[] };
+  };
   seen: number | null;
 }
 interface SnapshotRow {
@@ -85,6 +94,7 @@ class SketchDB extends Dexie {
 const SNAPSHOT_EVERY_MS = 2 * 60 * 1000;
 const SNAPSHOTS_KEPT = 5;
 const LEAVING = 'leaving:';
+const LEAVING_BRIEF = 'mechsketch-leaving:';
 const CHANNEL = 'mechsketch-saves';
 
 /** Another window saved (or deleted) this sketch since this window last read or wrote it. */
@@ -98,6 +108,22 @@ export class ChangedElsewhere extends Error {
 /** A title for a second copy of a sketch, within the title limit. */
 export function copyTitle(title: string, note = 'copy'): string {
   return clampName(title, TITLE_MAX, ` (${note})`);
+}
+
+/** `doc` with the strokes that `saved` holds too (the same objects) given by id. */
+function brief(doc: ProjectDocument, saved: ProjectDocument | undefined): LeftBrief['doc'] {
+  const known = new Set(saved?.sketch.strokes);
+  return {
+    ...doc,
+    sketch: { ...doc.sketch, strokes: doc.sketch.strokes.map((s) => (known.has(s) ? s.id : s)) },
+  };
+}
+
+/** The whole document again, given the stored one (without strokes another window has erased). */
+function whole(left: LeftBrief['doc'], stored: ProjectDocument | undefined): ProjectDocument {
+  const byId = new Map(stored?.sketch.strokes.map((s) => [s.id, s]));
+  const strokes = left.sketch.strokes.flatMap((s) => (typeof s === 'string' ? (byId.get(s) ?? []) : s));
+  return { ...left, sketch: { ...left.sketch, strokes } };
 }
 
 export interface LoadResult {
@@ -129,6 +155,8 @@ export class Store {
   readonly available: boolean;
   /** The save each sketch was at when this window last read or wrote it. */
   private seen = new Map<string, number>();
+  /** The document as this window last stored or read it, to tell what is not yet stored. */
+  private stored: ProjectDocument | null = null;
   private readonly window = ulid();
   /** modifiedAt of the document left behind by saveOnLeave, until a normal save has it too. */
   private left: string | null = null;
@@ -189,7 +217,11 @@ export class Store {
       }
     });
     this.seen.set(doc.id, rev);
-    if (this.left === doc.modifiedAt) this.left = null;
+    this.stored = doc;
+    if (this.left === doc.modifiedAt) {
+      this.left = null;
+      this.forgetBrief(LEAVING_BRIEF + this.window);
+    }
     this.channel?.postMessage(doc.id);
   }
 
@@ -198,9 +230,19 @@ export class Store {
    * (a normal save takes several steps, and a closing page does not live to finish them).
    */
   saveOnLeave(doc: ProjectDocument): void {
+    const seen = this.seen.get(doc.id) ?? null;
+    const key = LEAVING_BRIEF + this.window;
+    try {
+      const saved = this.stored?.id === doc.id ? this.stored : undefined;
+      localStorage.setItem(key, JSON.stringify({ doc: brief(doc, saved), seen } satisfies LeftBrief));
+      this.left = doc.modifiedAt;
+    } catch {
+      // Too much for it, or not allowed: the write below may still get through.
+      this.forgetBrief(key);
+    }
     try {
       const tx = this.db!.backendDB().transaction('meta', 'readwrite');
-      const value: LeftBehind = { doc, seen: this.seen.get(doc.id) ?? null };
+      const value: LeftBehind = { doc, seen };
       tx.objectStore('meta').put({ key: LEAVING + this.window, value } satisfies MetaRow);
       tx.commit?.();
       this.left = doc.modifiedAt;
@@ -209,13 +251,45 @@ export class Store {
     }
   }
 
+  /** What closed pages left in localStorage, by window. */
+  private briefs(): Map<string, LeftBrief> {
+    const out = new Map<string, LeftBrief>();
+    try {
+      for (const key of Object.keys(localStorage))
+        if (key.startsWith(LEAVING_BRIEF))
+          out.set(key.slice(LEAVING_BRIEF.length), JSON.parse(localStorage.getItem(key)!) as LeftBrief);
+    } catch {
+      // Not allowed here: nothing was left there either. (Each is written whole or not at all.)
+    }
+    return out;
+  }
+
+  private forgetBrief(key: string): void {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Not allowed here: nothing is there.
+    }
+  }
+
   /** Put what closed pages left unsaved in place; beside the stored sketch if that has moved on. */
   private async takeInLeftBehind(): Promise<void> {
     const d = this.d;
-    await d.transaction('rw', d.documents, d.meta, async () => {
+    const briefs = this.briefs();
+    await d.transaction('rw', d.documents, d.trash, d.meta, async () => {
+      const left = new Map<string, LeftBehind>();
       for (const m of await d.meta.where('key').startsWith(LEAVING).toArray()) {
-        const { doc, seen } = m.value as LeftBehind;
+        left.set(m.key.slice(LEAVING.length), m.value as LeftBehind);
         await d.meta.delete(m.key);
+      }
+      // Both were written at once, unless one did not get through: the later one counts.
+      for (const [window, b] of briefs) {
+        const other = left.get(window);
+        if (other && other.doc.modifiedAt >= b.doc.modifiedAt) continue;
+        const base = (await d.documents.get(b.doc.id)) ?? (await d.trash.get(b.doc.id));
+        left.set(window, { doc: whole(b.doc, base?.doc), seen: b.seen });
+      }
+      for (const { doc, seen } of left.values()) {
         const row = await d.documents.get(doc.id);
         if (row && row.modifiedAt === doc.modifiedAt && row.title === doc.title) continue;
         const behind = !!row && (row.rev ?? 0) !== seen;
@@ -230,6 +304,7 @@ export class Store {
         await d.meta.put({ key: 'currentDocId', value: mine.id });
       }
     });
+    for (const window of briefs.keys()) this.forgetBrief(LEAVING_BRIEF + window);
   }
 
   /**
@@ -245,6 +320,7 @@ export class Store {
 
   accept(id: string, rev: number): void {
     this.seen.set(id, rev);
+    this.stored = null; // until the next save, what is stored is the other window's copy
   }
 
   /** Load the current document, validating it; recover from snapshots if it is invalid. */
@@ -262,7 +338,11 @@ export class Store {
     this.seen.set(id, row.rev ?? 0);
     // Older formats are migrated (the stored original stays until the next save), then validated.
     const r = loadDocument(row.doc);
-    if (r.ok) return { doc: r.document, ...(r.repaired ? { repaired: r.repaired } : {}) };
+    if (r.ok) {
+      // Migrated or repaired, it is not what is stored until the next save.
+      this.stored = r.document === row.doc ? row.doc : null;
+      return { doc: r.document, ...(r.repaired ? { repaired: r.repaired } : {}) };
+    }
     const reason = r.message;
     // Kept once, however often it is tried.
     const raw = JSON.stringify(row.doc);
