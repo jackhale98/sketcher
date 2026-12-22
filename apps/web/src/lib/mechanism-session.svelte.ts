@@ -76,11 +76,15 @@ export class MechanismSession {
     target: Point | null;
     pump: Promise<void> | null;
     cancelled: boolean;
+    /** The poses this drag last solved. */
+    poses: ReadonlyMap<string, Pose2> | null;
   } | null = null;
 
   constructor(
     private readonly solver: () => SolverApi,
     private readonly commit: (cmd: Command, label: string) => void,
+    /** Told why when a drag had to stop (the solver failed). */
+    private readonly report: (why: string) => void = () => {},
   ) {}
 
   /** Joined into the mechanism (a mechanism joint reaches it). Pure: from the document. */
@@ -261,6 +265,7 @@ export class MechanismSession {
       target: null,
       pump: null,
       cancelled: false,
+      poses: null,
     };
   }
 
@@ -268,7 +273,16 @@ export class MechanismSession {
     const d = this.drag;
     if (!d) return;
     d.target = target;
-    d.pump ??= this.pump(d).finally(() => (d.pump = null));
+    d.pump ??= this.pump(d)
+      .catch((e: unknown) => {
+        // The solver failed under the drag: let go of it and say so. What it had solved is dropped.
+        if (d.cancelled) return;
+        d.cancelled = true;
+        d.poses = null;
+        this.release(d);
+        this.report(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => (d.pump = null));
   }
 
   /** Solve towards the newest target until it settles; targets that arrive meanwhile win. */
@@ -294,7 +308,8 @@ export class MechanismSession {
       if (d.cancelled || this.drag !== d) return;
       if (r.status.converged) {
         d.q = r.q;
-        this.poses = posesFromQ(m.info.bodyIds, r.q);
+        d.poses = posesFromQ(m.info.bodyIds, r.q);
+        this.poses = d.poses;
       }
       if (d.target === t && r.settled) return;
     }
@@ -321,7 +336,7 @@ export class MechanismSession {
       await d.pump;
       if (this.drag !== d) return null;
     }
-    const pose = this.poses?.get(bodyId);
+    const pose = d.poses?.get(bodyId);
     const at = pose ? bodyPointToWorld(pose, d.point[0], d.point[1]) : null;
     const miss = at ? Math.hypot(at.x - last.x, at.y - last.y) : null;
     this.end(doc, miss !== null, label);
@@ -333,18 +348,22 @@ export class MechanismSession {
     if (!d) return;
     if (!commit) {
       d.cancelled = true;
-      this.drag = null;
-      this.poses = null;
+      this.release(d);
       return;
     }
     void (async () => {
       await d.pump;
-      this.drag = null;
-      const poses = this.poses;
-      this.poses = null;
-      const cmd = poses ? posesCommand(doc(), poses) : null;
+      // (A new drag may have begun meanwhile: this one still lands, and leaves that one alone.)
+      this.release(d);
+      const cmd = d.poses ? posesCommand(doc(), d.poses) : null;
       if (cmd) this.commit(cmd, label);
     })();
+  }
+
+  private release(d: NonNullable<MechanismSession['drag']>): void {
+    if (this.drag !== d) return;
+    this.drag = null;
+    this.poses = null;
   }
 }
 

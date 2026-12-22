@@ -5,7 +5,7 @@
    */
   import {
     isDrivable,
-    jointLabel,
+    jointLabels,
     MEASURE_MODES,
     mechanismJointsOf,
     pathRefFor,
@@ -61,6 +61,8 @@
       const b = editor.doc.model.bodies.find((x) => x.id === t.id);
       // The menu closes before an item runs: keep where it was opened.
       const { x, y } = m;
+      const joints = mechanismJointsOf(editor.doc, t.id);
+      const labels = jointLabels(editor.doc, joints, t.id);
       return [
         {
           title: b?.name ?? 'Part',
@@ -69,10 +71,10 @@
             { label: 'Weld here', run: () => editor.jointHere('weld', x, y) },
             { label: 'Fix to the ground', run: () => editor.groundPart(t.id) },
             { label: 'Make it move…', run: () => onsweep(t.id) },
-            ...mechanismJointsOf(editor.doc, t.id)
+            ...joints
               .filter((j) => isDrivable(j) && !editor.doc.model.drivers.some((d) => d.jointId === j.id))
               .map((j) => ({
-                label: `Drive: ${jointLabel(editor.doc, j, t.id)}`,
+                label: `Drive: ${labels.get(j.id)}`,
                 run: () => editor.driveJoint(j.id),
               })),
           ],
@@ -194,7 +196,7 @@
       {#each groups as g, gi (gi)}
         {#if gi > 0}<hr />{/if}
         {#if g.title}<div class="title">{g.title}</div>{/if}
-        {#each g.items as it (it.label)}
+        {#each g.items as it, i (i)}
           <button role="menuitem" class:danger={it.danger} class:on={it.on} onclick={() => choose(it)}>
             <span>{it.label}</span>
             {#if it.hint}<span class="hint">{it.hint}</span>{/if}

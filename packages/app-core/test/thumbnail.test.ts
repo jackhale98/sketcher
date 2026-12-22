@@ -17,3 +17,23 @@ describe('sketch thumbnail', () => {
     expect(sketchThumbnail(docWith([], []))).toBeNull();
   });
 });
+
+describe('arcs in thumbnails', () => {
+  const arc = (sweepAngle: number): Primitive => ({
+    kind: 'arc',
+    id: ulid(),
+    center: { x: 0, y: 0 },
+    radius: 0.01,
+    startAngle: 0.3,
+    sweepAngle,
+  });
+
+  it('a full turn, or as good as, is drawn as a circle; others as arcs', () => {
+    const full = sketchThumbnail(docWith([], [arc(2 * Math.PI)]))!;
+    expect(full.lines).toBe('M38 52a42 42 0 1 0 84 0a42 42 0 1 0 -84 0');
+    expect(sketchThumbnail(docWith([], [arc(-2 * Math.PI + 1e-5)]))!.lines).toBe(full.lines);
+    expect(sketchThumbnail(docWith([], [arc(5)]))!.lines).toMatch(/^M\S+ \S+A42 42 0 1 0 /);
+    // A tiny arc must not become a circle.
+    expect(sketchThumbnail(docWith([], [arc(1e-5)]))!.lines).not.toContain('a42');
+  });
+});

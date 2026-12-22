@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deletionClosure, makePartCommand } from '../src/bodies.ts';
+import { deletionClosure, dissolvePartCommand, makePartCommand, setPoseCommand } from '../src/bodies.ts';
 import { calibrationParts } from '../src/calibration.ts';
 import { applyCommand } from '../src/commands.ts';
 import { addNoteCommand, noteAt, noteWorld } from '../src/notes.ts';
@@ -49,5 +49,24 @@ describe('notes (M6)', () => {
     const a = r.parts.annotations![0]!.at;
     expect(a.x).toBeCloseTo(0.1, 12);
     expect(a.y).toBeCloseTo(0.04, 12);
+  });
+});
+
+describe('ungrouping a part', () => {
+  it('keeps its notes where they are, loose; undo gives them back to the part', () => {
+    const line = seg(0, 0, 0.04, 0);
+    let d = docWith([], [line]);
+    const P = makePartCommand(d, [line.id])!;
+    d = applyCommand(d, P.command).doc;
+    d = applyCommand(d, setPoseCommand(d, P.bodyId, { x: 0.1, y: 0.05, theta: 0.7 })!).doc;
+    d = applyCommand(d, addNoteCommand(d, { x: 0.12, y: 0.06 }, 'Steel', P.bodyId)!.command).doc;
+    const r = applyCommand(d, dissolvePartCommand(d, P.bodyId)!);
+    expectValid(r.doc);
+    const [note] = r.doc.annotations!;
+    expect(note).toMatchObject({ text: 'Steel' });
+    expect(note).not.toHaveProperty('ownerBodyId');
+    expect(note!.at.x).toBeCloseTo(0.12, 12);
+    expect(note!.at.y).toBeCloseTo(0.06, 12);
+    expect(applyCommand(r.doc, r.inverse).doc.annotations).toEqual(d.annotations);
   });
 });

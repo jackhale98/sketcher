@@ -15,6 +15,7 @@ use nalgebra::{DMatrix, DVector};
 use crate::constraints::{coord_value, pose_of, world_point};
 use crate::error::SolverError;
 use crate::model::{BodyIdx, CompiledModel, JointCoord};
+use crate::rope::{self, RopeTurns};
 use crate::solver::{Factor, SolveOptions, SolveStatus, check_len, chord, diagnose, newton, scaled_jacobian, scaling};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -106,10 +107,11 @@ pub fn drag_solve(
     let free = vec![0.0; model.n_inputs()];
 
     // Start from a pose that satisfies the joints.
-    let mut out = newton(model, &sc, rows, &free, &mut q, opts, opts.max_iterations);
+    let mut turns = RopeTurns::at(model, current);
+    let mut out = newton(model, &sc, rows, &free, &mut q, &mut turns, opts, opts.max_iterations);
     let mut iterations = out.iterations;
-    if !out.converged {
-        let mut status = diagnose(model, &sc, rows, &q, &out, opts);
+    if !out.converged || rope::problem(model, &q, &turns).is_some() {
+        let mut status = diagnose(model, &sc, rows, &q, &turns, &out, opts);
         status.message = format!(
             "Not moved: the current pose does not satisfy the joints. {}",
             status.message
@@ -192,26 +194,31 @@ pub fn drag_solve(
         for attempt in 0..5 {
             cut = attempt > 0;
             let mut qt: Vec<f64> = (0..n).map(|c| q[c] + sc.col_d[c] * dz[c]).collect();
+            let mut tt = turns.clone();
             // Chord only: a failure means the step went too far (or the factorisation is
             // stale, which the outer loop handles by refreshing once). At a fold, where the
             // mechanism cannot go further, full Newton fallbacks would only waste the frame.
             let mut o = match &fac {
-                Some(f) => chord(model, &sc, f, &free, &mut qt, opts, opts.corrector_iterations),
-                None => newton(model, &sc, rows, &free, &mut qt, opts, 1),
+                Some(f) => chord(model, &sc, f, &free, &mut qt, &mut tt, opts),
+                None => newton(model, &sc, rows, &free, &mut qt, &mut tt, opts, 1),
             };
             // Across a path corner the Jacobian jumps and no reused factorisation can correct
             // the step: re-linearise (only models with such a corner pay for this).
             if !o.converged && model.has_corners {
                 iterations += o.iterations;
                 qt = (0..n).map(|c| q[c] + sc.col_d[c] * dz[c]).collect();
-                o = newton(model, &sc, rows, &free, &mut qt, opts, opts.corrector_iterations);
+                tt = turns.clone();
+                let max = opts.corrector_iterations;
+                o = newton(model, &sc, rows, &free, &mut qt, &mut tt, opts, max);
             }
             iterations += o.iterations;
-            if o.converged {
+            // A rope that would have to push or run through a pulley stops the part there.
+            if o.converged && rope::problem(model, &qt, &tt).is_none() {
                 let et = point_and_error(model, &qt, bidx, drag.point, drag.target);
                 let dt = et[0].hypot(et[1]);
                 if dt < dist {
                     q = qt;
+                    turns = tt;
                     e = et;
                     dist = dt;
                     out = o;
@@ -235,9 +242,15 @@ pub fn drag_solve(
     out.iterations = iterations;
     let reached = dist <= tol.max(1e-9 * l);
     settled |= reached;
-    let mut status = diagnose(model, &sc, rows, &q, &out, opts);
+    let mut status = diagnose(model, &sc, rows, &q, &turns, &out, opts);
     status.message = if reached {
         format!("Moved to the target. {}", status.message)
+    } else if !settled {
+        format!(
+            "Moving towards the target ({:.3} mm to go). {}",
+            dist * 1000.0,
+            status.message
+        )
     } else {
         format!(
             "Target out of reach: moved as close as possible ({:.3} mm away). {}",

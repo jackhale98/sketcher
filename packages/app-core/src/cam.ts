@@ -76,19 +76,12 @@ export function guideFollowerCommand(doc: ProjectDocument, jointId: string): Joi
   const uy = dy / d;
   const back = 0.15 * d;
   const ahead = 0.9 * d;
-  const g = bodyById(doc, doc.model.groundBodyId)!;
-  const toGround = (p: Point) => {
-    const c = Math.cos(g.pose.theta);
-    const s = Math.sin(g.pose.theta);
-    const px = p.x - g.pose.x;
-    const py = p.y - g.pose.y;
-    return { x: c * px + s * py, y: -s * px + c * py };
-  };
+  // Loose geometry is in the world frame, wherever the ground's own origin is.
   const line: Primitive = {
     kind: 'segment',
     id: ulid(),
-    start: toGround({ x: tip.x - ux * back, y: tip.y - uy * back }),
-    end: toGround({ x: tip.x + ux * ahead, y: tip.y + uy * ahead }),
+    start: { x: tip.x - ux * back, y: tip.y - uy * back },
+    end: { x: tip.x + ux * ahead, y: tip.y + uy * ahead },
   };
   const add: Command = { type: 'add', primitives: [line] };
   const slider = sliderJointCommand(applyCommand(doc, add).doc, { slider: j.bodyB, guideId: line.id });

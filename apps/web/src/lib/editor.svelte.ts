@@ -134,7 +134,15 @@ import type {
   UnitSettings,
 } from '@mechsketch/schema';
 import { SCHEMA_VERSION } from '@mechsketch/schema';
-import { requestPersistence, Store, TRASH_DAYS, type DocSummary, type TrashSummary } from './persist/db.ts';
+import {
+  ChangedElsewhere,
+  copyTitle,
+  requestPersistence,
+  Store,
+  TRASH_DAYS,
+  type DocSummary,
+  type TrashSummary,
+} from './persist/db.ts';
 import { startSolver } from './solver/index.ts';
 import { download, fileName } from './download.ts';
 import { nativeFiles, saveNative } from './native-files.ts';
@@ -165,6 +173,19 @@ function recoveredNotice(r: NonNullable<LoadResult['recovered']>): string {
     ? 'It is kept as it was: update the app, or save that copy from the sketch list.'
     : 'The unreadable copy is kept in the sketch list.';
   return `${what}; ${instead}. ${kept}`;
+}
+
+/** What to tell people when a stored sketch or file had small damage that was put right. */
+function repairedNotice(repaired: readonly string[]): string {
+  return `This sketch was damaged and has been repaired. ${repaired.join(' ')}`;
+}
+
+/** Canvas px covered at each side. */
+export interface Insets {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
 }
 import { build } from './version.ts';
 import { MechanismSession } from './mechanism-session.svelte.ts';
@@ -306,6 +327,7 @@ export class Editor {
   readonly mechanism = new MechanismSession(
     () => this.solverApi(),
     (cmd, label) => this.execute(cmd, label),
+    (why) => (this.notice = `The mechanism could not be moved: ${why}`),
   );
   /** Loaded underlay images by blob id. */
   images = $state.raw<ReadonlyMap<string, HTMLImageElement>>(new Map());
@@ -338,12 +360,24 @@ export class Editor {
   private autosave: AutosaveScheduler<ProjectDocument>;
   private persistAsked = false;
   private loadingImages = new Set<string>();
+  /** Images that could not be read, already said (not tried again). */
+  private unreadImages = new Set<string>();
+  /** modifiedAt of the document as last read from or written to storage. */
+  private savedAt = '';
+  /** Canvas px that panels cover at each side now (the shell measures them). */
+  covered: (() => Partial<Insets>) | null = null;
 
   constructor() {
     this.index.sync(this.doc);
     this.autosave = new AutosaveScheduler<ProjectDocument>(
       async (doc) => {
-        await this.store.save(doc);
+        try {
+          await this.store.save(doc);
+          this.savedAt = doc.modifiedAt;
+        } catch (e) {
+          if (!(e instanceof ChangedElsewhere)) throw e;
+          await this.settle(e.how, doc);
+        }
         // Ask once to keep the storage, without waiting: Firefox answers through a prompt, and a
         // save that waited for it would hold up every save after it.
         if (!this.persistAsked) {
@@ -356,6 +390,9 @@ export class Editor {
         this.saveError = s === 'error' ? describeError(this.autosave?.lastError) : null;
       },
     );
+    this.store.onSavedElsewhere = (id) => {
+      if (id === this.doc.id) void this.catchUp();
+    };
     this.router = new InputRouter({
       toolDown: (p) => this.toolEvent(() => this.tool.down(this.ctx(), this.world(p))),
       toolMove: (ps) =>
@@ -401,13 +438,8 @@ export class Editor {
       this.router.fingerMode = this.prefs.fingerMode;
       this.applyShow();
       const loaded = await this.store.loadCurrent();
-      if (loaded) {
-        this.resetTo(loaded.doc);
-        if (loaded.recovered) {
-          this.notice = recoveredNotice(loaded.recovered);
-          this.autosave.schedule(this.docForSave());
-        }
-      } else {
+      if (loaded) this.show(loaded);
+      else {
         this.firstRun = !this.prefs.welcomed;
         this.autosave.schedule(this.docForSave());
       }
@@ -420,14 +452,72 @@ export class Editor {
     performance.mark?.('sketcher:ready');
   }
 
-  flush(): Promise<void> {
-    if (this.saveStatus === 'unavailable') return Promise.resolve();
+  /** Save now. False when something could not be saved. */
+  flush(): Promise<boolean> {
+    if (this.saveStatus === 'unavailable') return Promise.resolve(false);
     return this.autosave.flush();
   }
 
+  /** The page is hidden or closing: finish the gesture and save, in a way that outlives the page. */
   interrupt(): void {
     this.router.interrupt();
+    if (this.saveStatus !== 'unavailable' && this.autosave.hasUnsaved)
+      this.store.saveOnLeave(this.docForSave());
     void this.flush();
+  }
+
+  // ---------- the same sketch in several windows ----------
+
+  /** Another window saved this sketch: show its version when nothing here is unsaved. */
+  async catchUp(): Promise<void> {
+    if (!this.ready || this.saveStatus === 'unavailable') return;
+    // A gesture or an unsaved change here: the next save finds the difference and settles it.
+    if (this.router.toolActive || this.autosave.hasUnsaved) return;
+    try {
+      await this.takeOver(await this.store.newerCopy(this.doc.id));
+    } catch {
+      // Not readable now: the next save compares again.
+    }
+  }
+
+  /** Show the version another window saved, unless this one was edited while it was read. */
+  private takeOver(newer: { doc: ProjectDocument; rev: number } | null): boolean {
+    if (!newer || newer.doc.id !== this.doc.id || this.doc.modifiedAt !== this.savedAt) return false;
+    this.store.accept(newer.doc.id, newer.rev);
+    // Only its view was saved: nothing to show, and undo stays.
+    if (newer.doc.modifiedAt === this.savedAt && newer.doc.title === this.doc.title) return true;
+    const { centerX, centerY, zoom } = this.view;
+    this.resetTo(newer.doc);
+    this.view = { ...this.view, centerX, centerY, zoom };
+    return true;
+  }
+
+  /**
+   * A save was refused because another window changed or deleted this sketch. Nothing is
+   * overwritten: without edits here its version is shown, with edits this one goes on as a copy.
+   */
+  private async settle(how: 'changed' | 'deleted', saving: ProjectDocument): Promise<void> {
+    const edited = this.doc.modifiedAt !== this.savedAt;
+    if (how === 'deleted') {
+      if (edited) {
+        await this.store.save(saving, { recreate: true });
+        this.savedAt = saving.modifiedAt;
+      } else
+        this.notice = `“${this.doc.title}” was deleted in another window (it is in Recently deleted). Changing it here keeps it.`;
+      return;
+    }
+    if (!edited) {
+      const newer = await this.store.newerCopy(this.doc.id);
+      if (this.takeOver(newer)) {
+        // Only the view was waiting to be saved: save it with the version now shown.
+        this.scheduleSave();
+        return;
+      }
+    }
+    const was = this.doc.title;
+    this.doc = this.history.adopt({ id: ulid(), title: copyTitle(was) });
+    this.scheduleSave();
+    this.notice = `“${was}” was also changed in another window. Your version goes on here as “${this.doc.title}”; the other one is in the sketch list.`;
   }
 
   // ---------- view ----------
@@ -449,8 +539,8 @@ export class Editor {
     this.setView({ ...this.view, zoom: 1 });
   }
 
-  /** Show the whole drawing; `bottomPx` and `leftPx` of the canvas are covered (a panel) and left out. */
-  fit(bottomPx = 0, leftPx = 0): void {
+  /** Show the whole drawing in the part of the canvas no panel covers (measured, unless given). */
+  fit(covered: Partial<Insets> = this.covered?.() ?? {}): void {
     let box = EMPTY_BOX;
     for (const e of entities(this.doc)) box = unionBox(box, entityBox(worldEntity(this.doc, e)));
     if (!(box.minX <= box.maxX)) {
@@ -458,21 +548,54 @@ export class Editor {
       return;
     }
     const pad = 0.05 * Math.max(box.maxX - box.minX, box.maxY - box.minY, 1e-6);
-    const inset = Math.min(Math.max(bottomPx, 0), this.view.height * 0.7);
-    const left = Math.min(Math.max(leftPx, 0), this.view.width * 0.7);
+    // Never less than 30 % of the canvas each way, however much is covered.
+    const share = (a = 0, b = 0, size: number): [number, number] => {
+      const k = Math.min(1, (0.7 * size) / Math.max(a + b, 1e-9));
+      return [a * k, b * k];
+    };
+    const [left, right] = share(covered.left, covered.right, this.view.width);
+    const [top, bottom] = share(covered.top, covered.bottom, this.view.height);
     const v = fitBox(
-      { ...this.view, height: this.view.height - inset, width: this.view.width - left },
+      { ...this.view, height: this.view.height - top - bottom, width: this.view.width - left - right },
       { minX: box.minX - pad, minY: box.minY - pad, maxX: box.maxX + pad, maxY: box.maxY + pad },
       32,
     );
     const fitted = { ...v, height: this.view.height, width: this.view.width, zoom: Math.min(v.zoom, 8) };
-    // The free area's middle is off the canvas's by half of each inset: move the centre to match.
+    // The free area's middle is off the canvas's: move the centre to match.
     const k = pxPerMetre(fitted);
     this.setView({
       ...fitted,
-      centerX: fitted.centerX - left / 2 / k,
-      centerY: fitted.centerY - inset / 2 / k,
+      centerX: fitted.centerX - (left - right) / 2 / k,
+      centerY: fitted.centerY - (bottom - top) / 2 / k,
     });
+  }
+
+  /**
+   * Pan up just enough to show the selected part above a panel whose top edge is at `bottomPx`,
+   * when the panel would hide its middle (a covered edge is not worth the drawing moving).
+   * Returns what puts the view back when the panel closes, unless it was moved since.
+   */
+  revealSelection(bottomPx: number): () => void {
+    const id = this.selectedPart();
+    if (!id) return () => {};
+    const box = partBox(this.displayDoc, id);
+    if (!(box.minX <= box.maxX)) return () => {};
+    const low = worldToScreen(this.view, box.minX, box.minY).y;
+    const high = worldToScreen(this.view, box.minX, box.maxY).y;
+    if ((low + high) / 2 < bottomPx) return () => {};
+    return this.showAbove(low, high, bottomPx);
+  }
+
+  /** Pan up just enough for what spans `high` to `low` (px down the canvas) to clear `bottomPx`. */
+  private showAbove(low: number, high: number, bottomPx: number): () => void {
+    const over = low + 16 - bottomPx;
+    if (over <= 0) return () => {};
+    const before = this.view;
+    this.setView(panBy(before, 0, -Math.min(over, Math.max(0, high - 60))));
+    const moved = this.view;
+    return () => {
+      if (this.view === moved) this.setView(before);
+    };
   }
 
   get zoomPercent(): number {
@@ -564,9 +687,9 @@ export class Editor {
     const p = this.pendingNote;
     if (!p) return false;
     const r = addNoteCommand(this.doc, p.at, text, p.bodyId);
-    if (!r) return false;
+    if (!r || !this.execute(r.command, 'Add note')) return false;
     this.pendingNote = null;
-    return this.execute(r.command, 'Add note');
+    return true;
   }
 
   setNoteText(id: string, text: string): void {
@@ -626,7 +749,6 @@ export class Editor {
     return (this.recognition?.suggestions ?? []).filter((s) => this.dismissed.has(s.id)).length;
   }
 
-  /** Accept one suggestion as one undo step (a pin with its parts, a part, or a shape). */
   /** Rope mode: the last stop tapped is a circle, so the rope can end on it as a drum. */
   ropeDrumReady = $state(false);
   /** A joint tap that landed on loose ink: offer to make it parts and join them. */
@@ -711,6 +833,7 @@ export class Editor {
     this.offerRopeGuides(r.jointId);
   }
 
+  /** Accept one suggestion as one undo step (a pin with its parts, a part, or a shape). */
   acceptSuggestion(id: string, opts: AcceptOptions = {}): boolean {
     const s = this.recognition?.suggestions.find((x) => x.id === id);
     if (!s) return false;
@@ -761,7 +884,27 @@ export class Editor {
     this.dismissed = next;
   }
 
+  /** Called when the pick under way ends without its points; `back`: by Escape or Cancel. */
+  private onPickCancel: ((back: boolean) => void) | null = null;
+
+  /** Ask for points on the canvas. `cancelled` runs if another tool (or Escape) ends it first. */
+  private pick(
+    prompts: string[],
+    done: (points: Point[]) => void,
+    cancelled: ((back: boolean) => void) | null = null,
+  ): void {
+    this.useTool(
+      new PickTool(prompts, (points) => {
+        this.onPickCancel = null;
+        done(points);
+      }),
+    );
+    this.onPickCancel = cancelled;
+  }
+
   private useTool(t: Tool): void {
+    const cancelled = this.onPickCancel;
+    this.onPickCancel = null;
     if (this.router.toolActive) this.router.interrupt();
     this.tool.escape(this.ctx());
     this.tool = t;
@@ -771,6 +914,7 @@ export class Editor {
     this.posePreview = null;
     this.underlayPreview = null;
     this.syncTool();
+    cancelled?.(false);
   }
 
   setJointMode(mode: JointMode): void {
@@ -907,8 +1051,7 @@ export class Editor {
     const reach = Math.hypot(d.grab.x - d.centre.x, d.grab.y - d.centre.y) || 0.01;
     const low = worldToScreen(this.view, d.centre.x, d.centre.y - reach).y;
     const high = worldToScreen(this.view, d.centre.x, d.centre.y + reach).y;
-    const over = low + 16 - bottomPx;
-    if (over > 0) this.setView(panBy(this.view, 0, -Math.min(over, Math.max(0, high - 60))));
+    this.showAbove(low, high, bottomPx);
   }
 
   /** Show the mechanism with the dial's joint at coordinate `c` (a preview; nothing is saved). */
@@ -943,9 +1086,15 @@ export class Editor {
       return;
     }
     if (this.tool.preview || this.tool.name === 'pick') {
-      this.tool.escape(this.ctx());
-      if (this.tool.name === 'pick') this.setTool('select');
-      else this.syncTool();
+      if (this.tool.name === 'pick') {
+        const cancelled = this.onPickCancel;
+        this.onPickCancel = null;
+        this.setTool('select');
+        cancelled?.(true);
+      } else {
+        this.tool.escape(this.ctx());
+        this.syncTool();
+      }
     } else if (this.selection.size) {
       this.selection = EMPTY;
     }
@@ -1065,6 +1214,7 @@ export class Editor {
     this.ropeOffer = null;
     this.camOffer = null;
     if (this.router.toolActive) return;
+    this.tool.escape(this.ctx());
     const c = this.history.redo();
     if (c) this.applyChange(c);
   }
@@ -1125,7 +1275,15 @@ export class Editor {
       this.notice = `Removed ${names} and ${empty.length > 1 ? 'their' : 'its'} joints. Undo brings them back.`;
   }
 
+  /** Show another document. Everything half done in the last one is dropped with it. */
   private resetTo(doc: ProjectDocument): void {
+    this.closeRangeDial();
+    this.setTool(this.toolName === 'pick' ? 'select' : this.toolName);
+    this.pendingCalibration = null;
+    this.pendingImageCalibration = null;
+    this.menu = null;
+    this.activeLayerId = null;
+    this.savedAt = doc.modifiedAt;
     this.dismissed = new Set();
     this.selectedSuggestion = null;
     this.history.reset(doc);
@@ -1197,18 +1355,18 @@ export class Editor {
   }
 
   /** A line's length, or a circle's or arc's radius, inside a part (pins and gears follow). */
-  resizeGeometry(id: string, size: { length?: number; radius?: number }): void {
+  resizeGeometry(id: string, size: { length?: number; radius?: number }): boolean {
     const c = resizeCommand(this.doc, id, size);
-    if (c) this.execute(c, size.length ? 'Line length' : 'Circle size');
+    return !!c && this.execute(c, size.length ? 'Line length' : 'Circle size');
   }
 
-  setSegmentLength(id: string, metres: number): void {
+  setSegmentLength(id: string, metres: number): boolean {
     const p = this.doc.sketch.primitives.find((x) => x.id === id);
-    if (p?.kind !== 'segment' || !(metres > 0)) return;
+    if (p?.kind !== 'segment' || !(metres > 0)) return false;
     const L = Math.hypot(p.end.x - p.start.x, p.end.y - p.start.y);
     const ux = L > 0 ? (p.end.x - p.start.x) / L : 1;
     const uy = L > 0 ? (p.end.y - p.start.y) / L : 0;
-    this.execute(
+    return this.execute(
       {
         type: 'replacePrimitive',
         value: { ...p, end: { x: p.start.x + ux * metres, y: p.start.y + uy * metres }, typedLength: metres },
@@ -1217,10 +1375,10 @@ export class Editor {
     );
   }
 
-  setRadius(id: string, metres: number): void {
+  setRadius(id: string, metres: number): boolean {
     const p = this.doc.sketch.primitives.find((x) => x.id === id);
-    if ((p?.kind !== 'circle' && p?.kind !== 'arc') || !(metres > 0)) return;
-    this.execute({ type: 'replacePrimitive', value: { ...p, radius: metres } }, 'Set radius');
+    if ((p?.kind !== 'circle' && p?.kind !== 'arc') || !(metres > 0)) return false;
+    return this.execute({ type: 'replacePrimitive', value: { ...p, radius: metres } }, 'Set radius');
   }
 
   // ---------- parts ----------
@@ -1377,19 +1535,17 @@ export class Editor {
   }
 
   pickPivot(bodyId: string): void {
-    this.useTool(
-      new PickTool(['Tap the new rotation centre'], ([p]) => {
-        if (p) this.setPivot(bodyId, p);
-        this.setTool('select');
-        this.selection = new Set([bodyId]);
-      }),
-    );
+    this.pick(['Tap the new rotation centre'], ([p]) => {
+      if (p) this.setPivot(bodyId, p);
+      this.setTool('select');
+      this.selection = new Set([bodyId]);
+    });
   }
 
   // ---------- measurements ----------
 
-  updateMeasurement(m: Measurement): void {
-    this.execute({ type: 'replace', items: { measurements: [m] } }, 'Edit measurement');
+  updateMeasurement(m: Measurement): boolean {
+    return this.execute({ type: 'replace', items: { measurements: [m] } }, 'Edit measurement');
   }
 
   reattach(m: Measurement): void {
@@ -1486,14 +1642,17 @@ export class Editor {
   pickSweepCentre(
     bodyId: string,
     then: (p: Point) => void,
+    cancelled: (back: boolean) => void,
     prompt = 'Tap the rotation centre for the sweep',
   ): void {
-    this.useTool(
-      new PickTool([prompt], ([p]) => {
+    this.pick(
+      [prompt],
+      ([p]) => {
         this.setTool('select');
         this.selection = new Set([bodyId]);
         if (p) then(p);
-      }),
+      },
+      cancelled,
     );
   }
 
@@ -1506,9 +1665,14 @@ export class Editor {
    * Pick the path for a sweep by tapping it: a stroke, or a line/arc/circle together with the
    * pieces joined to it end to end (ADR-013). A tap that cannot be a path says why.
    */
-  pickSweepPath(bodyId: string, then: (ref: PathRef | null) => void): void {
-    this.useTool(
-      new PickTool(['Tap the path to follow: a line, arc, circle or stroke on the ground'], ([p]) => {
+  pickSweepPath(
+    bodyId: string,
+    then: (ref: PathRef | null) => void,
+    cancelled: (back: boolean) => void,
+  ): void {
+    this.pick(
+      ['Tap the path to follow: a line, arc, circle or stroke on the ground'],
+      ([p]) => {
         this.setTool('select');
         this.selection = new Set([bodyId]);
         const hit = p ? this.entityAt(p) : null;
@@ -1519,7 +1683,8 @@ export class Editor {
           this.notice = ref;
           then(null);
         } else then(ref);
-      }),
+      },
+      cancelled,
     );
   }
 
@@ -1531,19 +1696,17 @@ export class Editor {
       return;
     }
     this.selection = new Set('strokeId' in ref ? [ref.strokeId] : ref.primitiveIds);
-    this.useTool(
-      new PickTool(['Tap the part to move along the highlighted path'], ([p]) => {
-        this.setTool('select');
-        const hit = p ? this.entityAt(p) : null;
-        const owner = hit ? this.index.owner(hit) : undefined;
-        if (!owner) {
-          this.notice = 'Tap a part (group ink into a part first with Make part).';
-          return;
-        }
-        this.selection = new Set([owner]);
-        open(owner, ref);
-      }),
-    );
+    this.pick(['Tap the part to move along the highlighted path'], ([p]) => {
+      this.setTool('select');
+      const hit = p ? this.entityAt(p) : null;
+      const owner = hit ? this.index.owner(hit) : undefined;
+      if (!owner) {
+        this.notice = 'Tap a part (group ink into a part first with Make part).';
+        return;
+      }
+      this.selection = new Set([owner]);
+      open(owner, ref);
+    });
   }
 
   // ---------- underlays ----------
@@ -1555,7 +1718,7 @@ export class Editor {
       return;
     }
     try {
-      const img = await loadImage(URL.createObjectURL(file));
+      const img = await loadImage(file);
       const u = newUnderlay(this.view, ulid(), type, img.naturalWidth, img.naturalHeight, file.name);
       const blobId = (u.source as { blobId: string }).blobId;
       if (this.saveStatus !== 'unavailable') await this.store.putBlob(blobId, file);
@@ -1564,6 +1727,14 @@ export class Editor {
     } catch (e) {
       this.notice = `Could not add the image: ${describeError(e)}`;
     }
+  }
+
+  /** Files dropped on the app: a picture is added, a project file opens; anything else says so. */
+  async addDropped(files: readonly File[]): Promise<void> {
+    if (await this.addImages(files)) return;
+    const project = files.find((f) => /\.json$/i.test(f.name) || f.type === 'application/json');
+    if (project) await this.importProject(project);
+    else this.notice = 'Drop a picture (PNG, JPEG or WebP) or a project file (.mechsketch.json) here.';
   }
 
   /** Images from the clipboard, a drop, or a share: the first image is added like Add image. */
@@ -1600,31 +1771,26 @@ export class Editor {
     }
   }
 
-  updateUnderlay(u: Underlay, label = 'Edit image'): void {
-    this.execute({ type: 'replace', items: { underlays: [u] } }, label);
+  updateUnderlay(u: Underlay, label = 'Edit image'): boolean {
+    return this.execute({ type: 'replace', items: { underlays: [u] } }, label);
   }
 
   calibrateImage(underlayId: string): void {
-    this.useTool(
-      new PickTool(
-        ['Tap the first point of a known length on the image', 'Tap the second point'],
-        ([a, b]) => {
-          this.setTool('select');
-          const u = this.doc.underlays.find((x) => x.id === underlayId);
-          if (!u || !a || !b) return;
-          if (!pointInUnderlay(u, a) || !pointInUnderlay(u, b)) {
-            this.notice = 'Both points must be on the image.';
-            return;
-          }
-          this.pendingImageCalibration = {
-            underlayId,
-            a,
-            b,
-            currentLength: Math.hypot(b.x - a.x, b.y - a.y),
-          };
-        },
-      ),
-    );
+    this.pick(['Tap the first point of a known length on the image', 'Tap the second point'], ([a, b]) => {
+      this.setTool('select');
+      const u = this.doc.underlays.find((x) => x.id === underlayId);
+      if (!u || !a || !b) return;
+      if (!pointInUnderlay(u, a) || !pointInUnderlay(u, b)) {
+        this.notice = 'Both points must be on the image.';
+        return;
+      }
+      this.pendingImageCalibration = {
+        underlayId,
+        a,
+        b,
+        currentLength: Math.hypot(b.x - a.x, b.y - a.y),
+      };
+    });
   }
 
   applyImageCalibration(realLength: number): boolean {
@@ -1642,16 +1808,19 @@ export class Editor {
     for (const u of this.doc.underlays) {
       if (u.source.kind !== 'blob') continue;
       const id = u.source.blobId;
-      if (this.images.has(id) || this.loadingImages.has(id)) continue;
+      if (this.images.has(id) || this.loadingImages.has(id) || this.unreadImages.has(id)) continue;
       this.loadingImages.add(id);
       void this.store
         .getBlob(id)
         .then(async (b) => {
-          if (!b) return;
-          const img = await loadImage(URL.createObjectURL(b));
+          if (!b) throw new Error('it is not stored on this device');
+          const img = await loadImage(b);
           this.images = new Map(this.images).set(id, img);
         })
-        .catch(() => {})
+        .catch((e: unknown) => {
+          this.unreadImages.add(id);
+          this.notice ??= `The image ${u.name ? `“${u.name}” ` : ''}cannot be shown: ${describeError(e)}.`;
+        })
         .finally(() => this.loadingImages.delete(id));
     }
   }
@@ -1730,7 +1899,7 @@ export class Editor {
    * Hands an exported file over: a download in a browser; in the Supernote app (which has no
    * downloads) a file in the folder Supernote Cloud syncs, with a notice saying where.
    */
-  private saveOut(name: string, content: string | Uint8Array<ArrayBuffer>, type: string): void {
+  saveOut(name: string, content: string | Uint8Array<ArrayBuffer>, type: string): void {
     const files = nativeFiles();
     if (!files) {
       download(name, content, type);
@@ -1757,7 +1926,14 @@ export class Editor {
 
   /** Open a project file as a sketch of its own (a copy when that sketch is already here). */
   async importProject(file: File): Promise<boolean> {
-    return this.importProjectText(await file.text());
+    let text: string;
+    try {
+      text = await file.text();
+    } catch (e) {
+      this.notice = `Could not read ${file.name}: ${describeError(e)}`;
+      return false;
+    }
+    return this.importProjectText(text);
   }
 
   /**
@@ -1770,31 +1946,39 @@ export class Editor {
       this.notice = r.message;
       return false;
     }
-    await this.flush();
+    if (!(await this.leave())) return false;
     let doc = r.doc;
     if (opts.fresh) doc = { ...doc, id: ulid() };
     else if ((await this.listDocuments()).some((d) => d.id === doc.id))
-      doc = { ...doc, id: ulid(), title: `${doc.title} (copy)` };
+      doc = { ...doc, id: ulid(), title: copyTitle(doc.title) };
     const images = new Map(this.images);
     const underlays = [];
+    const unread: string[] = [];
     for (const u of doc.underlays) {
       if (u.source.kind !== 'embedded') {
         underlays.push(u);
         continue;
       }
       const blobId = ulid();
-      const blob = new Blob([fromBase64(u.source.data)], { type: u.source.mediaType });
-      if (this.saveStatus !== 'unavailable') await this.store.putBlob(blobId, blob);
       try {
-        images.set(blobId, await loadImage(URL.createObjectURL(blob)));
-      } catch {
-        this.notice = `The image ${u.name ?? ''} in this file could not be read.`.replace('  ', ' ');
+        const blob = new Blob([fromBase64(u.source.data)], { type: u.source.mediaType });
+        images.set(blobId, await loadImage(blob));
+        if (this.saveStatus !== 'unavailable') await this.store.putBlob(blobId, blob);
+      } catch (e) {
+        images.delete(blobId);
+        unread.push(`${u.name ?? 'an image'} (${describeError(e)})`);
+        continue;
       }
       underlays.push({ ...u, source: { kind: 'blob' as const, blobId, mediaType: u.source.mediaType } });
     }
     this.images = images;
     this.resetTo({ ...doc, underlays });
     this.scheduleSave();
+    const notes = [
+      ...(unread.length ? [`Opened without ${unread.join(', ')}.`] : []),
+      ...(r.repaired?.length ? [repairedNotice(r.repaired)] : []),
+    ];
+    if (notes.length) this.notice = notes.join(' ');
     // Saved at once, so it is in the sketch list straight away.
     await this.flush();
     // A file from elsewhere may have been drawn anywhere on its sheet: show all of it.
@@ -1853,9 +2037,9 @@ export class Editor {
       // The motion panel covers part of the drawing: fit beside it where there is room (a wide
       // screen; the panel is 420 px at the left), else above it (most of a phone's height).
       const { width: w, height: h } = this.view;
-      if (w < 720) this.fit(h * 0.62);
-      else if (w - 440 >= h * 0.8) this.fit(0, 440);
-      else this.fit(h * 0.45);
+      if (w < 720) this.fit({ bottom: h * 0.62 });
+      else if (w - 440 >= h * 0.8) this.fit({ left: 440 });
+      else this.fit({ bottom: h * 0.45 });
     }
     return true;
   }
@@ -1947,12 +2131,10 @@ export class Editor {
   }
 
   pickOrigin(): void {
-    this.useTool(
-      new PickTool(['Tap the new origin (snaps to ends and centres)'], ([p]) => {
-        this.setTool('select');
-        if (p) this.setOriginAt(p);
-      }),
-    );
+    this.pick(['Tap the new origin (snaps to ends and centres)'], ([p]) => {
+      this.setTool('select');
+      if (p) this.setOriginAt(p);
+    });
   }
 
   cancelCalibration(): void {
@@ -1971,20 +2153,60 @@ export class Editor {
     this.execute({ type: 'replaceParts', parts: { units } }, 'Change units');
   }
 
-  async newDocument(opts: NewDocumentOptions): Promise<void> {
-    await this.flush();
+  /**
+   * Save the open sketch before another takes its place. False, with the reason, when it could not
+   * be saved: it stays open rather than being lost.
+   */
+  private async leave(): Promise<boolean> {
+    this.notice = null; // it was about the last one
+    this.router.interrupt();
+    if (this.saveStatus === 'unavailable' || (await this.flush())) return true;
+    this.notice = `“${this.doc.title}” is not saved yet (${this.saveError ?? 'storage did not answer'}), so it stays open. Export it as a project file, or free some space and try again.`;
+    return false;
+  }
+
+  /** Show a sketch read from storage, and say what had to be done to read it. */
+  private show(r: LoadResult): void {
+    this.resetTo(r.doc);
+    if (r.recovered) this.notice = recoveredNotice(r.recovered);
+    else if (r.repaired?.length) this.notice = repairedNotice(r.repaired);
+    if (r.recovered || r.repaired?.length) this.scheduleSave();
+  }
+
+  /** Run a change to stored sketches; a failure is said, not thrown. */
+  private async stored(what: string, run: () => Promise<void>): Promise<boolean> {
+    if (this.saveStatus === 'unavailable') return false;
+    try {
+      await run();
+      return true;
+    } catch (e) {
+      this.notice = `Could not ${what}: ${describeError(e)}`;
+      return false;
+    }
+  }
+
+  async newDocument(opts: NewDocumentOptions): Promise<boolean> {
+    if (!(await this.leave())) return false;
     this.resetTo(createDocument(opts));
     this.setView({ ...this.view, centerX: 0, centerY: 0, zoom: 1 });
     this.setTool('pen');
+    return true;
   }
 
-  async openDocument(id: string): Promise<void> {
-    await this.flush();
-    const r = await this.store.load(id);
-    if (!r) return;
-    this.resetTo(r.doc);
-    if (r.recovered) this.notice = recoveredNotice(r.recovered);
-    this.scheduleSave();
+  async openDocument(id: string): Promise<boolean> {
+    if (!(await this.leave())) return false;
+    let found = true;
+    const read = await this.stored('open the sketch', async () => {
+      const r = await this.store.load(id);
+      if (!r) {
+        found = false;
+        this.notice = 'That sketch is no longer here (deleted in another window?).';
+        return;
+      }
+      this.show(r);
+      this.scheduleSave();
+    });
+    return read && found;
   }
 
   /**
@@ -1992,20 +2214,28 @@ export class Editor {
    * the most recent other one, or a new sketch.
    */
   async deleteDocument(id: string): Promise<void> {
-    if (this.saveStatus === 'unavailable') return;
+    const saved = id !== this.doc.id || (await this.flush());
+    // (That save can turn the open sketch into a copy, when another window changed it too.)
     const current = id === this.doc.id;
-    if (current) await this.flush();
-    const title = (await this.store.list()).find((d) => d.id === id)?.title ?? 'The sketch';
-    await this.store.trash(id);
-    if (current) {
-      const next = (await this.store.list())[0];
-      if (next) await this.openDocument(next.id);
-      else {
-        this.resetTo(createDocument({ units: this.doc.units }));
+    await this.stored('delete the sketch', async () => {
+      const title = (await this.store.list()).find((d) => d.id === id)?.title ?? 'The sketch';
+      // Before it goes: a retry of a failed save must not put it back.
+      if (current) this.autosave.discard();
+      try {
+        await this.store.trash(id);
+      } catch (e) {
+        if (current) this.scheduleSave();
+        throw e;
+      }
+      if (current) {
+        const next = (await this.store.list())[0];
+        const r = next ? await this.store.load(next.id) : null;
+        if (r) this.show(r);
+        else this.resetTo(createDocument({ units: this.doc.units }));
         this.scheduleSave();
       }
-    }
-    this.notice = `“${title}” moved to Recently deleted (in this menu) for ${TRASH_DAYS} days.`;
+      this.notice = `“${title}” moved to Recently deleted, at the end of the sketch list, for ${TRASH_DAYS} days${saved ? '' : ' (without the last changes, which could not be saved)'}.`;
+    });
   }
 
   /**
@@ -2018,17 +2248,18 @@ export class Editor {
       await this.flush();
       return;
     }
-    if (this.saveStatus === 'unavailable') return;
     const t = title.trim().slice(0, 200) || 'Untitled sketch';
-    if (!(await this.store.retitle(id, t))) this.notice = 'That sketch is gone, so it was not renamed.';
+    await this.stored('rename the sketch', async () => {
+      if (!(await this.store.retitle(id, t))) this.notice = 'That sketch is gone, so it was not renamed.';
+    });
   }
 
   async restoreDocument(id: string): Promise<void> {
-    await this.store.restore(id);
+    await this.stored('restore the sketch', () => this.store.restore(id));
   }
 
   async purgeDocument(id: string): Promise<void> {
-    await this.store.purge(id);
+    await this.stored('delete the sketch', () => this.store.purge(id));
   }
 
   async listTrash(): Promise<TrashSummary[]> {
@@ -2076,13 +2307,14 @@ function describeError(e: unknown): string {
   return String(e ?? 'unknown error');
 }
 
-function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
+function loadImage(blob: Blob): Promise<HTMLImageElement> {
+  const src = URL.createObjectURL(blob);
+  return new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error('the image could not be decoded'));
     img.src = src;
-  });
+  }).finally(() => URL.revokeObjectURL(src));
 }
 
 function toBase64(blob: Blob): Promise<string> {
@@ -2095,7 +2327,12 @@ function toBase64(blob: Blob): Promise<string> {
 }
 
 function fromBase64(data: string): Uint8Array<ArrayBuffer> {
-  const bin = atob(data);
+  let bin: string;
+  try {
+    bin = atob(data);
+  } catch {
+    throw new Error('its picture data is damaged');
+  }
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;

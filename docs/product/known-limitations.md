@@ -9,6 +9,7 @@ What Mechanical Sketchbook does not do, or does only in part, as of the first re
 - **No contact.** Parts pass through each other; clearance is measured and shown, but nothing pushes anything. A cam's follower is held on the cam: it never lifts off.
 - **Ideal gears, belts and racks:** no backlash, slip, stretch or tooth geometry. Gears mesh at their pitch circles.
 - **The end of an open drawn path or curved slot** is reported as a limit, and the motion carries on past it along the end's tangent (ADR-013). Whether it should stop there instead is an open owner question.
+- **Clearance is between outlines.** A small part drawn wholly inside a larger one reads as the distance between their lines, not as an overlap: the app does not know which outlines are solid.
 - **Planar only:** parts on different planes (layers) are stacked, not modelled in 3D.
 - **Suggestions** cover parts, shapes, pins, gears, belts, racks, cams and slides, and miss some hand-drawn cases (recall baselines in docs/testing/recognition.md). They are only ever offered; nothing is applied without a tap.
 
@@ -21,6 +22,7 @@ What Mechanical Sketchbook does not do, or does only in part, as of the first re
 ## Files and devices
 
 - **Sketches live on the device** (in the browser's storage). There is no account or sync: project files move sketches between devices (on the Supernote, through EXPORT/Sketcher and Supernote Cloud).
+- **One sketch open in two windows** is followed, not merged: a window with nothing unsaved shows what the other saved (its undo history starts again). If both change it at once, the second goes on as a copy, so nothing is overwritten.
 - **Safari can clear a site's storage** after about a week without a visit, unless the site is added to the Home Screen. On iPhone and iPad, add Sketcher to the Home Screen, and export project files you care about.
 - **Project files embed pictures as text** (base64), so a sketch with large photos makes a large file (ADR-007).
 - **Offline after the first visit:** the app must load once online on each device and browser.

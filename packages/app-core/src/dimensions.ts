@@ -5,12 +5,27 @@
  * - A line keeps its start and direction; its end moves. The part's reference points at the old
  *   end (pins, sliders) move with it, so joints stay on the end. Parts pinned there stay where
  *   they are: the mechanism then reports it is not assembled until Assemble.
- * - A circle or arc keeps its centre. Gears and belts on that circle take the new radius.
+ * - A circle or arc keeps its centre. Gears, belts and rack pinions running on that circle change
+ *   with it, by the same factor: a gear's pitch radius is the drawn radius fitted to its partner
+ *   when they were meshed, so the two are close but seldom equal.
  */
-import type { Joint, Primitive, ProjectDocument } from '@mechsketch/schema';
+import type { CirclePrimitive, Joint, Primitive, ProjectDocument } from '@mechsketch/schema';
 import type { Command } from './commands.ts';
+import { GEAR_SNAP } from './joints.ts';
 
 const SAME = 1e-9;
+
+/**
+ * Does a wheel of pitch radius `r` on part `body` run on circle `p`? It is the part's circle
+ * nearest that radius (stacked gears have several), within what meshing may have changed it by.
+ */
+function runsOn(doc: ProjectDocument, body: string, r: number, p: CirclePrimitive): boolean {
+  if (Math.max(r / p.radius, p.radius / r) > 1 / (1 - GEAR_SNAP) + SAME) return false;
+  const off = Math.abs(p.radius - r);
+  return doc.sketch.primitives.every(
+    (q) => q.kind !== 'circle' || q.ownerBodyId !== body || Math.abs(q.radius - r) >= off,
+  );
+}
 
 export function resizeCommand(
   doc: ProjectDocument,
@@ -42,13 +57,21 @@ export function resizeCommand(
     commands.push({ type: 'replacePrimitive', value: { ...p, radius: size.radius } });
     if (p.kind === 'circle' && p.ownerBodyId) {
       const body = p.ownerBodyId;
-      const old = p.radius;
+      // A radius equal to the drawn one becomes the new one exactly.
+      const next = (r: number) =>
+        Math.abs(r - p.radius) <= Math.max(SAME, 1e-6 * p.radius)
+          ? size.radius!
+          : (r * size.radius!) / p.radius;
       const joints = doc.model.joints.flatMap((j): Joint[] => {
+        if (j.kind === 'rackPinion')
+          return j.bodyA === body && runsOn(doc, body, j.radius, p) ? [{ ...j, radius: next(j.radius) }] : [];
         if (j.kind !== 'gear' && j.kind !== 'belt') return [];
-        const a = j.bodyA === body && Math.abs(j.radiusA - old) <= Math.max(SAME, 1e-6 * old);
-        const c = j.bodyB === body && Math.abs(j.radiusB - old) <= Math.max(SAME, 1e-6 * old);
+        const a = j.bodyA === body && runsOn(doc, body, j.radiusA, p);
+        const c = j.bodyB === body && runsOn(doc, body, j.radiusB, p);
         if (!a && !c) return [];
-        return [{ ...j, ...(a ? { radiusA: size.radius! } : {}), ...(c ? { radiusB: size.radius! } : {}) }];
+        return [
+          { ...j, ...(a ? { radiusA: next(j.radiusA) } : {}), ...(c ? { radiusB: next(j.radiusB) } : {}) },
+        ];
       });
       // A rope around the circle runs on the new radius (its length stays: the mechanism
       // reassembles, or says it cannot).

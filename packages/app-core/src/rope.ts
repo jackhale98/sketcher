@@ -280,19 +280,12 @@ export function guideAlongRopeCommand(doc: ProjectDocument, jointId: string, bod
   if (!pull) throw new JointError('The rope does not pull that part one way (its runs cancel out).');
   const j = doc.model.joints.find((x) => x.id === jointId) as RopeJoint;
   const reach = Math.max(...j.stops.map((s) => s.radius), 0.005) * 4;
-  const g = bodyById(doc, doc.model.groundBodyId)!;
-  const toGround = (p: Point) => {
-    const c = Math.cos(g.pose.theta);
-    const sn = Math.sin(g.pose.theta);
-    const dx = p.x - g.pose.x;
-    const dy = p.y - g.pose.y;
-    return { x: c * dx + sn * dy, y: -sn * dx + c * dy };
-  };
+  // Loose geometry is in the world frame, wherever the ground's own origin is.
   const line: Primitive = {
     kind: 'segment',
     id: ulid(),
-    start: toGround({ x: pull.at.x - pull.dir.x * reach, y: pull.at.y - pull.dir.y * reach }),
-    end: toGround({ x: pull.at.x + pull.dir.x * reach, y: pull.at.y + pull.dir.y * reach }),
+    start: { x: pull.at.x - pull.dir.x * reach, y: pull.at.y - pull.dir.y * reach },
+    end: { x: pull.at.x + pull.dir.x * reach, y: pull.at.y + pull.dir.y * reach },
   };
   const add: Command = { type: 'add', primitives: [line] };
   const slider = sliderJointCommand(applyCommand(doc, add).doc, { slider: bodyId, guideId: line.id });

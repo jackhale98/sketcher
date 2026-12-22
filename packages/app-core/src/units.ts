@@ -60,6 +60,23 @@ export function formatAngle(radians: number, u: UnitSettings, opts: FormatOption
   return `${opts.approximate ? '~' : ''}${body}${suffix}`;
 }
 
+const NUMBER = /^([+\-\u2212]?)(\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE]([+\-\u2212]?)(\d+))?$/;
+
+/**
+ * A number as typed in a field: "." or "," as the decimal mark, "-" or "−" as the minus sign, an
+ * optional exponent, spaces around it. Anything else is null, never a guess: "", "45deg",
+ * "1,234.5" (which of the two is the decimal mark?).
+ */
+export function parseNumber(text: string): number | null {
+  const m = NUMBER.exec(text.trim());
+  if (!m) return null;
+  const minus = (s: string | undefined) => (s === '-' || s === '\u2212' ? '-' : '');
+  const digits = m[2]!.replace(',', '.');
+  const v = Number(`${minus(m[1])}${digits}${m[4] ? `e${minus(m[3])}${m[4]}` : ''}`);
+  if (!Number.isFinite(v)) return null;
+  return v === 0 ? 0 : v;
+}
+
 /** Wrap an angle to (−π, π]. */
 export function wrapAngle(t: number): number {
   const w = Math.atan2(Math.sin(t), Math.cos(t));

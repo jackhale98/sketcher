@@ -5,6 +5,7 @@
   import type { Editor } from '../editor.svelte.ts';
   import { TRASH_DAYS, type DocSummary, type TrashSummary } from '../persist/db.ts';
   import Icon from './Icon.svelte';
+  import Notice from './Notice.svelte';
   import { listNative, nativeFiles, readNative, type NativeFile } from '../native-files.ts';
   import type { KeptCopy } from '../editor.svelte.ts';
 
@@ -140,13 +141,13 @@
   async function startNew() {
     const ratio = newScale === 'later' ? undefined : Number(newScale);
     const u = editor.doc.units;
-    await editor.newDocument(ratio === undefined ? { units: u } : { units: u, declaredRatio: ratio });
-    onclose();
+    if (await editor.newDocument(ratio === undefined ? { units: u } : { units: u, declaredRatio: ratio }))
+      onclose();
   }
 
   async function openDoc(id: string) {
-    if (id !== editor.doc.id) await editor.openDocument(id);
-    onclose();
+    if (id === editor.doc.id || (await editor.openDocument(id))) onclose();
+    else await refresh();
   }
 </script>
 
@@ -181,6 +182,9 @@
   </div>
 
   <div class="pad">
+    {#if open && editor.notice}
+      <div class="said"><Notice {editor} testid="sketches-notice" /></div>
+    {/if}
     <div class="tools">
       <label class="search">
         <Icon name="search" size={18} />
@@ -454,6 +458,13 @@
   .pad {
     padding: 0 16px 24px;
   }
+  /* Stays in sight: what it reports may have been done far down the list. */
+  .said {
+    position: sticky;
+    top: 62px;
+    z-index: 3;
+    margin-bottom: 8px;
+  }
   .tools {
     display: flex;
     flex-wrap: wrap;
@@ -461,6 +472,7 @@
   }
   .search {
     flex: 1 1 200px;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 8px;

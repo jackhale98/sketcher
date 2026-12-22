@@ -9,6 +9,7 @@ import { clearance, type ClearanceResult } from './clearance.ts';
 import { samePlane } from './layers.ts';
 import { bodyPointToWorld, type Point } from './coords.ts';
 import { primitiveKeyPoints } from './document.ts';
+import { freeName } from './names.ts';
 
 /** Default simplification tolerance for freehand strokes in clearance (m). */
 export const DEFAULT_STROKE_TOLERANCE = 1e-4;
@@ -217,5 +218,9 @@ export function defaultMeasurementName(doc: ProjectDocument, kind: Measurement['
     clearance: 'Clearance',
   }[kind];
   const n = doc.measurements.filter((m) => m.kind === kind).length + 1;
-  return `${label} ${n}`;
+  return freeName(
+    doc.measurements.map((m) => m.name),
+    n,
+    (k) => `${label} ${k}`,
+  );
 }

@@ -202,3 +202,24 @@ describe('calibrate tool', () => {
     });
   });
 });
+
+describe('arc tool with an angle step that does not divide a turn', () => {
+  it.each([11, 14, 7.2, 15])('a full turn in steps of %s° is at most a full turn', (deg) => {
+    for (const dir of [1, -1]) {
+      const ctx = fakeCtx(docWith(), { ...DEFAULT_SNAP, angleStep: (deg * Math.PI) / 180 });
+      const t = createTool('arc');
+      t.down(ctx, at(0, 0));
+      t.up(ctx, at(0.02, 0), 'up');
+      for (let a = 0; a <= 360; a += 10) {
+        const r = (dir * a * Math.PI) / 180;
+        t.hover(ctx, at(0.02 * Math.cos(r), 0.02 * Math.sin(r)));
+      }
+      nextPointer();
+      t.down(ctx, at(0.02, 0));
+      t.up(ctx, at(0.02, 0), 'up');
+      const arc = ctx.doc.sketch.primitives[0] as { sweepAngle: number };
+      expect(Math.abs(arc.sweepAngle)).toBeCloseTo(2 * Math.PI, 9);
+      expectValid(ctx.doc);
+    }
+  });
+});

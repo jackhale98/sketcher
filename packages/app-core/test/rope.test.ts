@@ -18,7 +18,9 @@ import {
   sideFromTap,
   startDrumSide,
 } from '../src/rope.ts';
-import { docWith, expectValid } from './helpers.ts';
+import { setOriginCommand } from '../src/sheet.ts';
+import { JointTool } from '../src/tools.ts';
+import { at, docWith, expectValid, fakeCtx, stroke } from './helpers.ts';
 
 /** A 2:1 tackle (mm → m): ceiling anchor (0,100), block pulley (10,40), ceiling pulley (30,100), hand (40,0). */
 function tackle(): { doc: ProjectDocument; block: string; hand: string; jointId: string; circle: string } {
@@ -164,5 +166,41 @@ describe('rope joints', () => {
     expect(
       shapes.filter((s) => s.kind === 'arc' && Math.abs(s.r - 0.01) < 1e-12).length,
     ).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('after Set origin', () => {
+  it('the guide along the rope runs through the pulley it guides', () => {
+    const t = tackle();
+    const doc = applyCommand(t.doc, setOriginCommand(t.doc, { x: -0.1, y: 0.03 })!).doc;
+    const line = (d: ProjectDocument) => {
+      const r = applyCommand(d, guideAlongRopeCommand(d, t.jointId, t.block).command).doc;
+      expectValid(r);
+      const p = r.sketch.primitives.at(-1)!;
+      if (p.kind !== 'segment') throw new Error();
+      return p;
+    };
+    const [a, b] = [line(doc), line(t.doc)];
+    for (const end of ['start', 'end'] as const) {
+      expect(a[end].x - 0.1).toBeCloseTo(b[end].x, 12);
+      expect(a[end].y + 0.03).toBeCloseTo(b[end].y, 12);
+    }
+  });
+
+  it('a pulley taken from ink on the ground is where the ink is', () => {
+    const ring = stroke(
+      Array.from({ length: 61 }, (_, i): [number, number] => [
+        0.05 + 0.02 * Math.cos((2 * Math.PI * i) / 60),
+        0.02 * Math.sin((2 * Math.PI * i) / 60),
+      ]),
+    );
+    let d = docWith([ring]);
+    d = applyCommand(d, setOriginCommand(d, { x: 0.01, y: 0.03 })!).doc;
+    const ctx = fakeCtx(d);
+    const tool = new JointTool('rope');
+    tool.up(ctx, at(0.06, -0.03), 'up');
+    const stop = tool.ropeStops[0]!;
+    expect(stop.centre.x).toBeCloseTo(0.04, 4);
+    expect(stop.centre.y).toBeCloseTo(-0.03, 4);
   });
 });

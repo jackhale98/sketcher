@@ -105,3 +105,21 @@ describe('solver tolerance mirror', () => {
     });
   });
 });
+
+describe('names that a spreadsheet would run as formulas', () => {
+  it('are written as text, in the column heads and in the comment lines; numbers stay numbers', () => {
+    const { d, study, r } = sweep();
+    const evil = '=HYPERLINK("http://x","y")';
+    const doc = {
+      ...d,
+      title: `Plan, ${evil}`,
+      measurements: d.measurements.map((m, i) => ({ ...m, name: ['+1', evil][i] ?? '@x' })),
+    };
+    const lines = studyCsv(doc, study, r, INFO).split('\r\n');
+    expect(lines).toContain(`# document: Plan,' ${evil}`);
+    const [heads, first] = parse(lines.filter((l) => !l.startsWith('#')).join('\r\n'));
+    for (const h of heads!) expect(h).not.toMatch(/^\s*[=+\-@]/);
+    expect(heads!.some((h) => h.startsWith("'=HYPERLINK"))).toBe(true);
+    for (const c of first!.filter((x) => x.startsWith('-'))) expect(Number(c)).toBeLessThan(0);
+  });
+});

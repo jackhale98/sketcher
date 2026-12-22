@@ -31,10 +31,14 @@ class PwaState {
   status = $state<string | null>(null);
   busy = $state(false);
 
+  /** What must be finished before the page reloads (the open sketch saved). */
+  beforeReload: (() => Promise<void>) | null = null;
+
   /** Activate the waiting service worker and reload; reload anyway if the browser does not. */
   async applyUpdate() {
     this.busy = true;
     this.status = 'Updating…';
+    await this.beforeReload?.();
     try {
       await this.updateSW?.(true);
     } catch {

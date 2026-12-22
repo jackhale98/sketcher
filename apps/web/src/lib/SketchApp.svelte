@@ -7,6 +7,7 @@
   import SweepDialog from './components/SweepDialog.svelte';
   import ToolOptions from './components/ToolOptions.svelte';
   import Icon from './components/Icon.svelte';
+  import Notice from './components/Notice.svelte';
   import Inspector from './components/Inspector.svelte';
   import RangeDial from './components/RangeDial.svelte';
   import ReadoutChip from './components/ReadoutChip.svelte';
@@ -21,6 +22,7 @@
   import { Editor } from './editor.svelte.ts';
   import { viewport } from './viewport.svelte.ts';
   import { applyEink, cleanScreen, einkDetected } from './eink.ts';
+  import { pwa } from './pwa.svelte.ts';
   import type { PathRef } from '@mechsketch/schema';
 
   const editor = new Editor();
@@ -110,16 +112,42 @@
     void editor.init();
     const onVis = () => {
       if (document.visibilityState === 'hidden') editor.interrupt();
+      else void editor.catchUp(); // another window may have saved this sketch meanwhile
     };
     const onHide = () => editor.interrupt();
+    // The last changes could not be saved: ask before the page (and they) go.
+    const onLeave = (e: BeforeUnloadEvent) => {
+      if (editor.saveStatus === 'error') e.preventDefault();
+    };
+    editor.covered = coveredBy;
+    pwa.beforeReload = async () => void (await editor.flush());
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('pagehide', onHide);
+    window.addEventListener('beforeunload', onLeave);
     return () => {
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('beforeunload', onLeave);
       void editor.flush();
     };
   });
+
+  /** How much of the canvas the open panels cover at each side now, so "Fit" uses what is left. */
+  function coveredBy() {
+    const c = document.querySelector('[data-testid="sketch-canvas"]')?.getBoundingClientRect();
+    const out = { left: 0, right: 0, top: 0, bottom: 0 };
+    if (!c) return out;
+    for (const el of document.querySelectorAll(
+      '[data-testid="study-panel"], [data-testid="inspector"], [data-testid="drawer"], [data-testid="range-dial"]',
+    )) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      if (r.width > c.width * 0.6) out.bottom = Math.max(out.bottom, c.bottom - r.top);
+      else if (r.left - c.left < c.right - r.right) out.left = Math.max(out.left, r.right - c.left);
+      else out.right = Math.max(out.right, c.right - r.left);
+    }
+    return out;
+  }
 
   function typing(t: EventTarget | null): boolean {
     const el = t as HTMLElement | null;
@@ -138,7 +166,7 @@
       void editor.addImages(files);
     }
   }
-  /** A picture file dropped on the app adds it as an image. */
+  /** A file dropped on the app: a picture is added, a project file opens. */
   function onDragOver(e: DragEvent) {
     if ([...(e.dataTransfer?.items ?? [])].some((i) => i.kind === 'file')) e.preventDefault();
   }
@@ -146,10 +174,18 @@
     const files = [...(e.dataTransfer?.files ?? [])];
     if (!files.length) return;
     e.preventDefault();
-    void editor.addImages(files);
+    void editor.addDropped(files);
+  }
+
+  /** The last thing used was a pointer: a button it left focused is not one to press with Space. */
+  let byPointer = false;
+  /** A button reached with the keyboard: Space presses it, as everywhere (WCAG 2.1.1). */
+  function onControl(t: EventTarget | null): boolean {
+    return !byPointer && t instanceof Element && t.matches('button, a[href], summary, [role="slider"]');
   }
 
   function onKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Tab') byPointer = false;
     if (typing(e.target) || document.querySelector('dialog[open]')) return;
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
@@ -170,9 +206,12 @@
     } else if (mod) {
       return;
     } else if (e.key === ' ') {
+      if (onControl(e.target)) return;
       editor.router.spaceHeld = true;
       e.preventDefault();
     } else if (e.key === 'Escape') {
+      // Leaving a pick can bring its dialog back, which this same key press must not close.
+      if (editor.toolName === 'pick') e.preventDefault();
       editor.escape();
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       editor.deleteSelection();
@@ -228,6 +267,7 @@
 </script>
 
 <svelte:window
+  onpointerdowncapture={() => (byPointer = true)}
   onkeydown={onKeyDown}
   onkeyup={onKeyUp}
   onblur={() => (editor.router.spaceHeld = false)}
@@ -332,14 +372,7 @@
         <div class="step-warning" role="status" data-testid="canvas-step-warning">⚠ {stepWarning}</div>
       {/if}
       <ContextMenu {editor} onsweep={openSweep} />
-      {#if editor.notice}
-        <div class="notice" role="alert">
-          <span>{editor.notice}</span>
-          <button onclick={() => (editor.notice = null)} aria-label="Dismiss">
-            <Icon name="close" size={16} />
-          </button>
-        </div>
-      {/if}
+      {#if editor.notice && !sketchesOpen && !settingsOpen}<div class="notice"><Notice {editor} /></div>{/if}
     </main>
   </div>
 
@@ -596,31 +629,9 @@
     left: 50%;
     transform: translateX(-50%);
     width: min(520px, calc(100% - 16px));
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 8px 4px 8px 14px;
-    background: var(--sheet);
-    border: 1px solid var(--rule);
-    border-left: 4px solid var(--warn);
     border-radius: var(--radius);
     box-shadow: var(--shadow-2);
-    font-size: var(--text-sm);
     z-index: 6;
-  }
-  .notice span {
-    flex: 1;
-    padding-top: 4px;
-  }
-  .notice button {
-    min-width: 36px;
-    min-height: 36px;
-    padding: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: transparent;
-    border-color: transparent;
   }
   .step-warning {
     position: absolute;

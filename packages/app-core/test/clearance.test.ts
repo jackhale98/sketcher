@@ -105,3 +105,37 @@ describe('clearance between parts (analytic)', () => {
     expect(Math.abs(r.distance - 0.0099)).toBeLessThanOrEqual(2e-4);
   });
 });
+
+describe('clearance between parts far apart for their detail', () => {
+  it.each([
+    [0.4, 0.02, 0.1, 0.15],
+    [0.3, 0.01, 0.1, 0.12],
+    [1, 0.03, 0.3, 0.4],
+    [1, 0.001, 2, 0.4],
+  ])('bar %s m, wheel r %s m: the true gap %s m, whichever comes first', (L, r, gap, y) => {
+    const { d, A, B } = twoParts([seg(0, -L / 2, 0, L / 2)], [circle(gap + r, y, r)]);
+    const ab = clearance(d, A, B, 1e-4)!;
+    const ba = clearance(d, B, A, 1e-4)!;
+    expect(Math.abs(ab.distance - gap)).toBeLessThanOrEqual(CURVE_TOLERANCE);
+    expect(ba.distance).toBeCloseTo(ab.distance, 12);
+  });
+
+  it('minDistance agrees with brute force for all mixes of size and distance', () => {
+    let seed = 11;
+    const R = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let k = 0; k < 120; k++) {
+      const cloud = (n: number, x: number, y: number, spread: number, size: number) =>
+        Array.from({ length: n }, () => {
+          const [ax, ay] = [x + R() * spread, y + R() * spread];
+          return { ax, ay, bx: ax + (R() - 0.5) * size, by: ay + (R() - 0.5) * size };
+        });
+      const far = 10 ** (R() * 4 - 2);
+      const A = cloud(1 + Math.floor(R() * 12), 0, 0, R(), 10 ** (R() * 4 - 3));
+      const B = cloud(1 + Math.floor(R() * 40), far, far * (R() - 0.5), R(), 10 ** (R() * 4 - 3));
+      let best = Infinity;
+      for (const p of A) for (const q of B) best = Math.min(best, segSeg(p, q).d);
+      expect(minDistance(A, B)!.d).toBeCloseTo(best, 12);
+      expect(minDistance(B, A)!.d).toBeCloseTo(best, 12);
+    }
+  });
+});

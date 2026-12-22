@@ -3,6 +3,7 @@
  * into a w×h box, as SVG path data (y up in the world, down on the page). DOM-free.
  */
 import type { ProjectDocument } from '@mechsketch/schema';
+import type { Point } from './coords.ts';
 import { drawingShapes, shapesBox, type Shape } from './export-drawing.ts';
 
 export interface Thumbnail {
@@ -28,19 +29,21 @@ export function sketchThumbnail(doc: ProjectDocument, w = 160, h = 104, pad = 10
   const Y = (y: number) => f(oy - y * k);
   const lines: string[] = [];
   const ink: string[] = [];
+  const circle = (c: Point, radius: number) => {
+    const r = f(radius * k);
+    lines.push(
+      `M${X(c.x - radius)} ${Y(c.y)}a${r} ${r} 0 1 0 ${f(2 * radius * k)} 0a${r} ${r} 0 1 0 ${f(-2 * radius * k)} 0`,
+    );
+  };
   for (const s of shapes) {
     switch (s.kind) {
       case 'line':
         if (s.points.length < 2) break;
         lines.push(`M${s.points.map((p) => `${X(p.x)} ${Y(p.y)}`).join('L')}${s.closed ? 'Z' : ''}`);
         break;
-      case 'circle': {
-        const r = f(s.r * k);
-        lines.push(
-          `M${X(s.center.x - s.r)} ${Y(s.center.y)}a${r} ${r} 0 1 0 ${f(2 * s.r * k)} 0a${r} ${r} 0 1 0 ${f(-2 * s.r * k)} 0`,
-        );
+      case 'circle':
+        circle(s.center, s.r);
         break;
-      }
       case 'arc': {
         const a0 = s.start;
         const a1 = s.start + s.sweep;
@@ -48,9 +51,11 @@ export function sketchThumbnail(doc: ProjectDocument, w = 160, h = 104, pad = 10
         const large = Math.abs(s.sweep) > Math.PI ? 1 : 0;
         // World CCW is clockwise on the flipped page: sweep flag 0.
         const sweep = s.sweep > 0 ? 0 : 1;
-        lines.push(
-          `M${X(s.center.x + s.r * Math.cos(a0))} ${Y(s.center.y + s.r * Math.sin(a0))}A${r} ${r} 0 ${large} ${sweep} ${X(s.center.x + s.r * Math.cos(a1))} ${Y(s.center.y + s.r * Math.sin(a1))}`,
-        );
+        const from = `${X(s.center.x + s.r * Math.cos(a0))} ${Y(s.center.y + s.r * Math.sin(a0))}`;
+        const to = `${X(s.center.x + s.r * Math.cos(a1))} ${Y(s.center.y + s.r * Math.sin(a1))}`;
+        // An arc that ends where it starts is not drawn at all: a (nearly) full turn is a circle.
+        if (large && from === to) circle(s.center, s.r);
+        else lines.push(`M${from}A${r} ${r} 0 ${large} ${sweep} ${to}`);
         break;
       }
       case 'pin': {

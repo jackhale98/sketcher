@@ -1,4 +1,9 @@
-import type { BrowserContext, Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Page } from '@playwright/test';
 
 export type Kind = 'pen' | 'touch' | 'mouse';
 
@@ -214,20 +219,42 @@ export async function primeOffline(page: Page): Promise<void> {
 }
 
 /**
- * Cut the network. Chromium and Firefox use the browser's offline switch. WebKit's switch crashes
- * Playwright's WebKit on reload with a service worker ("internal error"), so there every request
- * that reaches the network is refused instead: only what the service worker serves gets through.
+ * The built app on a server of the test's own. Stopping it is being offline as every browser
+ * sees it: nothing answers, so only what the service worker kept can load. (WebKit under
+ * Playwright can do neither of the usual ways: its offline switch crashes the reload, and a
+ * reload with requests refused by routing is blocked before the service worker is asked.)
  */
-export async function goOffline(context: BrowserContext): Promise<void> {
-  if (context.browser()?.browserType().name() === 'webkit') {
-    await context.route('**/*', (route) => route.abort('internetdisconnected'));
-  } else {
-    await context.setOffline(true);
-  }
-}
-
-/** Undo goOffline. */
-export async function goOnline(context: BrowserContext): Promise<void> {
-  await context.unrouteAll();
-  await context.setOffline(false);
+export async function serveApp(): Promise<{ url: string; stop: () => Promise<void> }> {
+  const dist = fileURLToPath(new URL('../dist/', import.meta.url));
+  const types: Record<string, string> = {
+    '.html': 'text/html',
+    '.js': 'text/javascript',
+    '.css': 'text/css',
+    '.json': 'application/json',
+    '.webmanifest': 'application/manifest+json',
+    '.wasm': 'application/wasm',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+  };
+  const server = createServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname);
+    const file = normalize(join(dist, path.endsWith('/') ? `${path}index.html` : path));
+    readFile(file)
+      .then((body) => {
+        if (!file.startsWith(dist)) throw new Error('outside the app');
+        res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
+        res.end(body);
+      })
+      .catch(() => res.writeHead(404).end());
+  });
+  await new Promise<void>((done) => server.listen(0, 'localhost', done));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://localhost:${port}/`,
+    stop: () =>
+      new Promise((done) => {
+        server.close(() => done());
+        server.closeAllConnections();
+      }),
+  };
 }

@@ -91,8 +91,8 @@
     {:else if editor.panel === 'studies'}
       {#if d.studies.length === 0}
         <p class="empty">
-          No sweeps or motions yet. Select a part and choose Sweep… to slide it, rotate it or move it along a
-          drawn path; or Drive one of its joints to run the mechanism.
+          No sweeps or motions yet. Select a part and choose Make it move… to slide it, rotate it or move it
+          along a drawn path; or Drive one of its joints to run the mechanism.
         </p>
       {:else}
         <ul>
@@ -179,13 +179,18 @@
   }
   .tabs {
     flex: 1;
+    min-width: 0;
     display: flex;
     gap: 2px;
+    /* The narrowest screens scroll the tabs; the close button always fits. */
+    overflow-x: auto;
+    scrollbar-width: none;
   }
   .tabs button {
+    flex: 1 0 auto;
     min-height: 36px;
     min-width: 0;
-    padding: 0 8px;
+    padding: 0 6px;
     border-color: transparent;
     background: transparent;
     font-size: var(--text-sm);
@@ -195,6 +200,7 @@
     color: var(--paper);
   }
   .icon {
+    flex: none;
     min-width: 36px;
     min-height: 36px;
     padding: 0;

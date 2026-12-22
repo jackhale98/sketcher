@@ -11,6 +11,7 @@ import { bodyById, partPivot, withPoses, worldToLocal } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { bodyPointToWorld, type Point } from './coords.ts';
 import { ulid } from './ids.ts';
+import { clampName, NAME_MAX, studyName } from './names.ts';
 import { buildSolverModel, jointCoordinate, posesFromQ, studyInputs } from './mechanism.ts';
 import { evaluateMeasurement, type Evaluated } from './measure.ts';
 import { formatLength } from './units.ts';
@@ -60,6 +61,8 @@ export function createSweepCommand(
   if (!Number.isFinite(spec.from) || !Number.isFinite(spec.to) || spec.from === spec.to) {
     throw new StudyError('The sweep needs a range with two different ends.');
   }
+  if (spec.kind === 'slide' && !Number.isFinite(spec.axisAngle ?? 0))
+    throw new StudyError('The direction of the slide must be a number.');
   if (spec.kind === 'path') return createPathSweep(doc, spec, body.id);
   const anchor = spec.kind === 'rotate' ? (spec.centre ?? partPivot(doc, body.id)) : partPivot(doc, body.id);
   const gp = { id: ulid(), name: 'Sweep anchor', ...worldToLocal(ground.pose, anchor) };
@@ -101,7 +104,11 @@ export function createSweepCommand(
   const n = doc.studies.filter((s) => s.kind === 'sweep').length + 1;
   const study: Study = {
     id: studyId,
-    name: spec.name ?? `${body.name} ${spec.kind === 'slide' ? 'slide' : 'rotation'} ${n}`,
+    name:
+      spec.name ??
+      studyName(doc, n, (k) =>
+        clampName(body.name, NAME_MAX, ` ${spec.kind === 'slide' ? 'slide' : 'rotation'} ${k}`),
+      ),
     kind: 'sweep',
     driverIds: [driver.id],
     range: [0, 1],
@@ -189,7 +196,7 @@ function createPathSweep(
   const n = doc.studies.filter((x) => x.kind === 'sweep').length + 1;
   const study: Study = {
     id: studyId,
-    name: spec.name ?? `${body.name} along path ${n}`,
+    name: spec.name ?? studyName(doc, n, (k) => clampName(body.name, NAME_MAX, ` along path ${k}`)),
     kind: 'sweep',
     driverIds: [driver.id],
     range: [0, 1],

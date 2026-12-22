@@ -11,6 +11,7 @@
   } from '@mechsketch/app-core';
   import SideView from './SideView.svelte';
   import type { Editor } from '../editor.svelte.ts';
+  import { applyTyped } from '../typed-number.ts';
   import Icon from './Icon.svelte';
 
   /**
@@ -36,10 +37,14 @@
       .filter(Boolean)
       .join(' · ');
   }
-  function setThickness(id: string, text: string) {
-    const v = Number(text.replace(',', '.'));
-    if (Number.isFinite(v) && v > 0)
-      editor.updateLayer(id, { thickness: unitToMetres(v, u.length) }, 'Layer thickness');
+  function setThickness(id: string, input: HTMLInputElement, was: string) {
+    applyTyped(
+      (m) => (editor.notice = m),
+      input,
+      was,
+      (v) => editor.updateLayer(id, { thickness: unitToMetres(v, u.length) }, 'Layer thickness'),
+      (v) => (v > 0 ? null : 'A thickness must be more than 0.'),
+    );
   }
 
   /** How much is on a layer, for the row's summary. */
@@ -192,7 +197,7 @@
                   inputmode="decimal"
                   value={len(l.thickness ?? DEFAULT_THICKNESS)}
                   onkeydown={(e) => e.stopPropagation()}
-                  onchange={(e) => setThickness(l.id, (e.currentTarget as HTMLInputElement).value)}
+                  onchange={(e) => setThickness(l.id, e.currentTarget, len(l.thickness ?? DEFAULT_THICKNESS))}
                   data-testid="layer-thickness"
                 />{/key}
               <span>{u.length}</span>

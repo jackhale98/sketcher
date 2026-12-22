@@ -106,4 +106,22 @@ describe('createSolverClient', () => {
     client.dispose();
     await expect(p).rejects.toThrow('disposed');
   });
+
+  it('rejects a call that could not be sent, and carries on', async () => {
+    const { port, requests, reply } = fakePort();
+    const send = port.postMessage;
+    const client = createSolverClient(port);
+    port.postMessage = () => {
+      throw new Error('could not be cloned');
+    };
+    const p = client.solvePose(1 as never, new Float64Array([1]));
+    await expect(p).rejects.toThrow('not sent: could not be cloned');
+    port.postMessage = send;
+    // The channel is free again.
+    const p2 = client.solvePose(1 as never, new Float64Array([2]));
+    await Promise.resolve();
+    expect(requests).toHaveLength(1);
+    reply(requests[0]!.id, { q: new Float64Array(), status: {}, solveMs: 0 });
+    await expect(p2).resolves.toBeDefined();
+  });
 });

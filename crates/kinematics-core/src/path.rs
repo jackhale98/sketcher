@@ -438,16 +438,15 @@ impl Path {
                 }
                 PathSeg::Cubic { .. } => {
                     // Best of 32 samples, then Newton on f(t) = (c(t) − p)·c'(t).
-                    let mut t = (0..=32)
+                    let dist = |t: f64| {
+                        let c = seg_eval(seg, l, t).0;
+                        (c[0] - p[0]).hypot(c[1] - p[1])
+                    };
+                    let best_sample = (0..=32)
                         .map(|k| l * k as f64 / 32.0)
-                        .min_by(|x, y| {
-                            let dx = seg_eval(seg, l, *x).0;
-                            let dy = seg_eval(seg, l, *y).0;
-                            let fx = (dx[0] - p[0]).hypot(dx[1] - p[1]);
-                            let fy = (dy[0] - p[0]).hypot(dy[1] - p[1]);
-                            fx.total_cmp(&fy)
-                        })
+                        .min_by(|x, y| dist(*x).total_cmp(&dist(*y)))
                         .unwrap_or(0.0);
+                    let mut t = best_sample;
                     for _ in 0..8 {
                         let (c, d1, d2, _) = seg_eval(seg, l, t);
                         let r = [c[0] - p[0], c[1] - p[1]];
@@ -457,6 +456,11 @@ impl Path {
                             break;
                         }
                         t = (t - f / df).clamp(0.0, l);
+                    }
+                    // Beyond the centre of curvature Newton can run to a farther stationary
+                    // point (or a local maximum): keep the sample then.
+                    if dist(t) > dist(best_sample) * (1.0 + 1e-12) {
+                        t = best_sample;
                     }
                     consider(s0 + t);
                 }

@@ -29,4 +29,4 @@ Versions follow Semantic Versioning: a schema version bump (ADR-007) or anything
 
 ## Supported browsers
 
-Checked on every CI run: Chrome and Chromium-based browsers (Edge, Android, the Supernote app's WebView) at phone, tablet and desktop sizes, everything; WebKit (Safari on iPhone, iPad and Mac) and Firefox, the tests tagged `@browsers`: offline start, recovery of a damaged sketch, a sketch from a newer version, and project files. Run those locally with `PW_BROWSERS=1 pnpm --filter @mechsketch/web exec playwright test --project=webkit --project=firefox` after `playwright install webkit firefox`.
+Checked on every CI run: Chrome and Chromium-based browsers (Edge, Android, the Supernote app's WebView) at phone, tablet and desktop sizes, everything; WebKit (Safari on iPhone, iPad and Mac) and Firefox, the tests tagged `@browsers`: offline start, a stroke drawn just before the page is left, recovery of a damaged sketch, a sketch from a newer version, and project files. Run those locally with `PW_BROWSERS=1 pnpm --filter @mechsketch/web exec playwright test --project=webkit --project=firefox` after `playwright install webkit firefox`.

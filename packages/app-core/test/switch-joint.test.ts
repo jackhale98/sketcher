@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Primitive } from '@mechsketch/schema';
-import { makePartCommand } from '../src/bodies.ts';
+import { deletionClosure, makePartCommand } from '../src/bodies.ts';
 import { applyCommand, type Command } from '../src/commands.ts';
 import { ulid } from '../src/ids.ts';
+import { createDriveCommand } from '../src/mechanism.ts';
 import { beltJointCommand, jointSwitches, pinJointCommand, switchJointCommand } from '../src/joints.ts';
 import { docWith, expectValid } from './helpers.ts';
 
@@ -49,5 +50,25 @@ describe('switch a joint’s kind in place', () => {
     const c = doc.model.joints.find((x) => x.id === j.id)!;
     expect(c.kind === 'belt' && c.crossed).toBe(true);
     expect(jointSwitches(c)).toEqual(['belt']);
+  });
+});
+
+describe('welding a driven pin', () => {
+  it('is refused with the reason; once the drive is gone it works', () => {
+    const bar: Primitive = { kind: 'segment', id: ulid(), start: { x: 0, y: 0 }, end: { x: 0.03, y: 0 } };
+    let doc = docWith([], [bar]);
+    const run = (c: Command) => (doc = applyCommand(doc, c).doc);
+    const P = makePartCommand(doc, [bar.id])!;
+    run(P.command);
+    const g = doc.model.groundBodyId;
+    const pin = pinJointCommand(doc, { kind: 'revolute', a: g, b: P.bodyId, at: { x: 0, y: 0 } });
+    run(pin.command);
+    const drive = createDriveCommand(doc, { jointId: pin.jointId });
+    if (typeof drive === 'string') throw new Error(drive);
+    run(drive.command);
+    expect(() => switchJointCommand(doc, pin.jointId, 'weld')).toThrow(/driven/);
+    run({ type: 'remove', ids: [...deletionClosure(doc, [doc.model.drivers[0]!.id])] });
+    run(switchJointCommand(doc, pin.jointId, 'weld'));
+    expectValid(doc);
   });
 });

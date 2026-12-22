@@ -158,4 +158,52 @@ describe('mechanism session', () => {
     expect(commits).toHaveLength(0);
     expect(s.poses).toBeNull();
   });
+
+  it('a solver that fails under a drag lets go of it and says why; the next drag works', async () => {
+    const fb = fourBar();
+    let broken = false;
+    const failing: SolverApi = {
+      ...solver,
+      dragSolve: (...a) =>
+        broken ? Promise.reject(new Error('the solver stopped')) : solver.dragSolve(...a),
+    };
+    const commits: string[] = [];
+    const said: string[] = [];
+    const s = new MechanismSession(
+      () => failing,
+      (_cmd, label) => commits.push(label),
+      (why) => said.push(why),
+    );
+    await s.refresh(fb.d);
+    broken = true;
+    s.begin(fb.d, fb.coupler, { x: 0.04, y: 0.032 });
+    s.move({ x: 0.03, y: 0.045 });
+    await until(() => said.length > 0);
+    expect(said).toEqual(['the solver stopped']);
+    expect(s.dragging).toBe(false);
+    s.end(() => fb.d, true); // the release after it commits nothing
+    broken = false;
+    s.begin(fb.d, fb.coupler, { x: 0.04, y: 0.032 });
+    s.move({ x: 0.03, y: 0.045 });
+    await until(() => s.poses !== null);
+    s.end(() => fb.d, true);
+    await until(() => commits.length > 0);
+    expect(commits).toEqual(['Move mechanism']);
+  });
+
+  it('a drag begun while the last one is landing is not dropped with it', async () => {
+    const fb = fourBar();
+    const { s, commits } = session(fb);
+    await s.refresh(fb.d);
+    s.begin(fb.d, fb.coupler, { x: 0.04, y: 0.032 });
+    s.move({ x: 0.03, y: 0.045 });
+    await until(() => s.poses !== null);
+    s.end(() => fb.d, true);
+    s.begin(fb.d, fb.rocker, { x: 0.07, y: 0.02 });
+    await until(() => commits.length > 0);
+    expect(commits).toHaveLength(1);
+    expect(s.dragging).toBe(true);
+    s.end(() => fb.d, false);
+    expect(s.dragging).toBe(false);
+  });
 });

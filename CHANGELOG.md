@@ -27,6 +27,15 @@ The first release: sketch → measure → move → mechanism, in the browser and
 - Phone, tablet and desktop layouts; keyboard paths and screen-reader names; checked against WCAG 2.2 AA.
 - Supernote app (Android wrapper): the firmware pen, palm rejection, E Ink mode (black on white, motion in steps, a clean-screen flash), and project files in EXPORT/Sketcher for Supernote Cloud.
 
+### Fixed after an audit
+
+- **Keeping work:** a stroke drawn just before the page closes is kept; drawing without a pause is still saved every few seconds, and a failed save is tried again; one sketch open in two windows no longer overwrites itself; a sketch is not left while it cannot be saved.
+- **Sketches always open again:** an edit the format cannot hold is refused with the reason, deletes leave nothing pointing at what is gone, and sketches saved in that state by an earlier build are repaired on opening, saying what was changed. Ink is never touched.
+- **Motion:** no stop reported where the motion carries on; ropes with overlapping or barely touched pulleys; a stopped solver is started again and says so; drags end cleanly when a solve fails.
+- **Drawing:** nothing vanishes when zoomed far out; clearance reads the same in either order; Set scale keeps pins and joined paths together when a length was typed; Set origin takes notes and guides along; a gear's radius follows its circle.
+- **Interface:** number fields take a decimal comma and put back what is not a number; messages show where you are looking; Space presses a button reached with the keyboard; Fit uses the space beside open panels; panels fit narrow phones.
+- **Exports:** notes are not cut off, PDF text keeps its dashes, quotes and accents, and names in tables cannot run as spreadsheet formulas.
+
 ### Under the hood
 
 - A Rust planar kinematics solver compiled to WASM, running in a worker; fixtures checked against closed forms and finite differences.

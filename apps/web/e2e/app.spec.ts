@@ -1,4 +1,4 @@
-import { primeOffline, goOffline, goOnline } from './helpers';
+import { primeOffline, serveApp } from './helpers';
 import { expect, test } from '@playwright/test';
 
 test.describe('solver check (M0)', () => {
@@ -55,16 +55,16 @@ test.describe('solver check (M0)', () => {
     }
   });
 
-  test('works offline after the first visit', { tag: '@browsers' }, async ({ page, context }) => {
-    await page.goto('/#solver-check');
+  test('works offline after the first visit', { tag: '@browsers' }, async ({ page }) => {
+    const site = await serveApp();
+    await page.goto(`${site.url}#solver-check`);
     await expect(page.getByTestId('solver-state')).toHaveText('Converged', { timeout: 15_000 });
     // The service worker in control first (one online reload), then offline.
     await primeOffline(page);
-    await goOffline(context);
+    await site.stop();
     await page.reload();
     await expect(page.getByTestId('solver-state')).toHaveText('Converged', { timeout: 15_000 });
     await expect(page.getByTestId('fixture-check')).toContainText('matches closed form');
-    await goOnline(context);
   });
 });
 

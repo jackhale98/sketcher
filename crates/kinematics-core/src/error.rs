@@ -10,6 +10,10 @@ pub enum SolverError {
         expected: usize,
         got: usize,
     },
+    /// NaN or infinity where the result has no status to report it in.
+    NonFinite {
+        what: &'static str,
+    },
 }
 
 impl fmt::Display for SolverError {
@@ -18,6 +22,9 @@ impl fmt::Display for SolverError {
             SolverError::InvalidModel(m) => write!(f, "invalid model: {m}"),
             SolverError::WrongLength { what, expected, got } => {
                 write!(f, "{what} has length {got}, expected {expected}")
+            }
+            SolverError::NonFinite { what } => {
+                write!(f, "the {what} contains a non-finite value (NaN or infinity)")
             }
         }
     }

@@ -2,6 +2,7 @@
 export * from './coords.ts';
 export * from './units.ts';
 export * from './ids.ts';
+export * from './names.ts';
 export * from './geometry.ts';
 export * from './document.ts';
 export * from './commands.ts';
@@ -30,6 +31,7 @@ export * from './export-csv.ts';
 export * from './export-drawing.ts';
 export * from './export-svg.ts';
 export * from './export-pdf.ts';
+export * from './helvetica.ts';
 export * from './project-file.ts';
 export * from './solver/tolerances.ts';
 export * from './underlay.ts';

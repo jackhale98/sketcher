@@ -71,3 +71,53 @@ fn shape_invalid_examples_are_rejected() {
         );
     }
 }
+
+/// Every object of a document refuses a field no type knows: none is dropped quietly.
+#[test]
+fn an_unknown_field_is_rejected_in_every_object() {
+    fn objects(v: &Value, at: String, out: &mut Vec<String>) {
+        match v {
+            Value::Object(o) => {
+                out.push(at.clone());
+                for (k, v) in o {
+                    objects(v, format!("{at}/{k}"), out);
+                }
+            }
+            Value::Array(a) => {
+                for (i, v) in a.iter().enumerate() {
+                    objects(v, format!("{at}/{i}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    for (name, text) in examples("valid") {
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        let mut paths = Vec::new();
+        objects(&doc, String::new(), &mut paths);
+        for path in paths {
+            let mut bad = doc.clone();
+            bad.pointer_mut(&path).unwrap()["bogus"] = serde_json::json!(1);
+            assert!(
+                ProjectDocument::from_json(&bad.to_string()).is_err(),
+                "{name}: unknown field at {path} was accepted"
+            );
+        }
+    }
+    // Where serde itself lets it through, the message says where it is.
+    let (_, text) = &examples("valid")[0];
+    let mut doc: Value = serde_json::from_str(text).unwrap();
+    let mut joint = None;
+    for (_, text) in examples("valid") {
+        let v: Value = serde_json::from_str(&text).unwrap();
+        joint = joint.or_else(|| {
+            let mut all = v["model"]["joints"].as_array()?.iter();
+            all.find(|j| j["kind"] == "revolute").cloned()
+        });
+    }
+    let mut joint = joint.expect("an example with a revolute joint");
+    joint["bogus"] = serde_json::json!(1);
+    doc["model"]["joints"] = serde_json::json!([joint]);
+    let err = ProjectDocument::from_json(&doc.to_string()).unwrap_err().to_string();
+    assert!(err.contains("model.joints[0].bogus"), "{err}");
+}

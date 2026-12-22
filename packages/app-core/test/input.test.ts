@@ -193,3 +193,34 @@ describe('InputRouter', () => {
     expect(log).toEqual(['down:pen', 'move:3']);
   });
 });
+
+describe('palm rejection after a pen stroke the system cancelled', () => {
+  const stroke = (r: InputRouter, ms: number) => {
+    r.down(ev(1, 'pen', 0, 0, 0));
+    for (let t = 10; t <= ms; t += 10) r.move(ev(1, 'pen', t / 10, 0, t));
+  };
+
+  it('ignores the hand just after it, however long the stroke was', () => {
+    const { r, log } = setup();
+    r.fingerMode = 'always';
+    stroke(r, 2000);
+    r.cancel({ id: 1 });
+    log.length = 0;
+    r.down(ev(2, 'touch', 5, 5, 2010));
+    r.up(ev(2, 'touch', 5, 5, 2050));
+    expect(log).toEqual([]);
+    // Later the finger draws again.
+    r.down(ev(3, 'touch', 5, 5, 2700));
+    expect(log).toEqual(['down:touch']);
+  });
+
+  it('counts from the cancel when the pen was held still before it', () => {
+    const { r, log } = setup();
+    r.fingerMode = 'always';
+    stroke(r, 100);
+    r.cancel({ id: 1, t: 3000 });
+    log.length = 0;
+    r.down(ev(2, 'touch', 5, 5, 3010));
+    expect(log).toEqual([]);
+  });
+});

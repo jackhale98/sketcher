@@ -50,7 +50,13 @@ export function createSolverClient(port: PortLike): SolverApi {
     const id = nextId++;
     return new Promise<T>((resolve, reject) => {
       waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });
-      port.postMessage({ ...req, id }, transfer);
+      try {
+        port.postMessage({ ...req, id }, transfer);
+      } catch (e) {
+        // Never sent (e.g. something that cannot be cloned): no answer will come.
+        waiting.delete(id);
+        reject(new SolverWorkerError(`request not sent: ${e instanceof Error ? e.message : String(e)}`));
+      }
     });
   }
 

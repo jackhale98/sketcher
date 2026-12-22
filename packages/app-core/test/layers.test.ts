@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { makePartCommand } from '../src/bodies.ts';
+import { addToPartCommand, makePartCommand } from '../src/bodies.ts';
 import { applyCommand, type Command } from '../src/commands.ts';
 import {
   addLayerCommand,
+  bodyLayer,
   deleteLayerCommand,
   layerOf,
   mechanismView,
@@ -233,5 +234,50 @@ describe('planes: layers with depth', () => {
     // A, B and D have axles; C turns with B (welded), so it gets none.
     expect(axles.map((j) => ids.indexOf(j.bodyB)).sort()).toEqual([0, 1, 3]);
     expect(planeConflicts(d)).toEqual([]);
+  });
+});
+
+describe('a part is on one layer', () => {
+  /** A gear drawn with the Circle tool on Layer 1 and loose ink on Layer 2. */
+  const setup = () => {
+    const gear = circle(0, 0, 0.02);
+    const ink = stroke([
+      [0, 0],
+      [0.01, 0],
+    ]);
+    let d = docWith([ink], [gear]);
+    const L = addLayerCommand(d);
+    d = applyCommand(d, L.command).doc;
+    d = applyCommand(d, moveToLayerCommand(d, [ink.id], L.id)!).doc;
+    return { d, gear, ink, one: d.layers![0]!.id, two: L.id };
+  };
+
+  it('ink added from another layer comes to the part’s layer, not the part to its', () => {
+    const s = setup();
+    const P = makePartCommand(s.d, [s.gear.id])!;
+    const d = applyCommand(s.d, P.command).doc;
+    expect(bodyLayer(d, P.bodyId)!.id).toBe(s.one);
+    const r = applyCommand(d, addToPartCommand(d, P.bodyId, [s.ink.id])!);
+    expectValid(r.doc);
+    expect(bodyLayer(r.doc, P.bodyId)!.id).toBe(s.one);
+    expect(r.doc.sketch.strokes[0]).toMatchObject({ layerId: s.one, ownerBodyId: P.bodyId });
+    expect(applyCommand(r.doc, r.inverse).doc.sketch).toEqual(d.sketch);
+  });
+
+  it('making a part of items on two layers puts them on one', () => {
+    const s = setup();
+    const P = makePartCommand(s.d, [s.gear.id, s.ink.id])!;
+    const d = applyCommand(s.d, P.command).doc;
+    const on = [...d.sketch.strokes, ...d.sketch.primitives].map((x) => x.layerId);
+    expect(new Set(on)).toEqual(new Set([bodyLayer(d, P.bodyId)!.id]));
+  });
+
+  it('without layers nothing is given one', () => {
+    const [a, b] = [circle(0, 0, 0.02), circle(0.1, 0, 0.02)];
+    let d = docWith([], [a, b]);
+    const P = makePartCommand(d, [a.id])!;
+    d = applyCommand(d, P.command).doc;
+    d = applyCommand(d, addToPartCommand(d, P.bodyId, [b.id])!).doc;
+    for (const p of d.sketch.primitives) expect(p).not.toHaveProperty('layerId');
   });
 });

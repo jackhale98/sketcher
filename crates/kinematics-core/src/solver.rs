@@ -12,12 +12,13 @@
 //! solve and under-constrained bodies do not drift. If a step does not reduce the
 //! residual, `μ` is increased and the step retried.
 
-use nalgebra::{DMatrix, DVector, SymmetricEigen};
+use nalgebra::{DMatrix, DVector};
 use serde::{Deserialize, Serialize};
 
 use crate::constraints::{coord_value, gamma, jacobian, residual, velocity_rhs};
 use crate::error::SolverError;
 use crate::model::{CompiledModel, RowKind};
+use crate::rope::{self, RopeTurns};
 
 /// Solver tolerances. Defaults live in `tolerances.rs`, a guarded file: changing them requires
 /// owner approval (plan §17.3) and CI enforces it.
@@ -144,13 +145,20 @@ pub(crate) fn scaling(model: &CompiledModel) -> Scaling {
 }
 
 /// Scaled residual of the leading `buf.len()` rows (all rows, or joint rows only).
-pub(crate) fn scaled_residual(model: &CompiledModel, s: &Scaling, q: &[f64], u: &[f64], buf: &mut DVector<f64>) {
+pub(crate) fn scaled_residual(
+    model: &CompiledModel,
+    s: &Scaling,
+    q: &[f64],
+    u: &[f64],
+    turns: &RopeTurns,
+    buf: &mut DVector<f64>,
+) {
     let rows = buf.len();
     if rows == model.n_rows() {
-        residual(model, q, u, buf);
+        residual(model, q, u, turns, buf);
     } else {
         let mut full = DVector::zeros(model.n_rows());
-        residual(model, q, u, &mut full);
+        residual(model, q, u, turns, &mut full);
         buf.copy_from(&full.rows(0, rows));
     }
     for (r, w) in buf.iter_mut().zip(&s.row_w) {
@@ -176,13 +184,22 @@ pub(crate) fn scaled_jacobian(model: &CompiledModel, s: &Scaling, q: &[f64], j: 
 }
 
 pub(crate) fn max_abs(v: &DVector<f64>) -> f64 {
-    v.iter()
-        .fold(0.0_f64, |m, x| if x.is_nan() { f64::NAN } else { m.max(x.abs()) })
+    v.iter().fold(0.0_f64, |m, x| nan_max(m, x.abs()))
 }
 
-/// Singular values in descending order; empty for an empty matrix.
+/// The larger of two values, NaN if either is (`f64::max` would drop it).
+fn nan_max(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }
+}
+
+/// The SVD iteration never ends on NaN: callers check before factorising.
+fn finite_matrix(j: &DMatrix<f64>) -> bool {
+    j.iter().all(|v| v.is_finite())
+}
+
+/// Singular values in descending order; empty for an empty or non-finite matrix.
 pub(crate) fn singular_values(j: &DMatrix<f64>) -> Vec<f64> {
-    if j.nrows() == 0 || j.ncols() == 0 {
+    if j.nrows() == 0 || j.ncols() == 0 || !finite_matrix(j) {
         return Vec::new();
     }
     let mut sv: Vec<f64> = j.clone().svd(false, false).singular_values.iter().copied().collect();
@@ -205,29 +222,18 @@ fn ids_of(model: &CompiledModel, mut owners: Vec<usize>) -> Vec<String> {
 }
 
 /// Constraint ids whose rows participate in the left null space of `j` (rows that are
-/// linearly dependent on others). Uses the eigen-decomposition of `J Jᵀ`, which gives the
-/// full left null space even when rows outnumber columns.
+/// linearly dependent on others): the null space of `Jᵀ`, from its SVD, at the same relative
+/// tolerance as the rank. (Eigenvalues of `J Jᵀ` would be squared singular values, whose rounding
+/// noise is far above the square of that tolerance.)
 fn dependent_constraint_ids(model: &CompiledModel, j: &DMatrix<f64>, rel_tol: f64) -> Vec<String> {
-    let m = j.nrows();
-    if m == 0 {
+    let Some(f) = Factor::new(&j.transpose()) else {
         return Vec::new();
-    }
-    let jjt = j * j.transpose();
-    let eig = SymmetricEigen::new(jjt);
-    let lmax = eig.eigenvalues.iter().fold(0.0_f64, |a, &b| a.max(b));
-    let thresh = (rel_tol * lmax.sqrt()).powi(2).max(f64::MIN_POSITIVE);
+    };
     let mut owners: Vec<usize> = Vec::new();
-    for (k, &lambda) in eig.eigenvalues.iter().enumerate() {
-        if lambda > thresh {
-            continue;
-        }
-        let w = eig.eigenvectors.column(k);
+    for w in f.null_space(rel_tol).column_iter() {
         let wmax = w.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
-        if wmax == 0.0 {
-            continue;
-        }
         for (row, &val) in w.iter().enumerate() {
-            if val.abs() >= 0.1 * wmax {
+            if wmax > 0.0 && val.abs() >= 0.1 * wmax {
                 owners.push(model.row_owner[row]);
             }
         }
@@ -258,6 +264,13 @@ pub(crate) fn check_len(what: &'static str, expected: usize, got: usize) -> Resu
     Ok(())
 }
 
+pub(crate) fn check_finite(what: &'static str, v: &[f64]) -> Result<(), SolverError> {
+    if v.iter().any(|x| !x.is_finite()) {
+        return Err(SolverError::NonFinite { what });
+    }
+    Ok(())
+}
+
 fn non_finite_status(what: &str) -> SolveStatus {
     SolveStatus::empty(format!(
         "Not solved: the {what} contains a non-finite value (NaN or infinity)."
@@ -277,7 +290,11 @@ pub(crate) fn limit_violations(
         if j.min.is_none() && j.max.is_none() {
             continue;
         }
-        let v = coord_value(model, q, c);
+        let mut v = coord_value(model, q, c);
+        if let (Some(lap), Some(lo), Some(hi)) = (j.lap, j.min, j.max) {
+            // A stretch of a closed track: the lap whose copy of `v` is nearest to the range.
+            v += lap * ((0.5 * (lo + hi) - v) / lap).round();
+        }
         let angle = matches!(c, crate::model::JointCoord::Angle { .. });
         let tol = if angle {
             opts.limit_tol
@@ -342,9 +359,12 @@ pub(crate) enum Factor {
 }
 
 impl Factor {
-    /// Full SVD factorisation.
+    /// Full SVD factorisation; `None` for an empty or non-finite matrix.
     pub(crate) fn new(j: &DMatrix<f64>) -> Option<Factor> {
         let (rows, cols) = (j.nrows(), j.ncols());
+        if rows == 0 || cols == 0 || !finite_matrix(j) {
+            return None;
+        }
         let padded = if rows < cols {
             j.clone().resize_vertically(cols, 0.0)
         } else {
@@ -508,12 +528,14 @@ pub(crate) fn chord(
     f: &Factor,
     inputs: &[f64],
     q: &mut [f64],
+    turns: &mut RopeTurns,
     opts: &SolveOptions,
-    max_iterations: u32,
 ) -> NewtonOutcome {
+    let max_iterations = opts.corrector_iterations;
     let rows = f.rows();
     let mut r = DVector::zeros(rows);
-    scaled_residual(model, sc, q, inputs, &mut r);
+    scaled_residual(model, sc, q, inputs, turns, &mut r);
+    turns.advance(model, q);
     let mut rn = r.norm();
     let mut iterations = 0;
     let mut converged = false;
@@ -535,7 +557,8 @@ pub(crate) fn chord(
         for c in 0..q.len() {
             q[c] -= sc.col_d[c] * dz[c];
         }
-        scaled_residual(model, sc, q, inputs, &mut r);
+        scaled_residual(model, sc, q, inputs, turns, &mut r);
+        turns.advance(model, q);
         let rn_new = r.norm();
         if rn_new.is_nan() || rn_new >= rn {
             // Not contracting. After convergence (the polish step) keep it only if still within
@@ -562,13 +585,16 @@ pub(crate) struct NewtonOutcome {
     pub r: DVector<f64>,
 }
 
-/// Damped minimum-norm Gauss–Newton on the leading `rows` equations, in place on `q`.
+/// Damped minimum-norm Gauss–Newton on the leading `rows` equations, in place on `q` (and on
+/// the ropes' `turns`, which follow the iterates).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn newton(
     model: &CompiledModel,
     sc: &Scaling,
     rows: usize,
     inputs: &[f64],
     q: &mut Vec<f64>,
+    turns: &mut RopeTurns,
     opts: &SolveOptions,
     max_iterations: u32,
 ) -> NewtonOutcome {
@@ -582,7 +608,8 @@ pub(crate) fn newton(
     let mut converged = false;
     let mut stalled = false;
 
-    scaled_residual(model, sc, q, inputs, &mut r);
+    scaled_residual(model, sc, q, inputs, turns, &mut r);
+    turns.advance(model, q);
     let mut rn = r.norm();
 
     while iterations < max_iterations {
@@ -595,6 +622,10 @@ pub(crate) fn newton(
         }
         iterations += 1;
         scaled_jacobian(model, sc, q, &mut j);
+        if n == 0 || !finite_matrix(&j) {
+            stalled = true; // nothing can move, or the pose is out of numerical range
+            break;
+        }
         let svd = j.clone().svd(true, true);
         let (Some(u), Some(vt)) = (svd.u.as_ref(), svd.v_t.as_ref()) else {
             stalled = true;
@@ -623,10 +654,11 @@ pub(crate) fn newton(
             for c in 0..n {
                 q_trial[c] = q[c] + sc.col_d[c] * dz[c];
             }
-            scaled_residual(model, sc, &q_trial, inputs, &mut r_trial);
+            scaled_residual(model, sc, &q_trial, inputs, turns, &mut r_trial);
             let rn_trial = r_trial.norm();
             if rn_trial.is_finite() && rn_trial < rn {
                 std::mem::swap(q, &mut q_trial);
+                turns.advance(model, q);
                 std::mem::swap(&mut r, &mut r_trial);
                 rn = rn_trial;
                 mu = if mu < 1e-14 * smax * smax { 0.0 } else { mu / 10.0 };
@@ -653,10 +685,9 @@ pub(crate) fn newton(
 
 /// Residual max-norm in SI units (undo the row weights).
 pub(crate) fn si_residual(sc: &Scaling, r: &DVector<f64>) -> f64 {
-    r.iter().zip(&sc.row_w).fold(
-        0.0_f64,
-        |a, (v, w)| if v.is_nan() { f64::NAN } else { a.max((v / w).abs()) },
-    )
+    r.iter()
+        .zip(&sc.row_w)
+        .fold(0.0_f64, |a, (v, w)| nan_max(a, (v / w).abs()))
 }
 
 /// Diagnostics at a final iterate: rank, condition, redundancy/conflicts, limits, message.
@@ -665,6 +696,7 @@ pub(crate) fn diagnose(
     sc: &Scaling,
     rows: usize,
     q: &[f64],
+    turns: &RopeTurns,
     out: &NewtonOutcome,
     opts: &SolveOptions,
 ) -> SolveStatus {
@@ -683,7 +715,13 @@ pub(crate) fn diagnose(
     let rank_deficient = rank < full;
     let singularity_warning = rank_deficient || condition_estimate.is_none_or(|c| c > opts.singular_condition);
     let rn_finite = out.r.norm().is_finite();
-    let converged = out.converged;
+    // The equations hold, but no rope can lie that way: not a solution.
+    let impossible = if out.converged {
+        rope::problem(model, q, turns)
+    } else {
+        None
+    };
+    let converged = out.converged && impossible.is_none();
     let (redundant_constraints, conflicting_constraints) = if converged {
         let dependent = if rank < m {
             dependent_constraint_ids(model, &j, opts.rank_rel_tol)
@@ -691,6 +729,8 @@ pub(crate) fn diagnose(
             Vec::new()
         };
         (dependent, Vec::new())
+    } else if let Some((owner, _)) = &impossible {
+        (Vec::new(), ids_of(model, vec![*owner]))
     } else if rn_finite {
         // At a least-squares stall Jᵀr ≈ 0: the leftover residual lies in the left null space
         // and names the equations that cannot be satisfied together.
@@ -711,6 +751,8 @@ pub(crate) fn diagnose(
                 redundant_constraints.join(", ")
             )
         }
+    } else if let Some((_, why)) = &impossible {
+        format!("Not a possible position: {why}.")
     } else if !rn_finite {
         "Did not converge: the residual became non-finite.".to_string()
     } else if !conflicting_constraints.is_empty() {
@@ -782,9 +824,51 @@ pub fn solve_pose(
     }
     let sc = scaling(model);
     let mut q = guess.to_vec();
-    let out = newton(model, &sc, model.n_rows(), inputs, &mut q, opts, opts.max_iterations);
-    let status = diagnose(model, &sc, model.n_rows(), &q, &out, opts);
+    let mut turns = RopeTurns::at(model, guess);
+    let out = solve_from(model, &sc, inputs, &mut q, &mut turns, opts);
+    let status = diagnose(model, &sc, model.n_rows(), &q, &turns, &out, opts);
     Ok(PoseResult { q, status })
+}
+
+/// Largest driver move (radians, or characteristic lengths) a rope model solves in one go.
+const ROPE_WALK_STEP: f64 = 0.5;
+/// Most steps of that walk; a longer way takes longer steps.
+const ROPE_WALK_MAX: f64 = 400.0;
+
+/// Newton from `q` to `inputs`. With ropes and an assembled start, the drivers walk there in
+/// steps: how many turns the rope is wound depends on the way, which one leap does not show.
+pub(crate) fn solve_from(
+    model: &CompiledModel,
+    sc: &Scaling,
+    inputs: &[f64],
+    q: &mut Vec<f64>,
+    turns: &mut RopeTurns,
+    opts: &SolveOptions,
+) -> NewtonOutcome {
+    let rows = model.n_rows();
+    let max = opts.max_iterations;
+    if !model.ropes.is_empty() && model.n_inputs() > 0 {
+        let from = crate::drag::driver_inputs(model, q);
+        let far = (0..inputs.len())
+            .map(|k| ((inputs[k] - from[k]) * sc.row_w[model.n_joint_rows + k]).abs())
+            .fold(0.0, f64::max);
+        let steps = (far / ROPE_WALK_STEP).ceil().min(ROPE_WALK_MAX) as usize;
+        let mut r = DVector::zeros(rows);
+        scaled_residual(model, sc, q, &from, turns, &mut r);
+        if steps > 1 && max_abs(&r) <= 1e3 * opts.residual_tol {
+            let (mut qw, mut tw) = (q.clone(), turns.clone());
+            let arrived = (1..steps).all(|s| {
+                let t = s as f64 / steps as f64;
+                let u: Vec<f64> = from.iter().zip(inputs).map(|(a, b)| a + t * (b - a)).collect();
+                newton(model, sc, rows, &u, &mut qw, &mut tw, opts, max).converged
+                    && rope::problem(model, &qw, &tw).is_none()
+            });
+            if arrived {
+                (*q, *turns) = (qw, tw);
+            }
+        }
+    }
+    newton(model, sc, rows, inputs, q, turns, opts, max)
 }
 
 /// Result of a velocity or acceleration solve.
@@ -797,12 +881,22 @@ pub struct RateResult {
     pub status: SolveStatus,
 }
 
+fn non_finite_rates(n: usize, what: &str) -> RateResult {
+    RateResult {
+        rates: vec![f64::NAN; n],
+        status: non_finite_status(what),
+    }
+}
+
 /// Solve `J x = rhs` (SI) in scaled form with the truncated pseudo-inverse and report.
 fn solve_linear(model: &CompiledModel, q: &[f64], rhs: &DVector<f64>, opts: &SolveOptions, what: &str) -> RateResult {
     let sc = scaling(model);
     let (m, n) = (model.n_rows(), model.n_coords());
     let mut j = DMatrix::zeros(m, n);
     scaled_jacobian(model, &sc, q, &mut j);
+    if n == 0 || !finite_matrix(&j) || rhs.iter().any(|v| !v.is_finite()) {
+        return non_finite_rates(n, "system at this pose");
+    }
     let b = DVector::from_iterator(m, rhs.iter().zip(&sc.row_w).map(|(v, w)| v * w));
     let svd = j.clone().svd(true, true);
     let sv = svd.singular_values.clone();
@@ -872,6 +966,9 @@ pub fn velocities(
 ) -> Result<RateResult, SolverError> {
     check_len("pose", model.n_coords(), q.len())?;
     check_len("input rates", model.n_inputs(), ud.len())?;
+    if q.iter().chain(ud).any(|v| !v.is_finite()) {
+        return Ok(non_finite_rates(model.n_coords(), "pose or an input rate"));
+    }
     let mut rhs = DVector::zeros(model.n_rows());
     velocity_rhs(model, ud, &mut rhs);
     Ok(solve_linear(model, q, &rhs, opts, "Velocities"))
@@ -889,6 +986,12 @@ pub fn accelerations(
     check_len("pose", model.n_coords(), q.len())?;
     check_len("velocities", model.n_coords(), qd.len())?;
     check_len("input accelerations", model.n_inputs(), udd.len())?;
+    if q.iter().chain(qd).chain(udd).any(|v| !v.is_finite()) {
+        return Ok(non_finite_rates(
+            model.n_coords(),
+            "pose, a velocity or an input acceleration",
+        ));
+    }
     let m = model.n_rows();
     let mut g = DVector::zeros(m);
     gamma(model, q, qd, &mut g);
@@ -916,6 +1019,8 @@ pub struct DofReport {
 
 pub fn dof(model: &CompiledModel, q: &[f64], opts: &SolveOptions) -> Result<DofReport, SolverError> {
     check_len("pose", model.n_coords(), q.len())?;
+    // The report carries no status, so a pose it cannot be made for is an error.
+    check_finite("pose", q)?;
     let sc = scaling(model);
     let (m, n) = (model.n_rows(), model.n_coords());
     let mut j = DMatrix::zeros(m, n);

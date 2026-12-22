@@ -11,6 +11,7 @@ import { bodyPointToWorld, type Point } from './coords.ts';
 import { entityBox, type Entity } from './document.ts';
 import { EMPTY_BOX, unionBox, type Box } from './geometry.ts';
 import { ulid } from './ids.ts';
+import { clampName, freeName, NAME_MAX } from './names.ts';
 
 /** Every part a joint touches: its two bodies, or each stop of a rope. */
 export function jointBodies(j: Joint): string[] {
@@ -137,7 +138,15 @@ export function makePartCommand(
   for (const value of prims) box = unionBox(box, entityBox({ kind: 'primitive', value }));
   const pose: Pose2 = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2, theta: 0 };
   const bodyId = ulid();
-  const body: Body = { id: bodyId, name: name ?? `Part ${parts(doc).length + 1}`, pose, referencePoints: [] };
+  const auto = () =>
+    freeName(
+      doc.model.bodies.map((b) => b.name),
+      parts(doc).length + 1,
+      (n) => `Part ${n}`,
+    );
+  const body: Body = { id: bodyId, name: name ?? auto(), pose, referencePoints: [] };
+  // A part is on one layer (ADR-016): that of its first geometry, as bodyLayer reads it.
+  const onLayer = withLayerOf((strokes[0] ?? prims[0])!);
   // Paths drawn on ground stop being ground geometry: joints following them go (ADR-013).
   const moved = new Set([...strokes.map((x) => x.id), ...prims.map((x) => x.id)]);
   const orphaned = jointsUsingGeometry(doc, moved);
@@ -152,12 +161,21 @@ export function makePartCommand(
         {
           type: 'replace',
           items: {
-            strokes: strokes.map((s) => ({ ...strokeToLocal(s, pose), ownerBodyId: bodyId })),
-            primitives: prims.map((p) => ({ ...primitiveToLocal(p, pose), ownerBodyId: bodyId })),
+            strokes: strokes.map((s) => onLayer({ ...strokeToLocal(s, pose), ownerBodyId: bodyId })),
+            primitives: prims.map((p) => onLayer({ ...primitiveToLocal(p, pose), ownerBodyId: bodyId })),
           },
         },
       ],
     },
+  };
+}
+
+/** Put geometry on the layer `like` is on (none named: the first layer). */
+function withLayerOf(like: Stroke | Primitive): <T extends { layerId?: string }>(x: T) => T {
+  return (x) => {
+    if (x.layerId === like.layerId) return x;
+    const { layerId: _l, ...rest } = x;
+    return (like.layerId === undefined ? rest : { ...rest, layerId: like.layerId }) as typeof x;
   };
 }
 
@@ -180,6 +198,11 @@ export function addToPartCommand(
   const moved = new Set([...strokes.map((x) => x.id), ...prims.map((x) => x.id)]);
   const orphaned = jointsUsingGeometry(doc, moved);
   const drop = orphaned.length ? [...deletionClosure(doc, orphaned)] : [];
+  // What is added comes to the part's layer, not the part to its (ADR-016).
+  const own =
+    doc.sketch.strokes.find((s) => s.ownerBodyId === bodyId) ??
+    doc.sketch.primitives.find((p) => p.ownerBodyId === bodyId);
+  const onLayer = withLayerOf((own ?? strokes[0] ?? prims[0])!);
   return {
     type: 'batch',
     commands: [
@@ -187,8 +210,8 @@ export function addToPartCommand(
       {
         type: 'replace',
         items: {
-          strokes: strokes.map((s) => ({ ...strokeToLocal(s, body.pose), ownerBodyId: bodyId })),
-          primitives: prims.map((p) => ({ ...primitiveToLocal(p, body.pose), ownerBodyId: bodyId })),
+          strokes: strokes.map((s) => onLayer({ ...strokeToLocal(s, body.pose), ownerBodyId: bodyId })),
+          primitives: prims.map((p) => onLayer({ ...primitiveToLocal(p, body.pose), ownerBodyId: bodyId })),
         },
       },
     ],
@@ -255,19 +278,22 @@ export function jointsUsingGeometry(doc: ProjectDocument, ids: ReadonlySet<strin
     .map((j) => j.id);
 }
 
-/** Ungroup a part: its geometry returns to world coordinates and the part (and its sweeps) go. */
+/**
+ * Ungroup a part: its geometry and notes return to world coordinates and the part (and its
+ * sweeps) go.
+ */
 export function dissolvePartCommand(doc: ProjectDocument, bodyId: string): Command | null {
   const body = bodyById(doc, bodyId);
   if (!body || bodyId === doc.model.groundBodyId) return null;
   const strokes = doc.sketch.strokes.filter((s) => s.ownerBodyId === bodyId);
   const prims = doc.sketch.primitives.filter((p) => p.ownerBodyId === bodyId);
+  const notes = (doc.annotations ?? []).filter((a) => a.ownerBodyId === bodyId);
   const loose = <T extends { ownerBodyId?: string }>(x: T): T => {
     const { ownerBodyId: _o, ...rest } = x;
     return rest as T;
   };
-  const remove = [...deletionClosure(doc, [bodyId])].filter(
-    (id) => !strokes.some((s) => s.id === id) && !prims.some((p) => p.id === id),
-  );
+  const stays = new Set([...strokes, ...prims, ...notes].map((x) => x.id));
+  const remove = [...deletionClosure(doc, [bodyId])].filter((id) => !stays.has(id));
   return {
     type: 'batch',
     commands: [
@@ -276,6 +302,13 @@ export function dissolvePartCommand(doc: ProjectDocument, bodyId: string): Comma
         items: {
           strokes: strokes.map((s) => loose(strokeToWorld(s, body.pose))),
           primitives: prims.map((p) => loose(primitiveToWorld(p, body.pose))),
+          ...(notes.length
+            ? {
+                annotations: notes.map((a) =>
+                  loose({ ...a, at: bodyPointToWorld(body.pose, a.at.x, a.at.y) }),
+                ),
+              }
+            : {}),
         },
       },
       { type: 'remove', ids: remove },
@@ -329,8 +362,7 @@ export function duplicatePartCommand(
     return n;
   };
   const taken = new Set(doc.model.bodies.map((b) => b.name));
-  let name = `${body.name} copy`;
-  for (let k = 2; taken.has(name); k++) name = `${body.name} copy ${k}`;
+  const name = freeName(taken, 1, (n) => clampName(body.name, NAME_MAX, n === 1 ? ' copy' : ` copy ${n}`));
   const copy: Body = {
     id,
     name,

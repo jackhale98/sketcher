@@ -1,7 +1,7 @@
 /**
  * PDF snapshot (ADR-011, plan §11.3): title, the drawing with a scale bar, units and scale status,
  * and the measurement table with targets and pass/fail. A4 landscape, PDF 1.4, written here with
- * no library: base-14 Helvetica (WinAnsi), paths only, an Info dictionary with the export metadata.
+ * no library: base-14 Helvetica (WinAnsi, see helvetica.ts), paths only, an Info dictionary with the export metadata.
  *
  * Drawing scale: at true scale (calibrated or declared) 1:1 when it fits, else the largest standard
  * reduction that fits (1:2, 1:5, …); a drawing that would fill under a quarter of the page is
@@ -13,6 +13,7 @@ import type { ExportInfo } from './export-csv.ts';
 import { arcBeziers, drawingShapes, type Shape } from './export-drawing.ts';
 import { PARKED_ALPHA } from './layers.ts';
 import { EXPORT_COLORS } from './export-svg.ts';
+import { pdfText, textWidth } from './helvetica.ts';
 import type { Box } from './geometry.ts';
 import { evaluateMeasurement, type Evaluated } from './measure.ts';
 import { formatAngle, formatLength, metresToUnit } from './units.ts';
@@ -20,51 +21,9 @@ import { formatAngle, formatLength, metresToUnit } from './units.ts';
 const PT_PER_M = 72 / 0.0254;
 const PAGE = { w: 841.89, h: 595.28 };
 const MARGIN = 36;
+/** Size of a note's text (pt). */
+const NOTE_PT = 8;
 
-/** WinAnsi text for a PDF string: printable ASCII as is, a few symbols mapped, the rest '?'. */
-export function pdfText(s: string): string {
-  const map: Record<string, string> = {
-    '°': '\\260',
-    '²': '\\262',
-    µ: '\\265',
-    '±': '\\261',
-    '×': '\\327',
-    '–': '\\226',
-    '—': '\\227',
-    '−': '-',
-    '≥': '>=',
-    '≤': '<=',
-    '≈': '~',
-    '…': '\\205',
-    '·': '\\267',
-  };
-  let out = '';
-  for (const c of s) {
-    if (c === '(' || c === ')' || c === '\\') out += `\\${c}`;
-    else if (c >= ' ' && c <= '~') out += c;
-    else if (map[c]) out += map[c];
-    else if (/\s/.test(c)) out += ' ';
-    else out += '?';
-  }
-  return out;
-}
-
-/** Helvetica advance widths (1/1000 em) for ASCII 32–126, for right alignment and truncation. */
-const HELV = [
-  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556,
-  556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278,
-  500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469,
-  556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500,
-  278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
-];
-export function textWidth(s: string, size: number): number {
-  let w = 0;
-  for (const c of s) {
-    const k = c.charCodeAt(0);
-    w += k >= 32 && k <= 126 ? HELV[k - 32]! : 556;
-  }
-  return (w * size) / 1000;
-}
 function fit(s: string, size: number, max: number): string {
   if (textWidth(s, size) <= max) return s;
   let t = s;
@@ -152,12 +111,33 @@ export function snapshotPdf(
   // Drawing area under the title block and above the scale bar and the table.
   const area = { x: MARGIN, y: MARGIN + tableH + 34, w: PAGE.w - 2 * MARGIN, h: 0 };
   area.h = PAGE.h - MARGIN - 52 - area.y;
-  const fitK = Math.min(area.w / (bw * PT_PER_M), area.h / (bh * PT_PER_M));
+  const shapes = opts.shapes ?? drawingShapes(doc);
+  // Notes keep one text size on the page whatever the scale, so the room their text needs beside
+  // the drawing limits the scale too. Points: right of, above and below the note's point.
+  const notes = shapes.flatMap((s) =>
+    s.kind === 'note' && s.at.x >= b.minX && s.at.x <= b.maxX && s.at.y >= b.minY && s.at.y <= b.maxY
+      ? [{ at: s.at, right: 6 + textWidth(s.text, NOTE_PT), up: 5, down: 5 }]
+      : [],
+  );
+  const limit = (room: number, reach: number) => (reach > 0 ? room / (reach * PT_PER_M) : Infinity);
+  const fitK = Math.min(
+    area.w / (bw * PT_PER_M),
+    area.h / (bh * PT_PER_M),
+    ...notes.flatMap((t) => [
+      limit(area.w - t.right, t.at.x - b.minX),
+      limit(area.h - t.up - t.down, t.at.y - b.minY),
+      limit(area.h - t.up - t.down, b.maxY - t.at.y),
+    ]),
+  );
   // Full size when it fits; enlarged only when a drawing would fill under a quarter of the page.
   const ratio = trueScale ? (RATIOS.find((r) => r <= fitK && (r <= 1 || fitK >= 4)) ?? fitK) : fitK;
   const k = ratio * PT_PER_M; // points per world metre
-  const ox = area.x + (area.w - bw * k) / 2 - b.minX * k;
-  const oy = area.y + (area.h - bh * k) / 2 - b.minY * k;
+  // What is centred on the page: the box and the notes' text, in points from the box's corner.
+  const right = Math.max(bw * k, ...notes.map((t) => (t.at.x - b.minX) * k + t.right));
+  const up = Math.max(bh * k, ...notes.map((t) => (t.at.y - b.minY) * k + t.up));
+  const down = Math.max(0, ...notes.map((t) => t.down - (t.at.y - b.minY) * k));
+  const ox = area.x + (area.w - right) / 2 - b.minX * k;
+  const oy = area.y + (area.h - up - down) / 2 + down - b.minY * k;
   const X = (x: number) => n(ox + x * k);
   const Y = (y: number) => n(oy + y * k);
 
@@ -168,7 +148,7 @@ export function snapshotPdf(
   // Drawing, clipped to its area.
   c.push('q', `${n(area.x)} ${n(area.y)} ${n(area.w)} ${n(area.h)} re W n`, '1 J 1 j');
   const lw = 0.8;
-  for (const s of opts.shapes ?? drawingShapes(doc)) {
+  for (const s of shapes) {
     const geom = rgb(faded(s.ghost ? EXPORT_COLORS.ghost : (s.color ?? EXPORT_COLORS.geom), s.faded));
     switch (s.kind) {
       case 'note': {
@@ -182,7 +162,7 @@ export function snapshotPdf(
           ...bz.map((q) => `${P(q[1]!)} ${P(q[2]!)} ${P(q[3]!)} c`),
           'f',
         );
-        c.push(`BT /F1 8 Tf ${n(x + 4)} ${n(y - 2.8)} Td (${pdfText(s.text)}) Tj ET`);
+        c.push(`BT /F1 ${NOTE_PT} Tf ${n(x + 4)} ${n(y - 2.8)} Td (${pdfText(s.text)}) Tj ET`);
         break;
       }
       case 'trace':

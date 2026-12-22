@@ -69,3 +69,19 @@ describe('project file (ADR-007)', () => {
     });
   });
 });
+
+describe('a damaged project file', () => {
+  it('opens repaired where that is safe, and says what was repaired', () => {
+    const doc = { ...docWith([], [seg(0, 0, 0.1, 0)]), underlays: [underlay(ulid(), 'Photo')] };
+    const source = doc.underlays[0]!.source as { blobId: string };
+    const { text } = projectFileText(doc, new Map([[source.blobId, PNG]]), INFO);
+    const raw = JSON.parse(text);
+    raw.underlays[0].transform.theta = null; // NaN, as JSON writes it
+    const r = readProjectFile(JSON.stringify(raw));
+    if (!r.ok) throw new Error(r.message);
+    expectValid(r.doc);
+    expect(r.doc.underlays[0]!.transform.theta).toBe(0);
+    expect(r.repaired).toEqual(['The rotation of the image “Photo” was not a number; set to 0.']);
+    expect(readProjectFile(text)).not.toHaveProperty('repaired');
+  });
+});

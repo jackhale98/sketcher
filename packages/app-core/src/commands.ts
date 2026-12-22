@@ -103,7 +103,11 @@ export interface Applied {
 }
 
 export class CommandError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** The technical reason, for logs. */
+    readonly detail?: string,
+  ) {
     super(message);
     this.name = 'CommandError';
   }
@@ -179,6 +183,71 @@ function reinsert<T>(list: readonly T[], items: { index: number; value: T }[]): 
   return out;
 }
 
+/**
+ * What stays when `ids` go, but lists them: studies probing a measurement, shapes fitted to a
+ * stroke, items on a layer. Left alone these would dangle, and the sketch would not open again.
+ * (What cannot stay without them, such as the joints of a part, is `deletionClosure`'s to add.)
+ */
+function withoutReferencesTo(
+  doc: ProjectDocument,
+  ids: ReadonlySet<string>,
+): { items: Items; emptied: string[] } {
+  const items: Items = {};
+  const emptied: string[] = [];
+  const studies: Study[] = [];
+  for (const s of doc.studies) {
+    if (ids.has(s.id)) continue;
+    const measurementIds = s.measurementIds.filter((id) => !ids.has(id));
+    const driverIds = s.driverIds.filter((id) => !ids.has(id));
+    if (!driverIds.length) emptied.push(s.id);
+    else if (measurementIds.length < s.measurementIds.length || driverIds.length < s.driverIds.length)
+      studies.push({ ...s, measurementIds, driverIds: driverIds as Study['driverIds'] });
+  }
+  if (studies.length) items.studies = studies;
+
+  const layerGoes = !!doc.layers?.some((l) => ids.has(l.id));
+  const offLayer = <T extends { layerId?: string }>(x: T): T => {
+    if (!layerGoes || x.layerId === undefined || !ids.has(x.layerId)) return x;
+    const { layerId: _l, ...rest } = x;
+    return rest as T;
+  };
+  const primitives: Primitive[] = [];
+  for (const p of doc.sketch.primitives) {
+    if (ids.has(p.id)) continue;
+    let q = offLayer(p);
+    if (q.sourceStrokeIds?.some((id) => ids.has(id))) {
+      const { sourceStrokeIds, ...rest } = q;
+      const left = sourceStrokeIds!.filter((id) => !ids.has(id));
+      q = (left.length ? { ...rest, sourceStrokeIds: left } : rest) as Primitive;
+    }
+    if (q !== p) primitives.push(q);
+  }
+  if (primitives.length) items.primitives = primitives;
+  if (layerGoes) {
+    const moved = <T extends { id: string; layerId?: string }>(xs: readonly T[]) =>
+      xs.filter((x) => !ids.has(x.id) && offLayer(x) !== x).map(offLayer);
+    const strokes = moved(doc.sketch.strokes);
+    const annotations = moved(doc.annotations ?? []);
+    if (strokes.length) items.strokes = strokes;
+    if (annotations.length) items.annotations = annotations;
+  }
+
+  // A rope keeps its pulley's centre and radius without the circle they were read from.
+  const joints: Joint[] = [];
+  for (const j of doc.model.joints) {
+    if (j.kind !== 'rope' || ids.has(j.id)) continue;
+    if (!j.stops.some((s) => s.primitiveId !== undefined && ids.has(s.primitiveId))) continue;
+    const stops = j.stops.map((s) => {
+      if (s.primitiveId === undefined || !ids.has(s.primitiveId)) return s;
+      const { primitiveId: _p, ...rest } = s;
+      return rest;
+    }) as typeof j.stops;
+    joints.push({ ...j, stops });
+  }
+  if (joints.length) items.joints = joints;
+  return { items, emptied };
+}
+
 function applyInner(doc: ProjectDocument, cmd: Command): Applied {
   switch (cmd.type) {
     case 'add': {
@@ -201,6 +270,9 @@ function applyInner(doc: ProjectDocument, cmd: Command): Applied {
       const ids = new Set(cmd.ids);
       if (ids.has(doc.model.groundBodyId))
         throw new CommandError('remove: the ground body cannot be removed');
+      const cut = withoutReferencesTo(doc, ids);
+      // A study whose drives all go has nothing left to play.
+      for (const id of cut.emptied) ids.add(id);
       let d = doc;
       const items: IndexedItems = {};
       for (const k of COLLECTIONS) {
@@ -216,7 +288,10 @@ function applyInner(doc: ProjectDocument, cmd: Command): Applied {
           d = setList(d, k, kept as never[]);
         }
       }
-      return { doc: d, inverse: { type: 'restore', items } };
+      const restore: Command = { type: 'restore', items };
+      if (!Object.keys(cut.items).length) return { doc: d, inverse: restore };
+      const r = applyInner(d, { type: 'replace', items: cut.items });
+      return { doc: r.doc, inverse: { type: 'batch', commands: [r.inverse, restore] } };
     }
     case 'restore': {
       let d = doc;

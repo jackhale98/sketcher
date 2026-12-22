@@ -8,6 +8,7 @@ import type { ProjectDocument } from '@mechsketch/schema';
 import type { ExportInfo } from './export-csv.ts';
 import { drawingShapes, type Shape } from './export-drawing.ts';
 import type { Box } from './geometry.ts';
+import { textWidth } from './helvetica.ts';
 
 /** Ink and geometry colours of the exported drawing (print-friendly, theme-independent). */
 export const EXPORT_COLORS = {
@@ -73,11 +74,31 @@ function shapeSvg(s: Shape, line: number): string {
   }
 }
 
+/**
+ * The box grown to hold the text of the notes in it (`font`: its size in metres). A viewer without
+ * Helvetica may set it a little wider, so there is some room to spare.
+ */
+function withNoteText(box: Box, shapes: readonly Shape[], font: number): Box {
+  const b = { ...box };
+  for (const s of shapes) {
+    if (s.kind !== 'note') continue;
+    const { x, y } = s.at;
+    if (x < box.minX || x > box.maxX || y < box.minY || y > box.maxY) continue;
+    b.maxX = Math.max(b.maxX, x + font * 0.7 + 1.1 * textWidth(s.text, font) + font / 2);
+    b.minY = Math.min(b.minY, y - font * 0.7);
+    b.maxY = Math.max(b.maxY, y + font * 0.7);
+  }
+  return b;
+}
+
 export function drawingSvg(doc: ProjectDocument, info: ExportInfo, opts: SvgOptions): string {
   const trueScale = doc.scale.status !== 'uncalibrated';
   const mpp = doc.scale.nominalMetresPerCssPx;
   const m = opts.margin ?? 0;
-  const b = opts.box;
+  const all = opts.shapes ?? drawingShapes(doc);
+  // Notes are written at one size (mm), whatever the drawing's.
+  const fontMm = trueScale ? 3 : 12 * mpp * 1000;
+  const b = withNoteText(opts.box, all, fontMm / 1000);
   const minX = b.minX - m;
   const minY = b.minY - m;
   const w = Math.max(b.maxX - b.minX + 2 * m, 1e-6);
@@ -93,10 +114,8 @@ export function drawingSvg(doc: ProjectDocument, info: ExportInfo, opts: SvgOpti
       : doc.scale.status === 'declared'
         ? 'declared: true scale (1 user unit = 1 mm)'
         : 'uncalibrated: lengths are approximate; user units are nominal mm';
-  const all = opts.shapes ?? drawingShapes(doc);
   const shapes = all.map((s) => shapeSvg(s, line)).filter(Boolean);
   // Notes: text stays upright, so it sits outside the flipped group (y negated by hand).
-  const fontMm = trueScale ? 3 : 12 * mpp * 1000;
   const notes = all.flatMap((s) =>
     s.kind === 'note'
       ? [

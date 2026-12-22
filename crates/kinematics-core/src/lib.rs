@@ -15,6 +15,7 @@ pub mod drag;
 pub mod error;
 pub mod model;
 pub mod path;
+mod rope;
 pub mod sample;
 pub mod solver;
 mod tolerances;

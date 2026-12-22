@@ -6,8 +6,9 @@ use std::f64::consts::PI;
 
 use kinematics_core::constraints::{eval_gamma, eval_jacobian, eval_residual, world_point};
 use kinematics_core::{
-    BodyDef, CompiledModel, DriverCoordinate, DriverDef, DrumRef, GroundDef, JointDef, Pose2, PrismaticDef,
-    RevoluteDef, RopeDef, RopeElementDef, RopeSide, SolveOptions, SolverModel, dof, solve_pose, velocities,
+    BodyDef, CompiledModel, DragTarget, DriverCoordinate, DriverDef, DrumRef, GroundDef, JointDef, Pose2, PrismaticDef,
+    RevoluteDef, RopeDef, RopeElementDef, RopeSide, SAMPLE_UNSOLVED, SAMPLE_VALID, SampleSpec, SolveOptions,
+    SolverModel, dof, drag_solve, sample, solve_pose, velocities,
 };
 use proptest::prelude::*;
 
@@ -323,4 +324,338 @@ fn ropes_are_checked_when_compiled() {
         length: 0.1,
     })];
     assert!(CompiledModel::compile(&m).is_ok());
+}
+
+/// An arm on a ground pin with a slider along it; the rope runs from a fixed drum of radius `r`
+/// at the pin to the slider, so turning the arm winds rope on and draws the slider in.
+const REACH: f64 = 0.2;
+
+fn winder(r: f64) -> SolverModel {
+    let ell = (REACH * REACH - r * r).sqrt();
+    SolverModel {
+        ground: ground(Pose2::default()),
+        bodies: vec![body("arm", 0.0, 0.0), body("s", REACH, 0.0)],
+        joints: vec![
+            JointDef::Revolute(RevoluteDef {
+                id: "axle".into(),
+                body_a: "g".into(),
+                body_b: "arm".into(),
+                point_a: [0.0, 0.0],
+                point_b: [0.0, 0.0],
+                limits: None,
+            }),
+            JointDef::Prismatic(PrismaticDef {
+                id: "along".into(),
+                body_a: "arm".into(),
+                body_b: "s".into(),
+                point_a: [0.0, 0.0],
+                point_b: [0.0, 0.0],
+                axis_angle: 0.0,
+                relative_angle: 0.0,
+                limits: None,
+            }),
+            JointDef::Rope(RopeDef {
+                id: "rope".into(),
+                elements: vec![
+                    stop(
+                        "g",
+                        [0.0, 0.0],
+                        r,
+                        RopeSide::Ccw,
+                        Some(DrumRef {
+                            theta0: 0.0,
+                            phi0: (r / REACH).asin(),
+                        }),
+                    ),
+                    stop("s", [0.0, 0.0], 0.0, RopeSide::Ccw, None),
+                ],
+                length: ell,
+            }),
+        ],
+        drivers: vec![DriverDef {
+            id: "turn".into(),
+            joint_id: "axle".into(),
+            coordinate: DriverCoordinate::Angle,
+        }],
+        characteristic_length: None,
+    }
+}
+
+/// Independent check: the rope's length on the drum plus the straight run, at arm angle `a` with
+/// the slider at distance `d`. The run leaves the drum at `asin(R/d)` from the arm.
+fn wound_length(r: f64, a: f64, d: f64) -> f64 {
+    (d * d - r * r).sqrt() + r * (a + (r / d).asin() - (r / REACH).asin())
+}
+
+fn assert_wound(r: f64, q: &[f64], a: f64) {
+    let ell = (REACH * REACH - r * r).sqrt();
+    let d = q[3].hypot(q[4]);
+    assert!((q[2] - a).abs() < 1e-9, "arm at {} for {a}", q[2]);
+    assert!((wound_length(r, a, d) - ell).abs() < 1e-9, "arm {a}: slider at {d}");
+}
+
+#[test]
+fn a_rope_keeps_its_turns_however_far_it_winds() {
+    let o = SolveOptions::default();
+    const R: f64 = 0.01;
+    let m = CompiledModel::compile(&winder(R)).unwrap();
+    // One solve from the authored pose, both ways and past several turns.
+    for a in [3.1, 3.2, 6.2, 12.0, -3.5, -9.0] {
+        let p = solve_pose(&m, &[a], m.initial_q(), &o).unwrap();
+        assert!(p.status.converged, "{a}: {}", p.status.message);
+        assert_wound(R, &p.q, a);
+        // Again from there (no history but the pose), and after reloading the model at it.
+        let p2 = solve_pose(&m, &[a + 0.1], &p.q, &o).unwrap();
+        assert!(p2.status.converged, "{}", p2.status.message);
+        assert_wound(R, &p2.q, a + 0.1);
+        let mut stored = winder(R);
+        for (i, b) in stored.bodies.iter_mut().enumerate() {
+            b.pose = Pose2 {
+                x: p.q[3 * i],
+                y: p.q[3 * i + 1],
+                theta: p.q[3 * i + 2],
+            };
+        }
+        let m2 = CompiledModel::compile(&stored).unwrap();
+        let p3 = solve_pose(&m2, &[a], m2.initial_q(), &o).unwrap();
+        assert!(
+            p3.status.converged && p3.status.iterations == 0,
+            "{}",
+            p3.status.message
+        );
+    }
+    // Sampled over two and a half turns.
+    let inputs: Vec<f64> = (0..=60).map(|k| k as f64 * 0.26).collect();
+    let r = sample(
+        &m,
+        &SampleSpec {
+            inputs: inputs.clone(),
+            ..Default::default()
+        },
+        m.initial_q(),
+        &o,
+    )
+    .unwrap();
+    assert!(r.status.converged, "{}", r.status.message);
+    for (k, a) in inputs.iter().enumerate() {
+        assert_wound(R, &r.q[k * 6..k * 6 + 6], *a);
+    }
+    // Samples further apart than half a turn, up to whole ones, also on a drum so thin that a
+    // turn too few is a small error: the rope still winds the way the input went.
+    for r in [R, 0.0005] {
+        let m = CompiledModel::compile(&winder(r)).unwrap();
+        for step in [2.0, 3.5, 5.0, 6.2, 2.0 * PI, -4.0] {
+            let inputs: Vec<f64> = (0..=2).map(|k| k as f64 * step).collect();
+            let spec = SampleSpec {
+                inputs: inputs.clone(),
+                ..Default::default()
+            };
+            let s = sample(&m, &spec, m.initial_q(), &o).unwrap();
+            assert!(s.status.converged, "step {step}: {}", s.status.message);
+            for (k, a) in inputs.iter().enumerate() {
+                assert_wound(r, &s.q[k * 6..k * 6 + 6], *a);
+            }
+        }
+    }
+    // Dragged round, across half a turn from where the rope was drawn.
+    let mut q = solve_pose(&m, &[3.0], m.initial_q(), &o).unwrap().q;
+    for a in [3.05f64, 3.12, 3.16, 3.2, 3.3] {
+        let target = DragTarget {
+            body: "arm".into(),
+            point: [0.1, 0.0],
+            target: [0.1 * a.cos(), 0.1 * a.sin()],
+        };
+        let r = drag_solve(&m, &q, &target, &o).unwrap();
+        assert!(r.reached, "{}", r.status.message);
+        q = r.q;
+        assert_wound(R, &q, a);
+    }
+    // Dragged most of the way round in one go, whichever way it goes.
+    let mut q = m.initial_q().to_vec();
+    for _ in 0..50 {
+        let target = DragTarget {
+            body: "arm".into(),
+            point: [0.1, 0.0],
+            target: [0.1 * 3.0f64.cos(), 0.1 * 3.0f64.sin()],
+        };
+        let r = drag_solve(&m, &q, &target, &o).unwrap();
+        q = r.q;
+        assert_wound(R, &q, q[2]);
+        if r.settled {
+            break;
+        }
+    }
+    assert!((q[2] - 3.0).abs() < 1e-4, "arm at {}", q[2]);
+}
+
+fn track(id: &str, b: &str, axis_angle: f64) -> JointDef {
+    JointDef::Prismatic(PrismaticDef {
+        id: id.into(),
+        body_a: "g".into(),
+        body_b: b.into(),
+        point_a: [0.0, 0.0],
+        point_b: [0.0, 0.0],
+        axis_angle,
+        relative_angle: 0.0,
+        limits: None,
+    })
+}
+
+/// A rope from a fixed anchor under a pulley (on a vertical slide) to a horizontal slider.
+fn under_pulley() -> SolverModel {
+    let (r, x): (f64, f64) = (0.02, 0.1);
+    let run = (x * x - r * r).sqrt();
+    SolverModel {
+        ground: ground(Pose2::default()),
+        bodies: vec![body("p", 0.0, 0.0), body("e", x, 0.0)],
+        joints: vec![
+            track("v", "p", PI / 2.0),
+            track("h", "e", 0.0),
+            JointDef::Rope(RopeDef {
+                id: "rope".into(),
+                elements: vec![
+                    stop("g", [-x, 0.0], 0.0, RopeSide::Ccw, None),
+                    stop("p", [0.0, 0.0], r, RopeSide::Ccw, None),
+                    stop("e", [0.0, 0.0], 0.0, RopeSide::Ccw, None),
+                ],
+                length: 2.0 * run + r * 2.0 * (r / x).asin(),
+            }),
+        ],
+        drivers: vec![DriverDef {
+            id: "lift".into(),
+            joint_id: "v".into(),
+            coordinate: DriverCoordinate::Displacement,
+        }],
+        characteristic_length: None,
+    }
+}
+
+#[test]
+fn a_pulley_that_leaves_its_rope_is_reported() {
+    let o = SolveOptions::default();
+    let m = CompiledModel::compile(&under_pulley()).unwrap();
+    let solve = |y: f64| solve_pose(&m, &[y], m.initial_q(), &o).unwrap();
+    assert!(solve(0.01).status.converged);
+    // At y = r the rope just runs straight past the pulley: still touching.
+    let touch = solve(0.02);
+    assert!(touch.status.converged, "{}", touch.status.message);
+    let up = solve(0.05);
+    assert!(!up.status.converged);
+    assert_eq!(up.status.conflicting_constraints, vec!["rope".to_string()]);
+    assert!(up.status.message.contains("no longer touches"), "{}", up.status.message);
+    // Sampling stops where it leaves, and says why.
+    let inputs: Vec<f64> = (0..=40).map(|k| k as f64 * 0.001).collect();
+    let spec = SampleSpec {
+        inputs,
+        ..Default::default()
+    };
+    let r = sample(&m, &spec, m.initial_q(), &o).unwrap();
+    assert_eq!(r.stopped_at, Some(21), "{}", r.status.message);
+    assert!(r.status.message.contains("no longer touches"));
+    // A drag stops there: the part does not follow the pointer into an impossible pose.
+    let mut q = m.initial_q().to_vec();
+    for _ in 0..50 {
+        let target = DragTarget {
+            body: "p".into(),
+            point: [0.0, 0.0],
+            target: [0.0, 0.05],
+        };
+        let r = drag_solve(&m, &q, &target, &o).unwrap();
+        assert!(r.status.converged, "{}", r.status.message);
+        q = r.q;
+        if r.settled {
+            break;
+        }
+    }
+    assert!(q[1] <= 0.02 + 1e-6 && q[1] > 0.015, "pulley at {}", q[1]);
+    // Where the drag left it is a pose the mechanism still loads and holds.
+    let again = solve_pose(&m, &[q[1]], &q, &o).unwrap();
+    assert!(again.status.converged, "{}", again.status.message);
+}
+
+#[test]
+fn stops_that_overlap_are_reported() {
+    // An anchor on a slider, driven into the drum its rope winds on.
+    let r: f64 = 0.02;
+    let model = SolverModel {
+        ground: ground(Pose2::default()),
+        bodies: vec![body("drum", 0.0, 0.0), body("s", -0.1, 0.0)],
+        joints: vec![
+            JointDef::Revolute(RevoluteDef {
+                id: "axle".into(),
+                body_a: "g".into(),
+                body_b: "drum".into(),
+                point_a: [0.0, 0.0],
+                point_b: [0.0, 0.0],
+                limits: None,
+            }),
+            track("h", "s", 0.0),
+            JointDef::Rope(RopeDef {
+                id: "rope".into(),
+                elements: vec![
+                    stop("s", [0.0, 0.0], 0.0, RopeSide::Ccw, None),
+                    stop(
+                        "drum",
+                        [0.0, 0.0],
+                        r,
+                        RopeSide::Ccw,
+                        Some(DrumRef {
+                            theta0: 0.0,
+                            phi0: -(r / 0.1).asin(),
+                        }),
+                    ),
+                ],
+                length: (0.01 - r * r).sqrt(),
+            }),
+        ],
+        drivers: vec![DriverDef {
+            id: "push".into(),
+            joint_id: "h".into(),
+            coordinate: DriverCoordinate::Displacement,
+        }],
+        characteristic_length: None,
+    };
+    let o = SolveOptions::default();
+    let m = CompiledModel::compile(&model).unwrap();
+    assert!(solve_pose(&m, &[-0.021], m.initial_q(), &o).unwrap().status.converged);
+    for x in [-0.0199, -0.01, -0.001] {
+        let p = solve_pose(&m, &[x], m.initial_q(), &o).unwrap();
+        assert!(!p.status.converged, "x = {x}");
+        assert!(p.status.message.contains("overlap"), "{}", p.status.message);
+    }
+    let spec = SampleSpec {
+        inputs: (0..=90).map(|k| -0.1 + 0.001 * k as f64).collect(),
+        ..Default::default()
+    };
+    let s = sample(&m, &spec, m.initial_q(), &o).unwrap();
+    let k = s.stopped_at.expect("stops at the drum");
+    assert!((79..=81).contains(&k), "stopped at {k}");
+    assert!(s.codes[..k].iter().all(|&c| c == SAMPLE_VALID) && s.codes[k] == SAMPLE_UNSOLVED);
+    assert!(s.status.message.contains("overlap"), "{}", s.status.message);
+}
+
+#[test]
+fn a_rope_with_nothing_to_move_is_a_status_not_a_crash() {
+    let mut model = route(Pose2::default());
+    model.bodies.clear();
+    let with = |length: f64| {
+        let mut m = model.clone();
+        m.joints = vec![JointDef::Rope(RopeDef {
+            id: "rope".into(),
+            elements: vec![
+                stop("g", [0.0, 0.0], 0.0, RopeSide::Ccw, None),
+                stop("g", [0.1, 0.0], 0.0, RopeSide::Ccw, None),
+            ],
+            length,
+        })];
+        let m = CompiledModel::compile(&m).unwrap();
+        let o = SolveOptions::default();
+        assert_eq!(dof(&m, &[], &o).unwrap().redundant_equations, 1);
+        assert_eq!(velocities(&m, &[], &[], &o).unwrap().rates.len(), 0);
+        solve_pose(&m, &[], &[], &o).unwrap().status
+    };
+    assert!(with(0.1).converged);
+    let s = with(0.2);
+    assert!(!s.converged);
+    assert_eq!(s.conflicting_constraints, vec!["rope".to_string()]);
 }

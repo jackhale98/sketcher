@@ -17,6 +17,7 @@ import { bodyById, jointBodies, partsLeftEmpty } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { bodyPointToWorld } from './coords.ts';
 import { ulid } from './ids.ts';
+import { studyName } from './names.ts';
 import { buildPath, PathCurve, PathError } from './path.ts';
 import type { SolverDriver, SolverJoint, SolverModel } from './solver/api.ts';
 
@@ -484,7 +485,7 @@ export function createDriveCommand(
   const n = doc.studies.filter((s) => s.kind === 'motion').length + 1;
   const study: Study = {
     id: ulid(),
-    name: spec.name ?? `Motion ${n}`,
+    name: spec.name ?? studyName(doc, n, (k) => `Motion ${k}`),
     kind: 'motion',
     driverIds: [driver.id],
     range: [0, 1],

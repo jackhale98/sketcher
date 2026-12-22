@@ -12,6 +12,7 @@ import type {
   SampleResult,
   SolveStatus,
   SolverClearance,
+  SolverModel,
   SolverRequest,
   SolverResponse,
 } from '@mechsketch/app-core';
@@ -77,6 +78,18 @@ export interface WasmModule {
 export interface HandlerOutput {
   response: SolverResponse;
   transfer: Transferable[];
+  /** The WASM solver trapped. Its state is not to be trusted: the worker must be replaced. */
+  crashed?: boolean;
+}
+
+/** The model as JSON. JSON has no NaN or Infinity: they would silently become "not given". */
+function modelJson(model: SolverModel): string {
+  return JSON.stringify(model, (key, value: unknown) => {
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      throw new Error(`invalid model: '${key}' is not a finite number (${value})`);
+    }
+    return value;
+  });
 }
 
 export function createHandler(wasm: WasmModule, now: () => number = () => performance.now()) {
@@ -98,7 +111,7 @@ export function createHandler(wasm: WasmModule, now: () => number = () => perfor
             transfer: [],
           };
         case 'load': {
-          const solver = new wasm.Solver(JSON.stringify(req.model));
+          const solver = new wasm.Solver(modelJson(req.model));
           const handle = nextHandle++;
           models.set(handle, solver);
           const initialPose = solver.initialPose();
@@ -201,12 +214,17 @@ export function createHandler(wasm: WasmModule, now: () => number = () => perfor
           return { response: { id: req.id, ok: true, result }, transfer: [] };
         }
         case 'unload': {
-          models.get(req.handle)?.free();
+          const solver = models.get(req.handle);
           models.delete(req.handle);
+          solver?.free();
           return { response: { id: req.id, ok: true, result: undefined }, transfer: [] };
         }
       }
     } catch (e) {
+      if (e instanceof WebAssembly.RuntimeError) {
+        const error = `the solver crashed on this request (${e.message})`;
+        return { response: { id: req.id, ok: false, error }, transfer: [], crashed: true };
+      }
       const error = e instanceof Error ? e.message : String(e);
       return { response: { id: req.id, ok: false, error }, transfer: [] };
     }

@@ -1,4 +1,4 @@
-import type { Joint, Measurement, PointRef, ProjectDocument } from './generated/project.ts';
+import type { Joint, Measurement, PointRef, ProjectDocument, Stroke } from './generated/project.ts';
 
 export interface IntegrityIssue {
   /** JSON-pointer-like path to the offending value. */
@@ -35,8 +35,15 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
   const errors: IntegrityIssue[] = [];
   const err = (path: string, message: string) => errors.push({ path, message });
 
-  // Unique ids across every entity kind that carries one.
+  // Unique ids across every entity kind that carries one. This runs on every edit, over thousands
+  // of strokes: paths are only put together once there is something to report.
+  const ids = new Set<string>();
+  let claimed = 0;
   const seen = new Map<string, string>();
+  const claimAll = (xs: readonly { id: string }[]) => {
+    for (const x of xs) ids.add(x.id);
+    claimed += xs.length;
+  };
   const claim = (id: string, path: string) => {
     const prev = seen.get(id);
     if (prev !== undefined) err(path, `duplicate id ${id} (also at ${prev})`);
@@ -45,28 +52,39 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
 
   const bodies = new Map(doc.model.bodies.map((b) => [b.id, b]));
   const bodyPoints = new Map<string, Set<string>>();
-  doc.model.bodies.forEach((b, i) => {
-    claim(b.id, `/model/bodies/${i}`);
-    bodyPoints.set(b.id, new Set(b.referencePoints.map((p) => p.id)));
-    b.referencePoints.forEach((p, k) => claim(p.id, `/model/bodies/${i}/referencePoints/${k}`));
-  });
-  doc.sketch.strokes.forEach((s, i) => claim(s.id, `/sketch/strokes/${i}`));
-  doc.sketch.primitives.forEach((p, i) => claim(p.id, `/sketch/primitives/${i}`));
-  doc.model.joints.forEach((j, i) => claim(j.id, `/model/joints/${i}`));
-  doc.model.drivers.forEach((d, i) => claim(d.id, `/model/drivers/${i}`));
-  doc.measurements.forEach((m, i) => claim(m.id, `/measurements/${i}`));
-  doc.studies.forEach((s, i) => claim(s.id, `/studies/${i}`));
-  doc.underlays.forEach((u, i) => claim(u.id, `/underlays/${i}`));
+  for (const b of doc.model.bodies) bodyPoints.set(b.id, new Set(b.referencePoints.map((p) => p.id)));
+  const lists: [string, readonly { id: string }[]][] = [
+    ['/sketch/strokes', doc.sketch.strokes],
+    ['/sketch/primitives', doc.sketch.primitives],
+    ['/model/joints', doc.model.joints],
+    ['/model/drivers', doc.model.drivers],
+    ['/measurements', doc.measurements],
+    ['/studies', doc.studies],
+    ['/underlays', doc.underlays],
+    ['/layers', doc.layers ?? []],
+    ['/annotations', doc.annotations ?? []],
+  ];
+  claimAll(doc.model.bodies);
+  for (const b of doc.model.bodies) claimAll(b.referencePoints);
+  for (const [, xs] of lists) claimAll(xs);
+  if (ids.size !== claimed) {
+    doc.model.bodies.forEach((b, i) => {
+      claim(b.id, `/model/bodies/${i}`);
+      b.referencePoints.forEach((p, k) => claim(p.id, `/model/bodies/${i}/referencePoints/${k}`));
+    });
+    for (const [path, xs] of lists) xs.forEach((x, i) => claim(x.id, `${path}/${i}`));
+  }
+
   const layerIds = new Set((doc.layers ?? []).map((l) => l.id));
-  (doc.layers ?? []).forEach((l, i) => claim(l.id, `/layers/${i}`));
-  const onLayer = (path: string, id: string | undefined) => {
-    if (id !== undefined && !layerIds.has(id)) err(`${path}/layerId`, `unknown layer ${id}`);
-  };
-  doc.sketch.strokes.forEach((s, i) => onLayer(`/sketch/strokes/${i}`, s.layerId));
-  doc.sketch.primitives.forEach((p, i) => onLayer(`/sketch/primitives/${i}`, p.layerId));
-  (doc.annotations ?? []).forEach((a, i) => onLayer(`/annotations/${i}`, a.layerId));
+  const onLayers = (path: string, xs: readonly { layerId?: string }[]) =>
+    xs.forEach((x, i) => {
+      if (x.layerId !== undefined && !layerIds.has(x.layerId))
+        err(`${path}/${i}/layerId`, `unknown layer ${x.layerId}`);
+    });
+  onLayers('/sketch/strokes', doc.sketch.strokes);
+  onLayers('/sketch/primitives', doc.sketch.primitives);
+  onLayers('/annotations', doc.annotations ?? []);
   (doc.annotations ?? []).forEach((a, i) => {
-    claim(a.id, `/annotations/${i}`);
     if (a.ownerBodyId !== undefined && !bodies.has(a.ownerBodyId))
       err(`/annotations/${i}/ownerBodyId`, `unknown body ${a.ownerBodyId}`);
   });
@@ -75,8 +93,10 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
     err('/model/groundBodyId', `ground body ${doc.model.groundBodyId} is not in model.bodies`);
   }
 
-  const strokeIds = new Set(doc.sketch.strokes.map((s) => s.id));
-  const strokes = new Map(doc.sketch.strokes.map((s) => [s.id, s]));
+  // Few sketches refer to strokes by id; the index is built when one does.
+  let strokeIndex: Map<string, Stroke> | null = null;
+  const strokeById = (id: string) =>
+    (strokeIndex ??= new Map(doc.sketch.strokes.map((s) => [s.id, s]))).get(id);
   const primitives = new Map(doc.sketch.primitives.map((p) => [p.id, p]));
   doc.sketch.strokes.forEach((s, i) => {
     if (s.samples.length % SAMPLE_STRIDE !== 0) {
@@ -94,7 +114,7 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
       err(`/sketch/primitives/${i}/ownerBodyId`, `unknown body ${p.ownerBodyId}`);
     }
     p.sourceStrokeIds?.forEach((sid, k) => {
-      if (!strokeIds.has(sid)) err(`/sketch/primitives/${i}/sourceStrokeIds/${k}`, `unknown stroke ${sid}`);
+      if (!strokeById(sid)) err(`/sketch/primitives/${i}/sourceStrokeIds/${k}`, `unknown stroke ${sid}`);
     });
   });
 
@@ -128,7 +148,7 @@ export function checkIntegrity(doc: ProjectDocument): IntegrityReport {
         const owner = (o: string | undefined) =>
           o === j.bodyA || (o === undefined && j.bodyA === doc.model.groundBodyId);
         if ('strokeId' in j.path) {
-          const s = strokes.get(j.path.strokeId);
+          const s = strokeById(j.path.strokeId);
           if (!s) err(`${p}/path/strokeId`, `unknown stroke ${j.path.strokeId}`);
           else if (!owner(s.ownerBodyId))
             err(`${p}/path/strokeId`, `stroke ${s.id} does not belong to body ${j.bodyA}`);

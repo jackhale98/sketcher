@@ -680,7 +680,40 @@ model_struct! {
 }
 
 impl ProjectDocument {
+    /// Read a document, rejecting unknown fields like the JSON Schema does.
+    ///
+    /// serde cannot combine `deny_unknown_fields` with the `flatten` of primitives, joints and
+    /// measurements: a field no type knows would be dropped without a word. Whatever the types
+    /// did not take is missing when they are written back, so that is checked here.
     pub fn from_json(s: &str) -> serde_json::Result<Self> {
-        serde_json::from_str(s)
+        let input: serde_json::Value = serde_json::from_str(s)?;
+        let doc = Self::deserialize(&input)?;
+        match dropped_field(&input, &serde_json::to_value(&doc)?) {
+            None => Ok(doc),
+            Some(path) => Err(serde::de::Error::custom(format!("unknown field `{path}`"))),
+        }
+    }
+}
+
+/// Path of the first object field in `input` that `kept` does not have.
+fn dropped_field(input: &serde_json::Value, kept: &serde_json::Value) -> Option<String> {
+    use serde_json::Value::{Array, Object};
+    let within = |at: String, a, b| {
+        dropped_field(a, b).map(|rest| match rest.starts_with('[') {
+            true => at + &rest,
+            false => at + "." + &rest,
+        })
+    };
+    match (input, kept) {
+        (Object(a), Object(b)) => a.iter().find_map(|(k, v)| match b.get(k) {
+            None => Some(k.clone()),
+            Some(w) => within(k.clone(), v, w),
+        }),
+        (Array(a), Array(b)) => a
+            .iter()
+            .zip(b)
+            .enumerate()
+            .find_map(|(i, (v, w))| within(format!("[{i}]"), v, w)),
+        _ => None,
     }
 }

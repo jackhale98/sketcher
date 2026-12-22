@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand } from '../src/commands.ts';
+import { boxesOverlap } from '../src/geometry.ts';
 import { DEFAULT_SNAP, snapLineEnd, snapPoint, snapRadius } from '../src/snapping.ts';
 import { entitiesInside, GridIndex, hitAll, hitTest, SceneIndex } from '../src/spatial.ts';
 import { docWith, seg, stroke } from './helpers.ts';
@@ -122,5 +123,41 @@ describe('snapping', () => {
     });
     expect(snapRadius(0.01234, off)).toBe(0.01234);
     expect(snapRadius(0.01234, DEFAULT_SNAP)).toBeCloseTo(0.012, 12);
+  });
+});
+
+describe('a view wider than the grid is worth walking', () => {
+  it('GridIndex.query agrees with brute force at every box size', () => {
+    let seed = 3;
+    const R = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const g = new GridIndex(0.01);
+    const boxes = Array.from({ length: 200 }, (_, i) => {
+      const [x, y, w] = [R() * 4 - 2, R() * 4 - 2, R() * (i % 20 ? 0.1 : 3)];
+      const b = { minX: x, minY: y, maxX: x + w, maxY: y + w / 2 };
+      g.insert(String(i), b);
+      return b;
+    });
+    for (const size of [0.02, 0.5, 0.99, 1.01, 3, 100]) {
+      for (let k = 0; k < 10; k++) {
+        const q = { minX: R() * 4 - 2, minY: R() * 4 - 2, maxX: 0, maxY: 0 };
+        q.maxX = q.minX + size;
+        q.maxY = q.minY + size;
+        const want = boxes.flatMap((b, i) => (boxesOverlap(b, q) ? [String(i)] : []));
+        expect(g.query(q).sort(), `size ${size}`).toEqual(want.sort());
+      }
+    }
+  });
+
+  it('everything on the sheet is still drawn and selectable zoomed far out', () => {
+    const [a, b] = [seg(0, 0, 0.05, 0), seg(0, 0.02, 0.05, 0.02)];
+    const d = docWith([], [a, b]);
+    const idx = new SceneIndex();
+    idx.sync(d);
+    for (const zoom of [1, 0.2, 0.15, 0.1, 0.01]) {
+      const [w, h] = [(1400 * 0.00025) / zoom, (900 * 0.00025) / zoom];
+      const view = { minX: -w / 2, minY: -h / 2, maxX: w / 2, maxY: h / 2 };
+      expect(idx.visible(view).sort(), `zoom ${zoom}`).toEqual([a.id, b.id].sort());
+      expect(entitiesInside(idx, view).sort(), `zoom ${zoom}`).toEqual([a.id, b.id].sort());
+    }
   });
 });

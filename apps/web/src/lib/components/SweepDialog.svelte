@@ -4,6 +4,7 @@
     formatLength,
     isApproximate,
     metresToUnit,
+    parseNumber,
     partPivot,
     unitToMetres,
     type Point,
@@ -60,12 +61,12 @@
   $effect(() => {
     if (bodyId && !dialog.open && !picking) {
       error = null;
+      // Points and paths picked for the last part mean nothing for this one.
       pin = null;
+      centre = null;
+      path = preset?.path ?? null;
       selected = new Set(editor.doc.measurements.map((m) => m.id));
-      if (preset) {
-        path = preset.path;
-        setKind('path');
-      }
+      if (preset) setKind('path');
       dialog.showModal();
     } else if (!bodyId && dialog.open) dialog.close();
   });
@@ -93,39 +94,52 @@
   }
 
   /** Hide the dialog while the person taps the canvas, then come back. */
-  function pickOnCanvas(start: (resume: () => void) => void) {
+  function pickOnCanvas(start: (resume: () => void, cancelled: (back: boolean) => void) => void) {
     picking = true;
     dialog.close();
-    start(() => {
+    const resume = () => {
       picking = false;
       error = editor.notice;
       editor.notice = null;
       dialog.showModal();
+    };
+    // Escape comes back here without a point; choosing another tool leaves the sweep.
+    start(resume, (back) => {
+      if (back) resume();
+      else {
+        picking = false;
+        onclose();
+      }
     });
   }
 
   function pickPath() {
     const id = bodyId!;
-    pickOnCanvas((resume) =>
-      editor.pickSweepPath(id, (ref) => {
-        if (ref) {
-          path = ref;
-          wholePath();
-        }
-        resume();
-      }),
+    pickOnCanvas((resume, cancelled) =>
+      editor.pickSweepPath(
+        id,
+        (ref) => {
+          if (ref) {
+            path = ref;
+            wholePath();
+          }
+          resume();
+        },
+        cancelled,
+      ),
     );
   }
 
   function pickPin() {
     const id = bodyId!;
-    pickOnCanvas((resume) =>
+    pickOnCanvas((resume, cancelled) =>
       editor.pickSweepCentre(
         id,
         (p) => {
           pin = p;
           resume();
         },
+        cancelled,
         'Tap the point of the part that rides the path',
       ),
     );
@@ -137,22 +151,32 @@
 
   function pickCentre() {
     const id = bodyId!;
-    pickOnCanvas((resume) =>
-      editor.pickSweepCentre(id, (p) => {
-        centre = p;
-        resume();
-      }),
+    pickOnCanvas((resume, cancelled) =>
+      editor.pickSweepCentre(
+        id,
+        (p) => {
+          centre = p;
+          resume();
+        },
+        cancelled,
+      ),
     );
   }
 
   function run(e: SubmitEvent) {
     e.preventDefault();
     if (!bodyId) return;
-    const a = Number(from.replace(',', '.'));
-    const b = Number(to.replace(',', '.'));
-    const n = Math.round(Number(steps));
-    if (![a, b, n].every(Number.isFinite)) {
+    const a = parseNumber(from);
+    const b = parseNumber(to);
+    const s = parseNumber(String(steps));
+    if (a === null || b === null || s === null) {
       error = 'Enter numbers for the range and steps.';
+      return;
+    }
+    const n = Math.round(s);
+    const dir = parseNumber(direction);
+    if (kind === 'slide' && dir === null) {
+      error = 'Enter the direction as a number of degrees.';
       return;
     }
     if (kind === 'path' && !path) {
@@ -176,7 +200,7 @@
           ? editor.createSweep({
               bodyId,
               kind,
-              axisAngle: (Number(direction) * Math.PI) / 180,
+              axisAngle: (dir! * Math.PI) / 180,
               from: unitToMetres(a, u.length),
               to: unitToMetres(b, u.length),
               steps: n,

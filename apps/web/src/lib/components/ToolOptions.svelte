@@ -28,6 +28,10 @@
 
   const sel = $derived(editor.suggestion);
   let noteText = $state('');
+  // Each note starts empty: text typed for one that was cancelled does not wait for the next.
+  $effect(() => {
+    if (!editor.pendingNote) noteText = '';
+  });
   const looseMembers = $derived(
     sel?.kind === 'pin' ? sel.members.filter((m) => m.kind === 'item').length : 0,
   );
@@ -62,7 +66,6 @@
         onsubmit={(e) => {
           e.preventDefault();
           editor.addNote(noteText);
-          noteText = '';
         }}
       >
         <!-- svelte-ignore a11y_autofocus (the form appears because the user just tapped to add a note) -->

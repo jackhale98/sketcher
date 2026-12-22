@@ -4,7 +4,9 @@
   import type { Editor } from '../editor.svelte.ts';
   import { pwa } from '../pwa.svelte.ts';
   import { build } from '../version.ts';
+  import { applyTyped } from '../typed-number.ts';
   import Icon from './Icon.svelte';
+  import Notice from './Notice.svelte';
   import { NATIVE_INK_LABELS, nativeBridge, type NativeInkMode } from '../native-ink.ts';
   import { EINK_LABELS, cleanScreen, type EinkPref } from '../eink.ts';
   import { nativeFiles } from '../native-files.ts';
@@ -37,6 +39,8 @@
   const lengthStep = $derived(Number(metresToUnit(editor.prefs.snap.lengthStep, u.length).toPrecision(6)));
   const angleStepDeg = $derived(Math.round(((editor.prefs.snap.angleStep * 180) / Math.PI) * 1000) / 1000);
 
+  const say = (message: string) => (editor.notice = message);
+  const atLeastZero = (v: number) => (v < 0 ? 'A step cannot be negative (0 turns it off).' : null);
   function setSnap(patch: Partial<typeof editor.prefs.snap>) {
     editor.prefs.snap = { ...editor.prefs.snap, ...patch };
     editor.savePrefs();
@@ -57,6 +61,7 @@
   </div>
 
   <div class="pad">
+    {#if open}<Notice {editor} testid="settings-notice" />{/if}
     <div class="ui-label first">This sketch</div>
     <div class="ui-group">
       <label class="ui-row">
@@ -132,7 +137,10 @@
             setUnits({ lengthPrecision: Number((e.currentTarget as HTMLSelectElement).value) })}
           aria-label="Length decimals"
         >
-          {#each [0, 1, 2, 3, 4] as n (n)}<option value={String(n)}>{n} decimals</option>{/each}
+          {#each [0, 1, 2, 3, 4] as n (n)}<option value={String(n)}>
+              {n}
+              {n === 1 ? 'decimal' : 'decimals'}
+            </option>{/each}
         </select>
       </div>
       <div class="ui-row">
@@ -150,7 +158,10 @@
           onchange={(e) => setUnits({ anglePrecision: Number((e.currentTarget as HTMLSelectElement).value) })}
           aria-label="Angle decimals"
         >
-          {#each [0, 1, 2, 3] as n (n)}<option value={String(n)}>{n} decimals</option>{/each}
+          {#each [0, 1, 2, 3] as n (n)}<option value={String(n)}>
+              {n}
+              {n === 1 ? 'decimal' : 'decimals'}
+            </option>{/each}
         </select>
       </div>
     </div>
@@ -209,14 +220,17 @@
         <span class="ui-grow">Length step <span class="ui-value">(0 = off)</span></span>
         <span class="ui-field">
           <input
-            type="number"
-            min="0"
-            step="any"
+            type="text"
+            inputmode="decimal"
             value={lengthStep}
-            onchange={(e) => {
-              const v = Number((e.currentTarget as HTMLInputElement).value);
-              if (v >= 0) setSnap({ lengthStep: unitToMetres(v, u.length) });
-            }}
+            onchange={(e) =>
+              applyTyped(
+                say,
+                e.currentTarget,
+                String(lengthStep),
+                (v) => setSnap({ lengthStep: unitToMetres(v, u.length) }),
+                atLeastZero,
+              )}
             onkeydown={(e) => e.stopPropagation()}
           />
           <span class="ui-unit">{u.length}</span>
@@ -226,14 +240,17 @@
         <span class="ui-grow">Angle step <span class="ui-value">(0 = off)</span></span>
         <span class="ui-field">
           <input
-            type="number"
-            min="0"
-            step="any"
+            type="text"
+            inputmode="decimal"
             value={angleStepDeg}
-            onchange={(e) => {
-              const v = Number((e.currentTarget as HTMLInputElement).value);
-              if (v >= 0) setSnap({ angleStep: (v * Math.PI) / 180 });
-            }}
+            onchange={(e) =>
+              applyTyped(
+                say,
+                e.currentTarget,
+                String(angleStepDeg),
+                (v) => setSnap({ angleStep: (v * Math.PI) / 180 }),
+                atLeastZero,
+              )}
             onkeydown={(e) => e.stopPropagation()}
           />
           <span class="ui-unit">°</span>

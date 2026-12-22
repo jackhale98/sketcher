@@ -172,6 +172,7 @@ test('coupler-point trace, a joint range, and out-of-range steps flagged on the 
 
   // Limit the crank to 0–180° (typed in the range dial): the motion follows the range.
   await page.getByTestId('study-panel').getByRole('button', { name: 'Close motion' }).click();
+  await page.keyboard.press('Escape'); // phones: the open details cover the crank
   await tap(page, 100, 270);
   await details(page);
   await crankPin.getByTestId('joint-range').click();

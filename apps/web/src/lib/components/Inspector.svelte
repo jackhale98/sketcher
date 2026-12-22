@@ -11,7 +11,8 @@
     metresToUnit,
     unitToMetres,
     isDrivable,
-    jointLabel,
+    jointLabels,
+    parseNumber,
     mechanismJointsOf,
     bodyLayer,
     sharedShafts,
@@ -19,6 +20,7 @@
   import type { Measurement } from '@mechsketch/schema';
   import { sampleCount, strokeChord } from '@mechsketch/sketch';
   import type { Editor } from '../editor.svelte.ts';
+  import { applyTyped, notANumber } from '../typed-number.ts';
   import Icon from './Icon.svelte';
 
   let { editor, onsweep }: { editor: Editor; onsweep: (bodyId: string) => void } = $props();
@@ -65,28 +67,32 @@
   const u = $derived(d.units);
   /** The dimension pinned when the scale was set; editing it rescales the whole sheet. */
   const scaleDimId = $derived(findScaleDimension(editor.doc)?.id ?? null);
-  let scaleError = $state<string | null>(null);
-  function rescale(e: Event) {
-    const v = Number((e.currentTarget as HTMLInputElement).value);
-    if (!(v > 0) || !Number.isFinite(v)) {
-      scaleError = 'Enter a positive length.';
-      return;
-    }
-    scaleError = null;
-    editor.setScaleDimension(unitToMetres(v, u.length));
-  }
   const approx = $derived(isApproximate(d));
   const L = (m: number) => formatLength(m, u, { approximate: approx });
   const A = (t: number) => formatAngle(t, u);
   const fieldValue = (m: number) =>
     String(Number(metresToUnit(m, u.length).toFixed(Math.max(u.lengthPrecision, 3))));
-  const num = (e: Event) => Number((e.currentTarget as HTMLInputElement).value.replace(',', '.'));
+  const say = (message: string) => (editor.notice = message);
+  const positive = (v: number) => (v > 0 ? null : 'Enter a length above 0.');
+  /** A length field changed: apply it, or put `was` back. */
+  const commitLength = (e: Event, was: string, apply: (metres: number) => boolean) =>
+    applyTyped(
+      say,
+      e.currentTarget as HTMLInputElement,
+      was,
+      (v) => apply(unitToMetres(v, u.length)),
+      positive,
+    );
 
-  function commitLength(e: Event, apply: (metres: number) => void) {
-    const input = e.currentTarget as HTMLInputElement;
-    const v = num(e);
-    if (Number.isFinite(v) && v > 0) apply(unitToMetres(v, u.length));
-    else input.value = input.defaultValue;
+  function moveBy(bodyId: string) {
+    const [dx, dy] = [parseNumber(moveX), parseNumber(moveY)];
+    if (dx === null || dy === null) say(notANumber(dx === null ? moveX : moveY));
+    else editor.movePart(bodyId, unitToMetres(dx, u.length), unitToMetres(dy, u.length));
+  }
+  function rotateBy(bodyId: string) {
+    const deg = parseNumber(turn);
+    if (deg === null) say(notANumber(turn));
+    else editor.rotatePart(bodyId, (deg * Math.PI) / 180);
   }
 
   function onKey(e: KeyboardEvent) {
@@ -148,6 +154,21 @@
     seenRequest = request;
     seenMade = made;
   });
+  // Phones: while something is picked on the drawing, the details step aside.
+  $effect(() => {
+    if (editor.toolName === 'pick' && !viewport.wide) expanded = false;
+  });
+  // Phones: opening the details must not hide the part they are about.
+  let panel = $state<HTMLElement>();
+  $effect(() => {
+    if (!expanded || viewport.wide || !panel) return;
+    const canvas = document.querySelector('[data-testid="sketch-canvas"]');
+    if (!canvas) return;
+    const top = panel.getBoundingClientRect().top - canvas.getBoundingClientRect().top;
+    // Closed again, the drawing goes back to where it was.
+    const back = untrack(() => editor.revealSelection(top));
+    return () => untrack(back);
+  });
   let swipeY: number | null = null;
   /** The whole top row is the handle: swipe it up or down, or tap it (its buttons excepted). */
   function handleDown(e: PointerEvent) {
@@ -194,16 +215,15 @@
     }
   });
 
-  function setTarget(m: Measurement, patch: { op?: string; value?: number; tolerance?: number }) {
+  function setTarget(m: Measurement, patch: { op?: string; value?: number; tolerance?: number }): boolean {
     const op = (patch.op ?? m.target?.op ?? '>=') as '>=' | '<=' | '==';
     if (patch.op === '') {
       const { target: _t, ...rest } = m;
-      editor.updateMeasurement(rest as Measurement);
-      return;
+      return editor.updateMeasurement(rest as Measurement);
     }
     const value = patch.value ?? m.target?.value ?? 0;
     const tolerance = patch.tolerance ?? m.target?.tolerance;
-    editor.updateMeasurement({
+    return editor.updateMeasurement({
       ...m,
       target: { op, value, ...(tolerance ? { tolerance } : {}) },
     } as Measurement);
@@ -231,6 +251,7 @@
     class:dragging={editor.dragging}
     aria-label="Selection"
     data-testid="inspector"
+    bind:this={panel}
   >
     <button
       class="handle"
@@ -302,12 +323,13 @@
         <label class="row">
           <span>Length</span>
           {#key p}
+            {@const was = fieldValue(p.typedLength ?? len)}
             <input
               type="text"
               inputmode="decimal"
               class="num"
-              value={fieldValue(p.typedLength ?? len)}
-              onchange={(e) => commitLength(e, (m) => editor.setSegmentLength(p.id, m))}
+              value={was}
+              onchange={(e) => commitLength(e, was, (m) => editor.setSegmentLength(p.id, m))}
               onkeydown={onKey}
               data-testid="length-input"
             />
@@ -329,12 +351,13 @@
         <label class="row">
           <span>Radius</span>
           {#key p}
+            {@const was = fieldValue(p.radius)}
             <input
               type="text"
               inputmode="decimal"
               class="num"
-              value={fieldValue(p.radius)}
-              onchange={(e) => commitLength(e, (m) => editor.setRadius(p.id, m))}
+              value={was}
+              onchange={(e) => commitLength(e, was, (m) => editor.setRadius(p.id, m))}
               onkeydown={onKey}
             />
           {/key}
@@ -391,19 +414,20 @@
                     : ''}
                 </span>
                 {#key g}
+                  {@const was = fieldValue(
+                    g.kind === 'segment'
+                      ? (g.typedLength ?? Math.hypot(g.end.x - g.start.x, g.end.y - g.start.y))
+                      : g.kind === 'circle' || g.kind === 'arc'
+                        ? 2 * g.radius
+                        : 0,
+                  )}
                   <input
                     type="text"
                     inputmode="decimal"
                     class="num"
-                    value={fieldValue(
-                      g.kind === 'segment'
-                        ? (g.typedLength ?? Math.hypot(g.end.x - g.start.x, g.end.y - g.start.y))
-                        : g.kind === 'circle' || g.kind === 'arc'
-                          ? 2 * g.radius
-                          : 0,
-                    )}
+                    value={was}
                     onchange={(e) =>
-                      commitLength(e, (m) =>
+                      commitLength(e, was, (m) =>
                         editor.resizeGeometry(g.id, g.kind === 'segment' ? { length: m } : { radius: m / 2 }),
                       )}
                     onkeydown={onKey}
@@ -470,17 +494,7 @@
             aria-label="Move by y"
             onkeydown={onKey}
           />
-          <button
-            onclick={() =>
-              editor.movePart(
-                b.id,
-                unitToMetres(Number(moveX) || 0, u.length),
-                unitToMetres(Number(moveY) || 0, u.length),
-              )}
-            data-testid="move-by"
-          >
-            Move
-          </button>
+          <button onclick={() => moveBy(b.id)} data-testid="move-by"> Move </button>
         </div>
         <div class="row">
           <span>Rotate by</span>
@@ -493,9 +507,7 @@
             onkeydown={onKey}
           />
           <span class="unit">°</span>
-          <button onclick={() => editor.rotatePart(b.id, ((Number(turn) || 0) * Math.PI) / 180)}>
-            Rotate
-          </button>
+          <button onclick={() => rotateBy(b.id)} data-testid="rotate-by">Rotate</button>
         </div>
         <p class="hint">
           {#if editor.mechanism.isJointed(editor.doc, b.id)}
@@ -507,6 +519,7 @@
           {/if}
         </p>
         {@const joints = mechanismJointsOf(editor.doc, b.id)}
+        {@const labels = jointLabels(editor.doc, joints, b.id)}
         <div class="joints" data-testid="part-joints">
           <span class="label">Joints</span>
           {#if joints.length}
@@ -515,7 +528,7 @@
                 {@const driver = editor.doc.model.drivers.find((x) => x.jointId === j.id)}
                 {@const motion = driver && editor.doc.studies.find((st) => st.driverIds.includes(driver.id))}
                 <li>
-                  <span>{jointLabel(editor.doc, j, b.id)}</span>
+                  <span>{labels.get(j.id)}</span>
                   {#if isDrivable(j)}
                     <button
                       class="mini"
@@ -551,7 +564,7 @@
                     <button
                       class="mini"
                       onclick={() => editor.undriveJoint(j.id)}
-                      aria-label="Stop driving: {jointLabel(editor.doc, j, b.id)}"
+                      aria-label="Stop driving: {labels.get(j.id)}"
                       data-testid="undrive-joint"
                     >
                       Stop drive
@@ -564,7 +577,7 @@
                   <button
                     class="icon"
                     onclick={() => editor.deleteJoint(j.id)}
-                    aria-label="Delete joint: {jointLabel(editor.doc, j, b.id)}"
+                    aria-label="Delete joint: {labels.get(j.id)}"
                   >
                     <Icon name="trash" size={16} />
                   </button>
@@ -631,12 +644,14 @@
         {:else if ev?.value && m.id === scaleDimId && ev.value.kind === 'distance'}
           <label class="row" data-testid="scale-dimension">
             <span>Scale length</span>
-            {#key ev.value.value}<input
+            {#key ev.value.value}
+              {@const was = String(Number(metresToUnit(ev.value.value, u.length).toFixed(4)))}
+              <input
                 type="text"
                 inputmode="decimal"
                 class="num short"
-                value={String(Number(metresToUnit(ev.value.value, u.length).toFixed(4)))}
-                onchange={rescale}
+                value={was}
+                onchange={(e) => commitLength(e, was, (m) => editor.setScaleDimension(m))}
                 onkeydown={onKey}
                 aria-label="Scale dimension length"
                 data-testid="scale-length"
@@ -646,7 +661,6 @@
           <p class="hint">
             This dimension sets the scale. Change its length to rescale the whole sheet (undoable).
           </p>
-          {#if scaleError}<p class="broken" role="alert">{scaleError}</p>{/if}
         {:else if ev?.value}
           <p
             class="value num"
@@ -689,12 +703,14 @@
             </select>
             {#if m.target}
               {#key m.target}
+                {@const was = String(Number(toDisplay(m, m.target.value).toFixed(4)))}
                 <input
                   type="text"
                   inputmode="decimal"
                   class="num short"
-                  value={String(Number(toDisplay(m, m.target.value).toFixed(4)))}
-                  onchange={(e) => setTarget(m, { value: fromDisplay(m, num(e)) })}
+                  value={was}
+                  onchange={(e) =>
+                    applyTyped(say, e.currentTarget, was, (v) => setTarget(m, { value: fromDisplay(m, v) }))}
                   onkeydown={onKey}
                   aria-label="Target value"
                   data-testid="target-value"
@@ -707,12 +723,20 @@
             <label class="row">
               <span>± tolerance</span>
               {#key m.target}
+                {@const was = String(Number(toDisplay(m, m.target.tolerance ?? 0).toFixed(4)))}
                 <input
                   type="text"
                   inputmode="decimal"
                   class="num short"
-                  value={String(Number(toDisplay(m, m.target.tolerance ?? 0).toFixed(4)))}
-                  onchange={(e) => setTarget(m, { tolerance: Math.max(0, fromDisplay(m, num(e))) })}
+                  value={was}
+                  onchange={(e) =>
+                    applyTyped(
+                      say,
+                      e.currentTarget,
+                      was,
+                      (v) => setTarget(m, { tolerance: fromDisplay(m, v) }),
+                      (v) => (v < 0 ? 'A tolerance cannot be negative.' : null),
+                    )}
                   onkeydown={onKey}
                 />
               {/key}
@@ -739,23 +763,27 @@
             max="1"
             step="0.05"
             value={img.opacity}
-            onchange={(e) => editor.updateUnderlay({ ...img, opacity: num(e) })}
+            onchange={(e) => editor.updateUnderlay({ ...img, opacity: Number(e.currentTarget.value) })}
             aria-label="Image opacity"
           />
         </label>
         <label class="row">
           <span>Rotation</span>
           {#key img.transform.theta}
+            {@const was = String(Number(((img.transform.theta * 180) / Math.PI).toFixed(2)))}
             <input
               type="text"
               inputmode="decimal"
               class="num short"
-              value={String(Number(((img.transform.theta * 180) / Math.PI).toFixed(2)))}
+              value={was}
               onchange={(e) =>
-                editor.updateUnderlay(
-                  { ...img, transform: { ...img.transform, theta: (num(e) * Math.PI) / 180 } },
-                  'Rotate image',
+                applyTyped(say, e.currentTarget, was, (deg) =>
+                  editor.updateUnderlay(
+                    { ...img, transform: { ...img.transform, theta: (deg * Math.PI) / 180 } },
+                    'Rotate image',
+                  ),
                 )}
+              data-testid="image-rotation"
               onkeydown={onKey}
             />
           {/key}
@@ -966,8 +994,15 @@
   .joints .group li:first-child {
     border-top: 0;
   }
+  /* The joint's name and its delete button share the first line; the rest wraps below. */
   .joints li > span {
-    flex: 1;
+    flex: 1 1 calc(100% - 52px);
+  }
+  .joints li > .icon {
+    order: 1;
+  }
+  .joints li > .mini {
+    order: 2;
   }
   .list button {
     display: flex;

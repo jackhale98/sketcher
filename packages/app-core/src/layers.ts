@@ -10,6 +10,7 @@ import type { Annotation, Layer, Primitive, ProjectDocument, Stroke } from '@mec
 import { deletionClosure, jointBodies } from './bodies.ts';
 import type { Command } from './commands.ts';
 import { ulid } from './ids.ts';
+import { freeName } from './names.ts';
 
 /** Layer colours: distinct on paper and for colour-blind viewers; no red (selection, warnings). */
 export const LAYER_COLORS: readonly { color: string | null; name: string }[] = [
@@ -93,7 +94,13 @@ function newLayer(doc: ProjectDocument, name?: string): Layer {
   const color = LAYER_COLORS.slice(1).find((c) => !used.has(c.color!))?.color;
   return {
     id: ulid(),
-    name: name ?? `Layer ${n + 1}`,
+    name:
+      name ??
+      freeName(
+        layersOf(doc).map((l) => l.name),
+        n + 1,
+        (k) => `Layer ${k}`,
+      ),
     ...(color ? { color } : {}),
     visible: true,
     locked: false,

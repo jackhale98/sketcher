@@ -1,16 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import {
-  corruptSavedDoc,
-  gesture,
-  line,
-  savedDoc,
-  tool,
-  details,
-  primeOffline,
-  goOffline,
-  goOnline,
-} from './helpers';
+import { corruptSavedDoc, gesture, line, savedDoc, tool, details, primeOffline, serveApp } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -258,22 +248,20 @@ test('screenshots of a small sketch', async ({ page }, info) => {
   await page.screenshot({ path: `test-results/screenshots/${info.project.name}-sketch.png` });
 });
 
-test(
-  'works offline: the sketch reopens and you can keep drawing',
-  { tag: '@browsers' },
-  async ({ page, context }) => {
-    await gesture(page, line([60, 200], [200, 200]), { kind: 'pen' });
-    await savedDoc(page);
-    // The service worker in control first (one online reload), then offline.
-    await primeOffline(page);
-    await goOffline(context);
-    await page.reload();
-    await expect(page.getByTestId('save-status')).toHaveText('Saved');
-    await gesture(page, line([60, 260], [200, 260]), { kind: 'pen', id: 12 });
-    expect((await savedDoc(page))!.sketch.strokes).toHaveLength(2);
-    await goOnline(context);
-  },
-);
+test('works offline: the sketch reopens and you can keep drawing', { tag: '@browsers' }, async ({ page }) => {
+  const site = await serveApp();
+  await page.goto(site.url);
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  await gesture(page, line([60, 200], [200, 200]), { kind: 'pen' });
+  await savedDoc(page);
+  // The service worker in control first (one online reload), then offline.
+  await primeOffline(page);
+  await site.stop();
+  await page.reload();
+  await expect(page.getByTestId('save-status')).toHaveText('Saved');
+  await gesture(page, line([60, 260], [200, 260]), { kind: 'pen', id: 12 });
+  expect((await savedDoc(page))!.sketch.strokes).toHaveLength(2);
+});
 
 // WebKit (iPhone/iPad) drops single straight segments stroked under the large metre→pixel
 // transform, so the renderer must draw straight lines in device pixels. Chrome draws them either

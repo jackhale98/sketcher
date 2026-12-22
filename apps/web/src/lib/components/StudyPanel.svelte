@@ -4,6 +4,7 @@
     formatLength,
     isApproximate,
     metresToUnit,
+    parseNumber,
     unitToMetres,
     studyMeasurementIds,
     studySeries,
@@ -13,7 +14,7 @@
     type ProbeSeries,
     studyCsv,
   } from '@mechsketch/app-core';
-  import { download, fileName } from '../download.ts';
+  import { fileName } from '../download.ts';
   import { build } from '../version.ts';
   import type { Measurement } from '@mechsketch/schema';
   import type { Editor } from '../editor.svelte.ts';
@@ -75,8 +76,12 @@
   });
   function applyRange(e: SubmitEvent) {
     e.preventDefault();
-    const num = (x: string) => Number(x.replace(',', '.'));
-    if (study) editor.setMotionRange(study.id, toSI(num(from)), toSI(num(to)), num(steps));
+    const [a, b, n] = [from, to, String(steps)].map(parseNumber);
+    if (a == null || b == null || n == null) {
+      editor.notice = 'Enter numbers for the range and steps.';
+      return;
+    }
+    if (study) editor.setMotionRange(study.id, toSI(a), toSI(b), n);
   }
   // Solver codes per sample: 0 valid, 1 solved but a joint is outside its range, 2 not solved.
   const limitSteps = $derived((r?.codes ?? []).flatMap((c, i) => (c === 1 ? [i] : [])));
@@ -116,13 +121,16 @@
 
   // Plots (plan §11.2): any probe series, stacked, sharing the input axis and the cursor.
   let speedText = $state('');
+  // The study shown, not its latest evaluation: moving a part evaluates it again, and what was
+  // typed and picked here stays.
+  const studyId = $derived(r?.studyId);
   $effect(() => {
-    void r?.studyId;
+    void studyId;
     speedText = angleDriven ? '60' : '10';
   });
   const speed = $derived.by(() => {
-    const v = Number(speedText.replace(',', '.'));
-    if (!Number.isFinite(v) || v === 0) return undefined;
+    const v = parseNumber(speedText);
+    if (v === null || v === 0) return undefined;
     return angleDriven ? (v * 2 * Math.PI) / 60 : unitToMetres(v, u.length);
   });
   let byTime = $state(false);
@@ -147,7 +155,7 @@
   });
   let shown = $state<string[] | null>(null);
   $effect(() => {
-    void r?.studyId;
+    void studyId;
     shown = null;
   });
   // Until something is picked: the minimum clearance, else the first scalar measurement, else a
@@ -181,7 +189,7 @@
       { appVersion: build.version, commit: build.commit, exportedAt: new Date().toISOString() },
       { speed },
     );
-    download(fileName(`${editor.doc.title} - ${study.name}`, 'csv'), text, 'text/csv;charset=utf-8');
+    editor.saveOut(fileName(`${editor.doc.title} - ${study.name}`, 'csv'), text, 'text/csv;charset=utf-8');
   }
   const fmt = (v: number) => {
     const a = Math.abs(v);
@@ -538,6 +546,8 @@
   }
   .step {
     display: flex;
+    /* The position goes to a line of its own on the narrowest phones. */
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
   }
@@ -556,6 +566,7 @@
     border: 2px solid #000;
   }
   .pos {
+    margin-left: auto;
     white-space: nowrap;
   }
   .summary {

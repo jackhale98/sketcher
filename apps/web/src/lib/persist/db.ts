@@ -7,10 +7,15 @@
  * - meta: current document id and app preferences.
  * - blobs: underlay image files, referenced by underlay `source.blobId`.
  * - trash: deleted sketches, kept for TRASH_DAYS so a delete can be undone (Recently deleted).
+ *
+ * Several windows can share this storage. Each stored sketch counts its saves (`rev`), and a save
+ * from a window that has not seen the latest one is refused (ChangedElsewhere) instead of
+ * overwriting it. A page that is going away has no time for a normal save, so it leaves its
+ * unsaved document as one write (`leaving:<window>` in meta), which the next start puts in place.
  */
 
 import Dexie, { type Table } from 'dexie';
-import { createDocument } from '@mechsketch/app-core';
+import { clampName, createDocument, TITLE_MAX, ulid } from '@mechsketch/app-core';
 import { loadDocument, type ProjectDocument } from '@mechsketch/schema';
 
 interface DocRow {
@@ -18,6 +23,13 @@ interface DocRow {
   doc: ProjectDocument;
   title: string;
   modifiedAt: string;
+  /** Counts saves, so a window can tell that another one saved since it last looked. */
+  rev?: number;
+}
+/** What a closing page left unsaved, and the save it was based on (null: never saved). */
+interface LeftBehind {
+  doc: ProjectDocument;
+  seen: number | null;
 }
 interface SnapshotRow {
   seq?: number;
@@ -72,9 +84,26 @@ class SketchDB extends Dexie {
 
 const SNAPSHOT_EVERY_MS = 2 * 60 * 1000;
 const SNAPSHOTS_KEPT = 5;
+const LEAVING = 'leaving:';
+const CHANNEL = 'mechsketch-saves';
+
+/** Another window saved (or deleted) this sketch since this window last read or wrote it. */
+export class ChangedElsewhere extends Error {
+  constructor(readonly how: 'changed' | 'deleted') {
+    super(`This sketch was ${how} in another window.`);
+    this.name = 'ChangedElsewhere';
+  }
+}
+
+/** A title for a second copy of a sketch, within the title limit. */
+export function copyTitle(title: string, note = 'copy'): string {
+  return clampName(title, TITLE_MAX, ` (${note})`);
+}
 
 export interface LoadResult {
   doc: ProjectDocument;
+  /** What was put right in a slightly damaged sketch, in words. */
+  repaired?: string[];
   /**
    * Set when the stored document could not be opened and a snapshot (or a new document) was used.
    * `newer`: it was saved by a newer version of the app, not damaged.
@@ -98,6 +127,14 @@ export const TRASH_DAYS = 30;
 export class Store {
   private db: SketchDB | null = null;
   readonly available: boolean;
+  /** The save each sketch was at when this window last read or wrote it. */
+  private seen = new Map<string, number>();
+  private readonly window = ulid();
+  /** modifiedAt of the document left behind by saveOnLeave, until a normal save has it too. */
+  private left: string | null = null;
+  private channel: BroadcastChannel | null = null;
+  /** Another window saved the sketch with this id. */
+  onSavedElsewhere: ((id: string) => void) | null = null;
 
   constructor() {
     let ok = typeof indexedDB !== 'undefined';
@@ -118,13 +155,31 @@ export class Store {
 
   async open(): Promise<void> {
     await this.d.open();
+    if (typeof BroadcastChannel !== 'undefined') {
+      this.channel = new BroadcastChannel(CHANNEL);
+      this.channel.onmessage = (e) => this.onSavedElsewhere?.(String(e.data));
+    }
+    await this.takeInLeftBehind();
   }
 
-  async save(doc: ProjectDocument, now = Date.now()): Promise<void> {
+  /**
+   * Save the working copy. Throws ChangedElsewhere, writing nothing, when another window has
+   * saved or deleted the sketch since; `recreate` saves a deleted one again.
+   */
+  async save(doc: ProjectDocument, opts: { recreate?: boolean } = {}, now = Date.now()): Promise<void> {
     const d = this.d;
+    const seen = this.seen.get(doc.id);
+    let rev = 0;
     await d.transaction('rw', d.documents, d.snapshots, d.meta, async () => {
-      await d.documents.put({ id: doc.id, doc, title: doc.title, modifiedAt: doc.modifiedAt });
+      const row = await d.documents.get(doc.id);
+      if (!row && seen !== undefined && !opts.recreate) throw new ChangedElsewhere('deleted');
+      // The same edit saved by another window (this one's own left-behind copy) is no conflict.
+      const same = row?.modifiedAt === doc.modifiedAt && row.title === doc.title;
+      if (row && (row.rev ?? 0) !== seen && !same) throw new ChangedElsewhere('changed');
+      rev = (row?.rev ?? seen ?? 0) + 1;
+      await d.documents.put({ id: doc.id, doc, title: doc.title, modifiedAt: doc.modifiedAt, rev });
       await d.meta.put({ key: 'currentDocId', value: doc.id });
+      if (this.left === doc.modifiedAt) await d.meta.delete(LEAVING + this.window);
       const last = await d.snapshots.where('docId').equals(doc.id).reverse().sortBy('savedAt');
       if (!last[0] || now - last[0].savedAt >= SNAPSHOT_EVERY_MS) {
         await d.snapshots.add({ docId: doc.id, doc, savedAt: now });
@@ -133,6 +188,63 @@ export class Store {
         if (old.length) await d.snapshots.bulkDelete(old);
       }
     });
+    this.seen.set(doc.id, rev);
+    if (this.left === doc.modifiedAt) this.left = null;
+    this.channel?.postMessage(doc.id);
+  }
+
+  /**
+   * The page may be going away: leave `doc` in one write, committed without waiting for anything
+   * (a normal save takes several steps, and a closing page does not live to finish them).
+   */
+  saveOnLeave(doc: ProjectDocument): void {
+    try {
+      const tx = this.db!.backendDB().transaction('meta', 'readwrite');
+      const value: LeftBehind = { doc, seen: this.seen.get(doc.id) ?? null };
+      tx.objectStore('meta').put({ key: LEAVING + this.window, value } satisfies MetaRow);
+      tx.commit?.();
+      this.left = doc.modifiedAt;
+    } catch {
+      // Not open, or refused: the normal save that runs beside this one reports it.
+    }
+  }
+
+  /** Put what closed pages left unsaved in place; beside the stored sketch if that has moved on. */
+  private async takeInLeftBehind(): Promise<void> {
+    const d = this.d;
+    await d.transaction('rw', d.documents, d.meta, async () => {
+      for (const m of await d.meta.where('key').startsWith(LEAVING).toArray()) {
+        const { doc, seen } = m.value as LeftBehind;
+        await d.meta.delete(m.key);
+        const row = await d.documents.get(doc.id);
+        if (row && row.modifiedAt === doc.modifiedAt && row.title === doc.title) continue;
+        const behind = !!row && (row.rev ?? 0) !== seen;
+        const mine = behind ? { ...doc, id: ulid(), title: copyTitle(doc.title) } : doc;
+        await d.documents.put({
+          id: mine.id,
+          doc: mine,
+          title: mine.title,
+          modifiedAt: mine.modifiedAt,
+          rev: behind ? 1 : (row?.rev ?? 0) + 1,
+        });
+        await d.meta.put({ key: 'currentDocId', value: mine.id });
+      }
+    });
+  }
+
+  /**
+   * The stored sketch when another window has saved it since this one last looked, else null.
+   * Say `accept` once this window shows it: until then a save still counts as a conflict.
+   */
+  async newerCopy(id: string): Promise<{ doc: ProjectDocument; rev: number } | null> {
+    const row = await this.d.documents.get(id);
+    if (!row || (row.rev ?? 0) === this.seen.get(id)) return null;
+    const r = loadDocument(row.doc);
+    return r.ok ? { doc: r.document, rev: row.rev ?? 0 } : null;
+  }
+
+  accept(id: string, rev: number): void {
+    this.seen.set(id, rev);
   }
 
   /** Load the current document, validating it; recover from snapshots if it is invalid. */
@@ -147,11 +259,16 @@ export class Store {
     const d = this.d;
     const row = await d.documents.get(id);
     if (!row) return null;
+    this.seen.set(id, row.rev ?? 0);
     // Older formats are migrated (the stored original stays until the next save), then validated.
     const r = loadDocument(row.doc);
-    if (r.ok) return { doc: r.document };
+    if (r.ok) return { doc: r.document, ...(r.repaired ? { repaired: r.repaired } : {}) };
     const reason = r.message;
-    await d.quarantine.add({ docId: id, raw: row.doc, reason, at: new Date().toISOString() });
+    // Kept once, however often it is tried.
+    const raw = JSON.stringify(row.doc);
+    const kept = await d.quarantine.where('docId').equals(id).toArray();
+    if (!kept.some((k) => JSON.stringify(k.raw) === raw))
+      await d.quarantine.add({ docId: id, raw: row.doc, reason, at: new Date().toISOString() });
     const newer = r.reason === 'newer';
     const snaps = await d.snapshots.where('docId').equals(id).reverse().sortBy('savedAt');
     for (const s of snaps) {
@@ -165,12 +282,14 @@ export class Store {
   /** Retitle a stored sketch in place (not the open one: that is an undoable edit). */
   async retitle(id: string, title: string): Promise<boolean> {
     const d = this.d;
-    return d.transaction('rw', d.documents, async () => {
+    const done = await d.transaction('rw', d.documents, async () => {
       const row = await d.documents.get(id);
       if (!row) return false;
-      await d.documents.put({ ...row, title, doc: { ...row.doc, title } });
+      await d.documents.put({ ...row, title, doc: { ...row.doc, title }, rev: (row.rev ?? 0) + 1 });
       return true;
     });
+    if (done) this.channel?.postMessage(id);
+    return done;
   }
 
   /** A stored sketch if it reads cleanly, else null; no recovery and no quarantine (previews). */
@@ -200,14 +319,21 @@ export class Store {
     });
   }
 
-  /** Bring a deleted sketch back to the sketch list. */
+  /**
+   * Bring a deleted sketch back to the sketch list; as a copy when a sketch with its id is there
+   * again (another window kept working on it), which it must not replace.
+   */
   async restore(id: string): Promise<void> {
     const d = this.d;
     await d.transaction('rw', d.documents, d.trash, async () => {
       const row = await d.trash.get(id);
       if (!row) return;
-      const { deletedAt: _, ...doc } = row;
-      await d.documents.put(doc);
+      const { deletedAt: _, ...kept } = row;
+      if (await d.documents.get(id)) {
+        const title = copyTitle(row.title, 'restored');
+        const copy = { ...row.doc, id: ulid(), title };
+        await d.documents.put({ ...kept, id: copy.id, title, doc: copy, rev: 1 });
+      } else await d.documents.put({ ...kept, rev: (row.rev ?? 0) + 1 });
       await d.trash.delete(id);
     });
   }

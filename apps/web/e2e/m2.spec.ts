@@ -96,6 +96,7 @@ test('M2 exit flow: draw → calibrate → group → pin → move → sweep → 
   // Sweep the pin 40 mm straight up. Clearance: bottom line gives 25 + t; the upright is 100 px away
   // (40 mm) until the pin passes its top end (y = 160 px), then √(100² + 10²) px − 20 px ≈ 40.3 mm at
   // t = 40. So the minimum is 25 mm at the start, and the maximum 40.3 mm at the end.
+  await page.keyboard.press('Escape'); // phones: the open details cover the pin
   await tap(page, 220, 230);
   await details(page);
   await page.getByTestId('sweep').click();

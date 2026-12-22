@@ -265,11 +265,12 @@ export function minDistance(A: Seg[], B: Seg[]): { d: number; a: Point; b: Point
   for (const { s: p, box: bb, gap } of order) {
     if (gap > best.d) break; // sorted: no later segment can be closer
     const r = best.d;
+    // Only the part of the reach that B's segments lie in: a far-off pair reaches over far more.
     for (const h of grid.query({
-      minX: bb.minX - r,
-      minY: bb.minY - r,
-      maxX: bb.maxX + r,
-      maxY: bb.maxY + r,
+      minX: Math.max(bb.minX - r, bAll.minX),
+      minY: Math.max(bb.minY - r, bAll.minY),
+      maxX: Math.min(bb.maxX + r, bAll.maxX),
+      maxY: Math.min(bb.maxY + r, bAll.maxY),
     })) {
       const res = segSeg(p, B[Number(h)]!);
       if (res.d < best.d) best = res;

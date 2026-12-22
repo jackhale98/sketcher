@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { Measurement } from '@mechsketch/schema';
 import { makePartCommand } from '../src/bodies.ts';
+import { calibrationReference } from '../src/calibration.ts';
 import { applyCommand, inverseViewHint } from '../src/commands.ts';
 import { applyViewHint, bodyPointToWorld } from '../src/coords.ts';
 import { evaluateAll } from '../src/measure.ts';
-import { findScaleDimension, scaleDimensionFor, setOriginCommand } from '../src/sheet.ts';
+import { addNoteCommand, noteWorld } from '../src/notes.ts';
+import {
+  dimensionOnReference,
+  findScaleDimension,
+  scaleDimensionFor,
+  setOriginCommand,
+} from '../src/sheet.ts';
 import { docWith, expectValid, seg, stroke } from './helpers.ts';
 
 function sheet() {
@@ -128,5 +135,64 @@ describe('scale dimension', () => {
 
   it('is absent before calibration', () => {
     expect(findScaleDimension(sheet().d)).toBeNull();
+  });
+});
+
+describe('set origin and notes', () => {
+  it('loose notes move with the drawing; notes on a part move with the part', () => {
+    const { d: d0, part } = sheet();
+    let d = applyCommand(d0, addNoteCommand(d0, { x: 0.1, y: 0.1 }, 'Loose', null)!.command).doc;
+    d = applyCommand(d, addNoteCommand(d, { x: 0.05, y: 0.04 }, 'On the arm', part)!.command).doc;
+    const r = applyCommand(d, setOriginCommand(d, { x: 0.1, y: 0.1 })!);
+    expectValid(r.doc);
+    const [loose, owned] = r.doc.annotations!.map((a) => noteWorld(r.doc, a));
+    expect(loose).toEqual({ x: 0, y: 0 });
+    expect(owned!.x).toBeCloseTo(-0.05, 12);
+    expect(owned!.y).toBeCloseTo(-0.06, 12);
+    expect(applyCommand(r.doc, r.inverse).doc.annotations).toEqual(d.annotations);
+  });
+});
+
+describe('scale from a line or stroke of a part', () => {
+  it('the dimension is on it in the world, is found again, and rescales the sheet', () => {
+    const line = seg(0.1, 0.1, 0.14, 0.13);
+    const ink = stroke([
+      [0.2, 0.1],
+      [0.23, 0.14],
+    ]);
+    let d = docWith([ink], [line]);
+    for (const id of [line.id, ink.id]) {
+      const P = makePartCommand(d, [id])!;
+      d = applyCommand(d, P.command).doc;
+    }
+    // Not at the origin and not upright, so part and world coordinates differ in every way.
+    d = {
+      ...d,
+      model: {
+        ...d.model,
+        bodies: d.model.bodies.map((b) =>
+          b.id === d.model.groundBodyId ? b : { ...b, pose: { ...b.pose, theta: 0.5 } },
+        ) as typeof d.model.bodies,
+      },
+    };
+    for (const id of [line.id, ink.id]) {
+      const ref = calibrationReference(d, id)!;
+      expect(ref.length).toBeCloseTo(0.05, 12);
+      const dim = scaleDimensionFor(d, id)!;
+      let e = applyCommand(d, { type: 'add', measurements: [dim] }).doc;
+      expect(dimensionOnReference(e, id)?.id).toBe(dim.id);
+      if (dim.kind === 'distance' && dim.from.kind === 'world')
+        expect({ x: dim.from.x, y: dim.from.y }).toEqual(ref.origin);
+      for (const realLength of [0.2, 0.1]) {
+        e = applyCommand(e, { type: 'calibrate', referenceId: id, realLength, appliedAt: d.createdAt }).doc;
+        expectValid(e);
+        expect(findScaleDimension(e)?.id).toBe(dim.id);
+        expect(evaluateAll(e).get(dim.id)!.scalar).toBeCloseTo(realLength, 12);
+      }
+      // The scale is about the reference's start, which stays put.
+      const now = calibrationReference(e, id)!;
+      expect(now.origin.x).toBeCloseTo(ref.origin.x, 12);
+      expect(now.origin.y).toBeCloseTo(ref.origin.y, 12);
+    }
   });
 });

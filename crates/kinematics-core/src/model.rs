@@ -15,9 +15,11 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::f64::consts::TAU;
 
 use crate::error::SolverError;
 use crate::path::{Path, PathDef};
+use crate::rope::{RUN_TOL, RopeTurns, TOUCH_TOL, Turns};
 
 /// Planar pose of a body frame in the world frame.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
@@ -463,6 +465,9 @@ pub(crate) struct CJoint {
     pub coord: Option<JointCoord>,
     pub min: Option<f64>,
     pub max: Option<f64>,
+    /// Closed path with a range shorter than one lap: the lap length. The range is then a
+    /// stretch of the track, the same on every lap (and across the seam).
+    pub lap: Option<f64>,
 }
 
 /// A rope stop, resolved: `rho = ±radius` (+ counter-clockwise), `drum` the end's references
@@ -476,13 +481,12 @@ pub(crate) struct CRopeElem {
     pub drum: Option<DrumRef>,
 }
 
-/// A compiled rope: its stops, its length, and each stop's wrap angle at authoring (radians,
-/// [0, 2π); the wrap is tracked continuously from it).
+/// A compiled rope: its stops, its length and its owner (index into `owner_ids`).
 #[derive(Debug, Clone)]
 pub(crate) struct CRope {
     pub elems: Vec<CRopeElem>,
     pub length: f64,
-    pub wrap0: Vec<f64>,
+    pub owner: usize,
 }
 
 /// A validated model with ids resolved to indices. Construct with [`CompiledModel::compile`].
@@ -516,6 +520,8 @@ pub struct CompiledModel {
     pub(crate) path_cols: Vec<(usize, usize)>,
     /// Ropes, indexed by `CConstraint::Rope`.
     pub(crate) ropes: Vec<CRope>,
+    /// How far each rope is turned round its stops at the authored poses (see rope.rs).
+    pub(crate) rope_turns: RopeTurns,
 }
 
 fn finite2(p: [f64; 2]) -> bool {
@@ -641,6 +647,7 @@ impl CompiledModel {
         let mut paths: Vec<Path> = Vec::new();
         let mut path_cols: Vec<(usize, usize)> = Vec::new();
         let mut ropes: Vec<CRope> = Vec::new();
+        let mut rope_turns = RopeTurns::default();
         let pose_by = |bi: BodyIdx| -> Pose2 {
             match bi {
                 BodyIdx::Ground => model.ground.pose,
@@ -668,6 +675,7 @@ impl CompiledModel {
                 coord: None,
                 min: None,
                 max: None,
+                lap: None,
             };
             match j {
                 JointDef::Revolute(r) => {
@@ -887,24 +895,33 @@ impl CompiledModel {
                         let d = [centres[s + 1][0] - centres[s][0], centres[s + 1][1] - centres[s][1]];
                         let dd = norm2(d);
                         let delta = e1.sigma * e1.r - e0.sigma * e0.r;
-                        if dd <= delta.abs() + 1e-12 {
+                        if dd <= delta.abs() + RUN_TOL {
                             return invalid(format!(
-                                "rope '{id}': stops {s} and {} are too close for a straight run between them",
-                                s + 1
+                                "rope '{id}': stops {} and {} are too close for a straight run between them",
+                                s + 1,
+                                s + 2
                             ));
                         }
                         phis.push(d[1].atan2(d[0]) - (delta / dd).asin());
                     }
-                    let mut wrap0 = vec![0.0; n];
+                    let mut wrap = vec![0.0; n];
                     for k in 1..n - 1 {
-                        let w = elems[k].sigma * (phis[k] - phis[k - 1]);
-                        wrap0[k] = w.rem_euclid(std::f64::consts::TAU);
+                        if elems[k].r > 0.0 {
+                            let w = (elems[k].sigma * (phis[k] - phis[k - 1])).rem_euclid(TAU);
+                            // A rope running straight past the pulley: not a whole turn round it.
+                            wrap[k] = if TAU - w < TOUCH_TOL { w - TAU } else { w };
+                        }
                     }
+                    rope_turns.0.push(Turns {
+                        wrap,
+                        start: 0.0,
+                        end: 0.0,
+                    });
                     b.push(owner, CConstraint::Rope { rope: ropes.len() });
                     ropes.push(CRope {
                         elems,
                         length: r.length,
-                        wrap0,
+                        owner,
                     });
                 }
                 JointDef::PinOnPath(p) => {
@@ -967,6 +984,11 @@ impl CompiledModel {
                     let (lo, hi) = limits_of(p.limits, id)?;
                     if path.is_closed() {
                         (cj.min, cj.max) = (lo, hi);
+                        if let (Some(a), Some(b)) = (lo, hi)
+                            && b - a < path.length()
+                        {
+                            cj.lap = Some(path.length());
+                        }
                     } else {
                         cj.min = Some(lo.map_or(0.0, |v| v.max(0.0)));
                         cj.max = Some(hi.map_or(path.length(), |v| v.min(path.length())));
@@ -1104,7 +1126,7 @@ impl CompiledModel {
             None => 1.0,
         };
 
-        Ok(CompiledModel {
+        let mut compiled = CompiledModel {
             ground_pose: model.ground.pose,
             body_ids,
             body_index: index,
@@ -1125,7 +1147,11 @@ impl CompiledModel {
             paths,
             n_body_coords,
             ropes,
-        })
+            rope_turns,
+        };
+        // Whole turns the stored length implies at the authored poses.
+        compiled.rope_turns = RopeTurns::at(&compiled, &compiled.initial_q);
+        Ok(compiled)
     }
 
     /// Number of coordinates (3 per moving body, then 1 per path joint).

@@ -54,7 +54,13 @@ export function projectFileText(
 }
 
 export type ProjectFileResult =
-  | { ok: true; doc: ProjectDocument; images: { underlayId: string; mediaType: string; data: string }[] }
+  | {
+      ok: true;
+      doc: ProjectDocument;
+      images: { underlayId: string; mediaType: string; data: string }[];
+      /** What had to be repaired for it to open, one sentence each; to be shown to the user. */
+      repaired?: string[];
+    }
   | { ok: false; message: string };
 
 /** Read a project file: JSON, then migration to the current format, schema and integrity validation. */
@@ -85,5 +91,5 @@ export function readProjectFile(text: string): ProjectFileResult {
       ? [{ underlayId: u.id, mediaType: u.source.mediaType, data: u.source.data }]
       : [],
   );
-  return { ok: true, doc, images };
+  return { ok: true, doc, images, ...(r.repaired ? { repaired: r.repaired } : {}) };
 }

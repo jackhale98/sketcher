@@ -80,7 +80,9 @@ fn drag_to_an_unreachable_target_gets_as_close_as_possible_without_breaking_join
     .unwrap();
     assert!(!r.reached);
     assert!(r.status.converged, "joints must hold: {}", r.status.message);
-    assert!(r.status.message.contains("out of reach"), "{}", r.status.message);
+    // The first call hits the frame's work cap: still on its way, not yet known to be out of reach.
+    assert!(!r.settled);
+    assert!(r.status.message.contains("Moving towards"), "{}", r.status.message);
     assert!(max_abs(&eval_residual(&m, &r.q, &r.inputs)) < 1e-10);
     // Closest point of the circle to (0.5, 0) is (0.04, 0): 0.46 m away, crank angle 0. One
     // call is capped per frame; repeated calls with the same target settle there, to within
@@ -98,6 +100,7 @@ fn drag_to_an_unreachable_target_gets_as_close_as_possible_without_breaking_join
         r = drag_solve(&m, &r.q, &target, &SolveOptions::default()).unwrap();
     }
     assert!(r.settled && !r.reached);
+    assert!(r.status.message.contains("out of reach"), "{}", r.status.message);
     assert!((r.distance - 0.46).abs() < 1e-9, "{}", r.distance);
     let tol = 2.0 * SolveOptions::default().drag_stationary_tol * 0.46 / 0.04;
     assert!(

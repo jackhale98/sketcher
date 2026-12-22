@@ -483,7 +483,9 @@ export class ArcTool extends BaseTool {
     this.lastAngle = a;
     const raw = Math.max(-2 * Math.PI + 1e-6, Math.min(2 * Math.PI - 1e-6, this.rawSweep + d));
     this.rawSweep = raw;
-    this.sweep = p.alt ? raw : snapAngle(raw, ctx.snap);
+    // Round to the step, but never past a full turn (a step need not divide it).
+    const s = p.alt ? raw : snapAngle(raw, ctx.snap);
+    this.sweep = Math.max(-2 * Math.PI, Math.min(2 * Math.PI, s));
     this.snap = null;
     this.update();
   }
@@ -1233,18 +1235,19 @@ function driveGeometry(
     return want === 'circle'
       ? 'that stroke is not round enough to be a circle.'
       : 'that stroke is not straight enough.';
-  // Ground ink's fitted copy belongs to no part: in the ground's frame, like other ground geometry.
-  const b = bodyById(ctx.doc, st.ownerBodyId ?? ctx.doc.model.groundBodyId)!;
+  // Ground ink's fitted copy belongs to no part: in the world, like other loose geometry.
+  const b = st.ownerBodyId ? bodyById(ctx.doc, st.ownerBodyId) : undefined;
+  const own = (q: Point) => (b ? worldToLocal(b.pose, q) : q);
   const local =
     fit.kind === 'circle'
-      ? { ...fit, center: worldToLocal(b.pose, fit.center) }
+      ? { ...fit, center: own(fit.center) }
       : fit.kind === 'segment'
-        ? { ...fit, start: worldToLocal(b.pose, fit.start), end: worldToLocal(b.pose, fit.end) }
+        ? { ...fit, start: own(fit.start), end: own(fit.end) }
         : fit;
   const add = {
     ...local,
     id: ulid(),
-    ...(st.ownerBodyId ? { ownerBodyId: b.id } : {}),
+    ...(b ? { ownerBodyId: b.id } : {}),
     sourceStrokeIds: [st.id],
     ...(st.layerId ? { layerId: st.layerId } : {}),
   } as Primitive;

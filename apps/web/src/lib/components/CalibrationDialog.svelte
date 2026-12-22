@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatLength, metresToUnit, unitToMetres } from '@mechsketch/app-core';
+  import { formatLength, metresToUnit, parseNumber, unitToMetres } from '@mechsketch/app-core';
   import type { UnitSettings } from '@mechsketch/schema';
   import type { Editor } from '../editor.svelte.ts';
 
@@ -28,14 +28,17 @@
 
   function apply(e: SubmitEvent) {
     e.preventDefault();
-    const v = Number(value.replace(',', '.'));
-    if (!(Number.isFinite(v) && v > 0)) {
+    const v = parseNumber(value);
+    if (v === null || v <= 0) {
       error = 'Enter a positive length.';
       return;
     }
     const metres = unitToMetres(v, unit);
     const ok = imageReq ? editor.applyImageCalibration(metres) : editor.applyCalibration(metres);
-    if (!ok) error = editor.notice;
+    if (!ok) {
+      error = editor.notice;
+      editor.notice = null;
+    }
   }
 </script>
 

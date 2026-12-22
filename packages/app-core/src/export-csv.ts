@@ -26,8 +26,19 @@ function field(s: string): string {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-/** A header value on one line. */
-const one = (s: string) => s.replace(/[\r\n]+/g, ' ');
+/**
+ * A name as a cell: a spreadsheet runs a cell that starts with one of these as a formula, and a
+ * project file can come from anyone. The apostrophe is the spreadsheets' own mark for "text".
+ */
+const plain = (s: string) => (/^\s*[=+\-@]/.test(s) ? `'${s}` : s);
+
+/** A header value on one line. The line is not quoted, so each of its commas starts a cell. */
+const one = (s: string) =>
+  s
+    .replace(/[\r\n]+/g, ' ')
+    .split(',')
+    .map((cell, i) => (i ? plain(cell) : cell))
+    .join(',');
 
 /** Shortest decimal that round-trips at 12 significant digits (no exponent drift for typical values). */
 function num(v: number): string {
@@ -97,7 +108,7 @@ export function studyCsv(
     ...(speed ? ['time (s)'] : []),
     'status',
     'valid',
-    ...series.map((s, i) => `${s.label} (${units[i]!.unit})`),
+    ...series.map((s, i) => plain(`${s.label} (${units[i]!.unit})`)),
   ];
   lines.push(cols.map(field).join(','));
   const times = speed ? sampleTimes(r, speed) : [];

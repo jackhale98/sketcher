@@ -10,10 +10,12 @@
     jointLabel,
     lineTrack,
     metresToUnit,
+    parseNumber,
     unitToMetres,
   } from '@mechsketch/app-core';
   import { untrack } from 'svelte';
   import type { Editor } from '../editor.svelte.ts';
+  import { notANumber } from '../typed-number.ts';
 
   let { editor }: { editor: Editor } = $props();
 
@@ -71,12 +73,18 @@
   });
 
   function typed(which: 'from' | 'to', text: string) {
-    const v = Number(text.replace(',', '.'));
-    if (text.trim() === '' || !Number.isFinite(v)) return;
+    const v = parseNumber(text);
+    if (v === null) return;
     if (which === 'from') from = toSI(v);
     else to = toSI(v);
     if (d && d.kind === 'line') track = lineTrack(d, [from, to]);
     editor.previewRange(which === 'from' ? from : to);
+  }
+
+  /** Text that is not a number gives way to the value it stood for. */
+  function restoreTexts() {
+    if (parseNumber(fromText) === null) fromText = fmt(from);
+    if (parseNumber(toText) === null) toText = fmt(to);
   }
 
   function set(which: 'from' | 'to', v: number) {
@@ -162,6 +170,12 @@
 
   function apply(e: SubmitEvent) {
     e.preventDefault();
+    const bad = [fromText, toText].find((t) => parseNumber(t) === null);
+    if (bad !== undefined) {
+      editor.notice = notANumber(bad);
+      restoreTexts();
+      return;
+    }
     if (d && editor.setJointRange(d.jointId, from, to)) editor.closeRangeDial();
   }
   function clear() {
@@ -250,6 +264,7 @@
           inputmode="decimal"
           bind:value={fromText}
           oninput={() => typed('from', fromText)}
+          onblur={restoreTexts}
           data-testid="range-min"
         />
       </label>
@@ -259,6 +274,7 @@
           inputmode="decimal"
           bind:value={toText}
           oninput={() => typed('to', toText)}
+          onblur={restoreTexts}
           data-testid="range-max"
         />
       </label>

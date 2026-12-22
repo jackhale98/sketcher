@@ -137,3 +137,13 @@ test('in the Supernote app, an empty folder says where it looked, and a failed r
   await expect(sheet.getByTestId('device-files-error')).not.toHaveText('That file is gone.');
   await expect(sheet.getByTestId('device-files-error')).not.toBeEmpty();
 });
+
+test('a table exported from a motion goes to the synced folder too', async ({ page }) => {
+  await page.getByTestId('doc-title').click();
+  await page.getByRole('button', { name: 'Open the sample Quick-return' }).click();
+  await page.getByTestId('export-csv').click();
+  const files = await page.evaluate(() => (window as unknown as W).__saved);
+  expect(files).toHaveLength(1);
+  expect(files[0]!.name).toMatch(/\.csv$/);
+  await expect(page.getByTestId('notice')).toContainText('EXPORT/Sketcher');
+});

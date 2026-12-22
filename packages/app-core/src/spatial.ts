@@ -22,6 +22,9 @@ import {
   type Box,
 } from './geometry.ts';
 
+/** A box over more cells than this is not looked up cell by cell. */
+const MAX_CELLS = 10_000;
+
 export class GridIndex {
   private readonly cells = new Map<string, Set<string>>();
   private readonly boxes = new Map<string, Box>();
@@ -30,13 +33,13 @@ export class GridIndex {
     if (!(cell > 0)) throw new Error('cell size must be positive');
   }
 
+  /** The cells a box covers; just '*' for a huge one (a stray far-away point). */
   private *keys(b: Box): Generator<string> {
-    // Guard against huge boxes (e.g. a stray far-away point): cap the number of cells visited.
     const x0 = Math.floor(b.minX / this.cell);
     const x1 = Math.floor(b.maxX / this.cell);
     const y0 = Math.floor(b.minY / this.cell);
     const y1 = Math.floor(b.maxY / this.cell);
-    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 10_000) {
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > MAX_CELLS) {
       yield '*';
       return;
     }
@@ -77,7 +80,13 @@ export class GridIndex {
       if (s) for (const id of s) if (!out.has(id) && boxesOverlap(this.boxes.get(id)!, b)) out.add(id);
     };
     visit('*');
-    for (const k of this.keys(b)) if (k !== '*') visit(k);
+    for (const k of this.keys(b)) {
+      if (k !== '*') visit(k);
+      else {
+        // Over more cells than are worth visiting (a zoomed-out view), look at every box.
+        for (const [id, box] of this.boxes) if (boxesOverlap(box, b)) out.add(id);
+      }
+    }
     return [...out];
   }
 

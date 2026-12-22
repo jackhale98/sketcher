@@ -11,6 +11,7 @@ import {
   groundPartCommand,
   JointError,
   jointLabel,
+  jointLabels,
   pinJointCommand,
   sliderJointCommand,
   slotJointCommand,
@@ -837,5 +838,43 @@ describe('belts and racks (ADR-014)', () => {
     nextPointer();
     rack.up(rctx, at(0.04, -0.02), 'up');
     expect(rctx.commits.map((c) => c.label)).toEqual(['Add rack and pinion']);
+  });
+});
+
+describe('jointLabels', () => {
+  it('numbers joints that read the same, in order, and leaves the others alone', () => {
+    const { d, ids } = parts([seg(0, 0, 0.03, 0), seg(0.03, 0, 0.06, 0)]);
+    const g = d.model.groundBodyId;
+    const joint = (kind: 'revolute' | 'fixed', a: string, b: string): Joint =>
+      ({ kind, id: ulid(), bodyA: a, bodyB: b, purpose: 'mechanism' }) as Joint;
+    const js = [
+      joint('revolute', g, ids[0]!),
+      joint('revolute', ids[0]!, ids[1]!),
+      joint('revolute', g, ids[0]!),
+      joint('fixed', g, ids[0]!),
+    ];
+    expect([...jointLabels(d, js, ids[0]!).values()]).toEqual([
+      'Pin to ground 1',
+      'Pin to Part 2',
+      'Pin to ground 2',
+      'Weld to ground',
+    ]);
+  });
+
+  it('never makes a number that another label already reads as', () => {
+    const { d, ids } = parts([seg(0, 0, 0.03, 0), seg(0.03, 0, 0.06, 0), seg(0.06, 0, 0.09, 0)]);
+    const named = {
+      ...d,
+      model: {
+        ...d.model,
+        bodies: d.model.bodies.map((b) => (b.id === ids[1] ? { ...b, name: 'ground 1' } : b)),
+      },
+    } as ProjectDocument;
+    const pin = (b: string) =>
+      ({ kind: 'revolute', id: ulid(), bodyA: ids[0]!, bodyB: b, purpose: 'mechanism' }) as Joint;
+    const g = d.model.groundBodyId;
+    const labels = [...jointLabels(named, [pin(g), pin(ids[1]!), pin(g)], ids[0]!).values()];
+    expect(new Set(labels).size).toBe(3);
+    expect(labels[1]).toBe('Pin to ground 1');
   });
 });

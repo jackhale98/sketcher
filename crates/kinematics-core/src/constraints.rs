@@ -20,7 +20,7 @@
 //! `+1` counter-clockwise; anchors have `r = 0`); `ρ_k = σ_k r_k`. The straight run `s` from
 //! stop `s` to `s+1` has `d = c_{s+1} − c_s`, `D = |d|`, `Δ = ρ_{s+1} − ρ_s`, length
 //! `ℓ = √(D² − Δ²)` and direction `φ = ∠d − asin(Δ/D)`, unit `u`. Pulley `k` wraps
-//! `α_k = σ_k(φ_k − φ_{k−1})` (mod 2π, tracked from its authored value). An end on a drum adds
+//! `α_k = σ_k(φ_k − φ_{k−1})` (mod 2π, tracked from pose to pose; see rope.rs). An end on a drum adds
 //! `σ r (θ − θ0 − (φ − φ0))` (end) or `σ r (φ − φ0 − (θ − θ0))` (start), angles from the ground.
 //! Because the rope is the shortest path around its pulleys, moving stop `k` by `δ` changes the
 //! length by `(u_in − u_out)·δ`, so `Φ_q q' = Σ_s u_s·ḋ_s ± σ r θ'_drum` and
@@ -50,7 +50,8 @@
 
 use nalgebra::{DMatrix, DVector};
 
-use crate::model::{BodyIdx, CConstraint, CRope, CompiledModel, JointCoord, Rhs};
+use crate::model::{BodyIdx, CConstraint, CompiledModel, JointCoord, Rhs};
+use crate::rope::{RopeTurns, rope_runs};
 
 #[inline]
 pub(crate) fn pose_of(model: &CompiledModel, q: &[f64], b: BodyIdx) -> (f64, f64, f64) {
@@ -110,78 +111,6 @@ fn line_proj(model: &CompiledModel, q: &[f64], a: BodyIdx, b: BodyIdx, pa: [f64;
     dot(rot(ta, w), [pwb[0] - pwa[0], pwb[1] - pwa[1]])
 }
 
-/// A rope's straight runs at `q`: `(d, D, Δ, ℓ, φ, u)` for each.
-struct RopeRun {
-    d: [f64; 2],
-    dd: f64,
-    delta: f64,
-    ell: f64,
-    phi: f64,
-    u: [f64; 2],
-}
-
-fn rope_runs(model: &CompiledModel, q: &[f64], rope: &CRope) -> Vec<RopeRun> {
-    let c: Vec<[f64; 2]> = rope
-        .elems
-        .iter()
-        .map(|e| {
-            let (x, y, t) = pose_of(model, q, e.body);
-            world_point(x, y, t, e.p)
-        })
-        .collect();
-    (0..c.len() - 1)
-        .map(|s| {
-            let (e0, e1) = (&rope.elems[s], &rope.elems[s + 1]);
-            let d = [c[s + 1][0] - c[s][0], c[s + 1][1] - c[s][1]];
-            let dd = d[0].hypot(d[1]).max(1e-300);
-            let delta = e1.sigma * e1.r - e0.sigma * e0.r;
-            // Stops closer than their radii allow have no straight run: keep the numbers finite
-            // and let the solver report that it cannot assemble.
-            let ell = (dd * dd - delta * delta).max(1e-24).sqrt();
-            let phi = d[1].atan2(d[0]) - (delta / dd).clamp(-1.0, 1.0).asin();
-            RopeRun {
-                d,
-                dd,
-                delta,
-                ell,
-                phi,
-                u: [phi.cos(), phi.sin()],
-            }
-        })
-        .collect()
-}
-
-#[inline]
-fn wrap_pi(x: f64) -> f64 {
-    (x + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
-}
-
-/// The rope's length along its route at `q` (straight runs, wraps and drum terms).
-pub(crate) fn rope_length(model: &CompiledModel, q: &[f64], rope: &CRope) -> f64 {
-    let runs = rope_runs(model, q, rope);
-    let n = rope.elems.len();
-    let tg = model.ground_pose.theta;
-    let mut len: f64 = runs.iter().map(|r| r.ell).sum();
-    for k in 1..n - 1 {
-        let e = &rope.elems[k];
-        if e.r > 0.0 {
-            let w = e.sigma * (runs[k].phi - runs[k - 1].phi);
-            len += e.r * (rope.wrap0[k] + wrap_pi(w - rope.wrap0[k]));
-        }
-    }
-    if let Some(dr) = rope.elems[n - 1].drum {
-        let e = &rope.elems[n - 1];
-        let (_, _, th) = pose_of(model, q, e.body);
-        len += e.sigma * e.r * ((th - tg - dr.theta0) - wrap_pi(runs[n - 2].phi - tg - dr.phi0));
-    }
-    if let Some(dr) = rope.elems[0].drum {
-        let e = &rope.elems[0];
-        let (_, _, th) = pose_of(model, q, e.body);
-        len += e.sigma * e.r * (wrap_pi(runs[0].phi - tg - dr.phi0) - (th - tg - dr.theta0));
-    }
-    len
-}
-
 /// Adds `g · ∂c/∂q` for a stop centred at body-fixed `p` on `body` to row `r0`.
 fn add_point_grad(jac: &mut DMatrix<f64>, r0: usize, q: &[f64], body: BodyIdx, p: [f64; 2], g: [f64; 2]) {
     if let BodyIdx::Moving(i) = body {
@@ -208,8 +137,9 @@ fn point_rates(q: &[f64], qd: &[f64], body: BodyIdx, p: [f64; 2]) -> ([f64; 2], 
     }
 }
 
-/// Evaluate the residual vector Φ(q, u) for all rows.
-pub(crate) fn residual(model: &CompiledModel, q: &[f64], inputs: &[f64], phi: &mut DVector<f64>) {
+/// Evaluate the residual vector Φ(q, u) for all rows. `turns` says which whole turns the ropes
+/// are on (no other equation needs a history).
+pub(crate) fn residual(model: &CompiledModel, q: &[f64], inputs: &[f64], turns: &RopeTurns, phi: &mut DVector<f64>) {
     for e in &model.constraints {
         let r0 = e.first_row;
         match e.c {
@@ -253,8 +183,7 @@ pub(crate) fn residual(model: &CompiledModel, q: &[f64], inputs: &[f64], phi: &m
                 phi[r0] = r * (ta - tg - ta0) - (u[0] * (xb - o0[0]) + u[1] * (yb - o0[1]));
             }
             CConstraint::Rope { rope } => {
-                let rp = &model.ropes[rope];
-                phi[r0] = rope_length(model, q, rp) - rp.length;
+                phi[r0] = turns.residual(model, q, rope);
             }
             CConstraint::Gear {
                 a,
@@ -507,10 +436,10 @@ pub(crate) fn coord_value(model: &CompiledModel, q: &[f64], c: JointCoord) -> f6
     }
 }
 
-/// Public wrappers for tests and diagnostics.
+/// Public wrappers for tests and diagnostics. Ropes are on the turns nearest to the authored ones.
 pub fn eval_residual(model: &CompiledModel, q: &[f64], inputs: &[f64]) -> Vec<f64> {
     let mut phi = DVector::zeros(model.n_rows());
-    residual(model, q, inputs, &mut phi);
+    residual(model, q, inputs, &model.rope_turns, &mut phi);
     phi.as_slice().to_vec()
 }
 
@@ -534,7 +463,7 @@ pub fn eval_gamma(model: &CompiledModel, q: &[f64], qd: &[f64]) -> Vec<f64> {
     g.as_slice().to_vec()
 }
 
-/// Joint coordinates in joint order (`NaN` for joints without one, i.e. fixed and gear).
+/// Joint coordinates in joint order (`NaN` for joints without one: fixed, gear, rack and rope).
 pub fn eval_joint_coords(model: &CompiledModel, q: &[f64]) -> Vec<f64> {
     model
         .joints

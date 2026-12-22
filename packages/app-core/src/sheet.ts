@@ -105,6 +105,14 @@ export function setOriginCommand(doc: ProjectDocument, p: Point): Command | null
         ...u,
         transform: { ...u.transform, x: u.transform.x + dx, y: u.transform.y + dy },
       })),
+      // Notes on a part move with it; loose ones are in the world.
+      ...(doc.annotations
+        ? {
+            annotations: doc.annotations.map((a) =>
+              a.ownerBodyId ? a : { ...a, at: { x: a.at.x + dx, y: a.at.y + dy } },
+            ),
+          }
+        : {}),
     },
     viewHint: { origin: { x: 0, y: 0 }, factor: 1, offset: { x: dx, y: dy } },
   };

@@ -182,6 +182,7 @@ export class InputRouter {
   }
 
   move(p: PointerSample, coalesced?: PointerSample[]): void {
+    if (p.kind === 'pen') this.penAt = p.t; // drawing or hovering: the hand is near
     if (this.ignored.has(p.id)) return;
     if (this.tool && p.id === this.tool.id) {
       this.h.toolMove(coalesced && coalesced.length > 0 ? coalesced : [p]);
@@ -212,7 +213,6 @@ export class InputRouter {
       }
       return;
     }
-    if (p.kind === 'pen') this.penAt = p.t; // hovering: the hand is near
     if (p.kind !== 'touch' && !this.tool) this.h.hover(p);
   }
 
@@ -251,9 +251,12 @@ export class InputRouter {
     }
   }
 
-  /** pointercancel or lostpointercapture. */
-  cancel(p: Pick<PointerSample, 'id'>): void {
+  /** pointercancel or lostpointercapture; `t` when the event has one. */
+  cancel(p: Pick<PointerSample, 'id'> & { t?: number }): void {
     this.ignored.delete(p.id);
+    // A cancelled pen was lifted, or taken over: either way the hand is still there.
+    if (p.t !== undefined && this.tool?.kind === 'pen' && this.tool.id === p.id)
+      this.penAt = Math.max(this.penAt, p.t);
     if (this.tool && p.id === this.tool.id) {
       this.endTool(null, 'cancel');
       this.touches.delete(p.id);

@@ -9,7 +9,7 @@
 use crate::constraints::{pose_of, world_point};
 use crate::error::SolverError;
 use crate::model::{BodyIdx, CompiledModel, Geom};
-use crate::solver::check_len;
+use crate::solver::{check_finite, check_len};
 
 /// Chord error used to polygonise circles and arcs (m).
 pub const CURVE_TOLERANCE: f64 = 1e-5;
@@ -169,6 +169,7 @@ pub fn clearance(
     body_b: &str,
 ) -> Result<Option<ClearanceResult>, SolverError> {
     check_len("pose", model.n_coords(), q.len())?;
+    check_finite("pose", q)?;
     let resolve = |id: &str| {
         model
             .body(id)

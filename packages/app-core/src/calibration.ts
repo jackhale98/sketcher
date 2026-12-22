@@ -4,7 +4,9 @@
  * k = realLength / currentLength about the reference's start point, and the document's nominal
  * metres-per-pixel is scaled by the same k, so the drawing keeps its size on screen and new
  * input continues at the calibrated scale. Typed dimensions are preserved: a segment with a typed
- * length keeps that length (its start moves with the scale, its direction is kept).
+ * length keeps that length (its start moves with the scale, its direction is kept). What is
+ * attached to such a segment goes with it: reference points on it (pins, slot ends), and the
+ * pieces after it in a path a joint follows.
  */
 
 import type {
@@ -21,7 +23,10 @@ import type { DocumentParts, ViewHint } from './commands.ts';
 import type { Point } from './coords.ts';
 import { bodyPointToWorld } from './coords.ts';
 import { bodyById, worldEntity, worldToLocal } from './bodies.ts';
+import { findEntity, primitiveKeyPoints } from './document.ts';
 import { dist, scaleAbout } from './geometry.ts';
+import { PATH_JOIN_TOL } from './path.ts';
+import { distanceToEntity } from './spatial.ts';
 
 export class CalibrationError extends Error {
   constructor(message: string) {
@@ -38,14 +43,20 @@ export interface Reference {
   end: Point;
 }
 
-/** The measurable length of a calibration reference, or null if the entity cannot be one. */
+/**
+ * The measurable length of a calibration reference, or null if the entity cannot be one. Its ends
+ * are world points, also for a line or stroke that belongs to a part.
+ */
 export function calibrationReference(doc: ProjectDocument, id: string): Reference | null {
-  const p = doc.sketch.primitives.find((x) => x.id === id);
-  if (p?.kind === 'segment')
-    return { id, kind: 'segment', length: dist(p.start, p.end), origin: p.start, end: p.end };
-  const s = doc.sketch.strokes.find((x) => x.id === id);
-  if (s) {
-    const c = strokeChord(s);
+  const e = findEntity(doc, id);
+  const w = e && worldEntity(doc, e);
+  if (!w) return null;
+  if (w.kind === 'primitive') {
+    const p = w.value;
+    if (p.kind === 'segment')
+      return { id, kind: 'segment', length: dist(p.start, p.end), origin: p.start, end: p.end };
+  } else {
+    const c = strokeChord(w.value);
     if (c && dist(c.start, c.end) > 0)
       return { id, kind: 'stroke', length: dist(c.start, c.end), origin: c.start, end: c.end };
   }
@@ -91,6 +102,111 @@ function scalePrimitive(p: Primitive, o: Point, k: number, ref: Reference, realL
   }
 }
 
+// ---------- what a typed length takes with it ----------
+
+/** Further than this from where the scale alone would put it (m), a point has been moved. */
+const MOVED = 1e-9;
+
+const ends = (p: Primitive): { start: Point; end: Point } | null => {
+  if (p.kind === 'segment') return { start: p.start, end: p.end };
+  if (p.kind === 'polyline' && !p.closed) return { start: p.points[0]!, end: p.points.at(-1)! };
+  if (p.kind !== 'arc') return null;
+  const at = (t: number) => ({
+    x: p.center.x + p.radius * Math.cos(t),
+    y: p.center.y + p.radius * Math.sin(t),
+  });
+  return { start: at(p.startAngle), end: at(p.startAngle + p.sweepAngle) };
+};
+
+function shifted(p: Primitive, d: Point): Primitive {
+  const f = (q: Point) => ({ x: q.x + d.x, y: q.y + d.y });
+  switch (p.kind) {
+    case 'point':
+      return { ...p, at: f(p.at) };
+    case 'segment':
+      return { ...p, start: f(p.start), end: f(p.end) };
+    case 'polyline':
+      return { ...p, points: p.points.map(f) as typeof p.points };
+    default:
+      return { ...p, center: f(p.center) };
+  }
+}
+
+/**
+ * Keep the pieces of a path joined. A typed line that kept its length ends short of (or past) the
+ * next piece, so what follows moves along to its end, shapes and directions unchanged. In a loop
+ * the difference is taken up by a line without a typed length (the last one).
+ */
+function joinChain(
+  old: ReadonlyMap<string, Primitive>,
+  now: Map<string, Primitive>,
+  chain: readonly string[],
+  referenceId: string,
+): void {
+  if (chain.length < 2) return;
+  const was = chain.map((id) => ends(old.get(id)!));
+  if (was.some((e) => !e)) return;
+  // Which way round each piece is followed, from how the pieces met before.
+  const near = (p: Point, i: number) => Math.min(dist(p, was[i]!.start), dist(p, was[i]!.end));
+  const back = [near(was[0]!.start, 1) < near(was[0]!.end, 1)];
+  const oldEnd = (i: number) => (back[i] ? was[i]!.start : was[i]!.end);
+  const oldStart = (i: number) => (back[i] ? was[i]!.end : was[i]!.start);
+  for (let i = 1; i < chain.length; i++) {
+    const at = oldEnd(i - 1);
+    back.push(dist(was[i]!.end, at) < dist(was[i]!.start, at));
+    if (dist(oldStart(i), at) > PATH_JOIN_TOL) return; // was not joined before either
+  }
+  const start = (i: number) => ends(now.get(chain[i]!)!)![back[i] ? 'end' : 'start'];
+  const end = (i: number) => ends(now.get(chain[i]!)!)![back[i] ? 'start' : 'end'];
+  const move = (i: number, d: Point) => now.set(chain[i]!, shifted(now.get(chain[i]!)!, d));
+  const to = (a: Point, b: Point) => ({ x: b.x - a.x, y: b.y - a.y });
+  for (let i = 1; i < chain.length; i++)
+    if (dist(start(i), end(i - 1)) > MOVED) move(i, to(start(i), end(i - 1)));
+  const last = chain.length - 1;
+  if (dist(oldEnd(last), oldStart(0)) > PATH_JOIN_TOL || dist(end(last), start(0)) <= MOVED) return;
+  let free = last;
+  const canGive = (p: Primitive) =>
+    p.kind === 'segment' && p.typedLength === undefined && p.id !== referenceId;
+  while (free >= 0 && !canGive(now.get(chain[free]!)!)) free--;
+  if (free < 0) return;
+  const d = to(end(last), start(0));
+  for (let i = free + 1; i <= last; i++) move(i, d);
+  const line = now.get(chain[free]!) as Extract<Primitive, { kind: 'segment' }>;
+  const side = back[free] ? 'start' : 'end';
+  now.set(line.id, { ...line, [side]: { x: line[side].x + d.x, y: line[side].y + d.y } });
+}
+
+/**
+ * Where a point drawn on primitive `a` is once `a` has become `b` (same kind), or null when it is
+ * not on it: the same share of the way along a line, or moved with any other shape.
+ */
+function follow(q: Point, a: Primitive, b: Primitive, k: number): Point | null {
+  const size = a.kind === 'segment' ? dist(a.start, a.end) : 0;
+  const tol = Math.max(1e-9, 1e-6 * size);
+  if (a.kind === 'segment' && b.kind === 'segment') {
+    if (size === 0) return null;
+    const t =
+      ((q.x - a.start.x) * (a.end.x - a.start.x) + (q.y - a.start.y) * (a.end.y - a.start.y)) / size ** 2;
+    if (t < -1e-6 || t > 1 + 1e-6) return null;
+    const on = (s: typeof a) => ({
+      x: s.start.x + t * (s.end.x - s.start.x),
+      y: s.start.y + t * (s.end.y - s.start.y),
+    });
+    return dist(on(a), q) <= tol ? on(b) : null;
+  }
+  const ka = primitiveKeyPoints(a);
+  const kb = primitiveKeyPoints(b);
+  // On its outline or at one of its key points (an arc's centre): it keeps its place relative to
+  // the first key point, scaled.
+  const on =
+    ka.some((x) => dist(x.point, q) <= tol) || distanceToEntity({ kind: 'primitive', value: a }, q) <= tol;
+  if (!on || !ka[0] || !kb[0]) return null;
+  return {
+    x: kb[0].point.x + (q.x - ka[0].point.x) * k,
+    y: kb[0].point.y + (q.y - ka[0].point.y) * k,
+  };
+}
+
 function scaleRef(r: PointRef, o: Point, k: number): PointRef {
   return r.kind === 'world' ? { ...r, ...scaleAbout(r, o, k) } : r;
 }
@@ -124,14 +240,26 @@ function scaleMeasurement(m: Measurement, o: Point, k: number): Measurement {
   }
 }
 
-function scaleBody(b: Body, o: Point, k: number, isGround: boolean): Body {
+/** Primitives that did not simply scale, before and after. */
+type Moved = readonly { from: Primitive; to: Primitive }[];
+
+function scaleBody(b: Body, o: Point, k: number, isGround: boolean, moved: Moved): Body {
+  // Where two pieces meet, the point goes with the one that moved further from plain scaling.
+  const place = (q: Point, scaled: Point): Point => {
+    let best = scaled;
+    for (const m of moved) {
+      const p = follow(q, m.from, m.to, k);
+      if (p && dist(p, scaled) > dist(best, scaled) + MOVED) best = p;
+    }
+    return best;
+  };
   if (isGround) {
     // Ground stays where it is; its reference points move with the content.
     return {
       ...b,
       referencePoints: b.referencePoints.map((rp) => {
-        const w = scaleAbout(bodyPointToWorld(b.pose, rp.x, rp.y), o, k);
-        return { ...rp, ...worldToLocal(b.pose, w) };
+        const w = bodyPointToWorld(b.pose, rp.x, rp.y);
+        return { ...rp, ...worldToLocal(b.pose, place(w, scaleAbout(w, o, k))) };
       }),
     };
   }
@@ -139,7 +267,10 @@ function scaleBody(b: Body, o: Point, k: number, isGround: boolean): Body {
   return {
     ...b,
     pose: { ...b.pose, x: pos.x, y: pos.y },
-    referencePoints: b.referencePoints.map((rp) => ({ ...rp, x: rp.x * k, y: rp.y * k })),
+    referencePoints: b.referencePoints.map((rp) => {
+      const p = place(rp, { x: rp.x * k, y: rp.y * k });
+      return { ...rp, x: p.x, y: p.y };
+    }),
   };
 }
 
@@ -211,18 +342,32 @@ export function calibrationParts(
   // Loose geometry scales about o; owned geometry scales about its part's origin (the part's
   // position scales about o), which is the same similarity transform in world terms.
   const about = (owner: string | undefined) => (owner ? local : o);
+  const old = new Map(doc.sketch.primitives.map((p) => [p.id, p]));
+  const now = new Map(
+    doc.sketch.primitives.map((p) => [p.id, scalePrimitive(p, about(p.ownerBodyId), k, ref, realLength)]),
+  );
+  for (const j of doc.model.joints)
+    if (j.kind === 'pinOnPath' && 'primitiveIds' in j.path && j.path.primitiveIds.every((id) => old.has(id)))
+      joinChain(old, now, j.path.primitiveIds, ref.id);
+  const movedOf = (owner: string | undefined): Moved =>
+    doc.sketch.primitives.flatMap((from) => {
+      if (from.ownerBodyId !== owner) return [];
+      const to = now.get(from.id)!;
+      const scaled = primitiveKeyPoints(from).map((x) => scaleAbout(x.point, about(owner), k));
+      return primitiveKeyPoints(to).some((x, i) => dist(x.point, scaled[i]!) > MOVED) ? [{ from, to }] : [];
+    });
   return {
     parts: {
       sketch: {
         strokes: doc.sketch.strokes.map((s) => scaleStroke(s, about(s.ownerBodyId), k)),
-        primitives: doc.sketch.primitives.map((p) =>
-          scalePrimitive(p, about(p.ownerBodyId), k, ref, realLength),
-        ),
+        primitives: [...now.values()],
       },
       model: {
         ...doc.model,
         bodies: doc.model.bodies.map((b) =>
-          scaleBody(b, o, k, b.id === doc.model.groundBodyId),
+          b.id === doc.model.groundBodyId
+            ? scaleBody(b, o, k, true, movedOf(undefined))
+            : scaleBody(b, o, k, false, movedOf(b.id)),
         ) as typeof doc.model.bodies,
         joints: doc.model.joints.map((j) => scaleJoint(j, o, k, bodyById(doc, doc.model.groundBodyId)!)),
         drivers: doc.model.drivers.map((d) =>

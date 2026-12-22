@@ -675,6 +675,37 @@ export function jointLabel(doc: ProjectDocument, j: Joint, from: string): string
 }
 
 /**
+ * Labels for a list of joints as seen from a part, by joint id. Joints that would read the same
+ * (two pins in slots on the ground) are numbered in list order; the others stay as they are.
+ */
+export function jointLabels(
+  doc: ProjectDocument,
+  joints: readonly Joint[],
+  from: string,
+): Map<string, string> {
+  const labels = joints.map((j) => jointLabel(doc, j, from));
+  const total = new Map<string, number>();
+  for (const l of labels) total.set(l, (total.get(l) ?? 0) + 1);
+  const taken = new Set(labels.filter((l) => total.get(l) === 1));
+  const next = new Map<string, number>();
+  const out = new Map<string, string>();
+  joints.forEach((j, i) => {
+    const l = labels[i]!;
+    if (total.get(l) === 1) {
+      out.set(j.id, l);
+      return;
+    }
+    // A part may itself be called "ground 1".
+    let n = (next.get(l) ?? 0) + 1;
+    while (taken.has(`${l} ${n}`)) n++;
+    next.set(l, n);
+    taken.add(`${l} ${n}`);
+    out.set(j.id, `${l} ${n}`);
+  });
+  return out;
+}
+
+/**
  * Set or clear a joint's range limits (radians for pins, metres along the axis/slot/path). Limits
  * are checked after every solve and reported, never solved as equations (plan §9.3).
  */
@@ -740,6 +771,8 @@ export function switchJointCommand(doc: ProjectDocument, jointId: string, to: Jo
   const B = body(doc, j.bodyB);
   const ground = body(doc, doc.model.groundBodyId);
   let next: Joint;
+  if (to === 'weld' && doc.model.drivers.some((d) => d.jointId === j.id))
+    throw new JointError('This pin is driven, and a weld cannot turn. Stop driving it first.');
   if (j.kind === 'revolute' || j.kind === 'fixed') {
     // A weld has no range, so a pin's limits go with it.
     const common = {

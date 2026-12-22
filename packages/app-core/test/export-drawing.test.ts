@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { Measurement } from '@mechsketch/schema';
 import { applyCommand } from '../src/commands.ts';
 import { drawingBox, drawingShapes, exportShapes, shapesBox } from '../src/export-drawing.ts';
-import { pdfText, snapshotPdf, textWidth } from '../src/export-pdf.ts';
+import { snapshotPdf } from '../src/export-pdf.ts';
+import { pdfText, textWidth } from '../src/helvetica.ts';
 import { drawingSvg } from '../src/export-svg.ts';
 import { ulid } from '../src/ids.ts';
 import type { StudyResult } from '../src/study.ts';
@@ -236,5 +237,72 @@ describe('layers in exports (ADR-016)', () => {
     const pdf = String.fromCharCode(...snapshotPdf(d, INFO, { box: drawingBox(d) }));
     expect(pdf).toContain('(Option A \\(not in use\\)) Tj');
     expect(pdf).toContain('(Frame) Tj');
+  });
+});
+
+describe('text in the exports', () => {
+  it('writes every WinAnsi character, spells out or bares the ones it lacks', () => {
+    expect(pdfText('Größe Ø20 é')).toBe('Gr\\366\\337e \\33020 \\351');
+    expect(pdfText('e\u0301')).toBe('\\351'); // a letter and its accent typed apart
+    expect(pdfText('– — ’ “ ” € • …')).toBe('\\226 \\227 \\222 \\223 \\224 \\200 \\225 \\205');
+    expect(pdfText('Ő x−1 θ')).toBe('O x-1 ?');
+    expect(textWidth('é', 10)).toBe(textWidth('e', 10));
+    expect(textWidth('Ø', 1000)).toBe(778);
+    expect(textWidth('≥', 10)).toBe(textWidth('>=', 10));
+  });
+
+  const noted = (at: { x: number; y: number }, declaredRatio?: number) => {
+    const d = drawing();
+    return {
+      ...d,
+      ...(declaredRatio ? { scale: { status: 'declared' as const, nominalMetresPerCssPx: 0.00025 } } : {}),
+      annotations: [{ id: ulid(), text: 'Pivot axis, press fit, 40 characters...', at }],
+    };
+  };
+  // At the right edge, and in the top and bottom corners, of the drawing.
+  const corners = () => {
+    const b = drawingBox(drawing());
+    return [
+      { x: b.maxX, y: (b.minY + b.maxY) / 2 },
+      { x: b.maxX, y: b.maxY },
+      { x: b.maxX, y: b.minY },
+    ];
+  };
+
+  it.each([undefined, 1])('SVG: the page holds the whole text of a note at the edge (scale %s)', (ratio) => {
+    for (const at of corners()) {
+      const d = noted(at, ratio);
+      const svg = drawingSvg(d, INFO, { box: drawingBox(d) });
+      const [x0, y0, w, h] = /viewBox="([^"]+)"/.exec(svg)![1]!.split(' ').map(Number) as number[];
+      const m = /<text x="([^"]+)" y="([^"]+)"[^>]*font-size="([^"]+)"/.exec(svg)!;
+      const [x, y, size] = [Number(m[1]), Number(m[2]), Number(m[3])];
+      expect(x + textWidth(d.annotations[0]!.text, size)).toBeLessThanOrEqual(x0! + w!);
+      expect(y - 0.72 * size).toBeGreaterThanOrEqual(y0! - 1e-3);
+      expect(y + 0.21 * size).toBeLessThanOrEqual(y0! + h! + 1e-3);
+    }
+  });
+
+  it.each([undefined, 1])('PDF: the text of a note at the edge is inside the clip (scale %s)', (ratio) => {
+    for (const at of corners()) {
+      const d = noted(at, ratio);
+      const pdf = String.fromCharCode(...snapshotPdf(d, INFO, { box: drawingBox(d) }));
+      const [cx, cy, cw, ch] = /q\n([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re W n/
+        .exec(pdf)!
+        .slice(1)
+        .map(Number) as number[];
+      const m = /BT \/F1 8 Tf ([\d.]+) ([\d.]+) Td \(Pivot axis/.exec(pdf)!;
+      const [x, y] = [Number(m[1]), Number(m[2])];
+      expect(x).toBeGreaterThan(cx!);
+      expect(x + textWidth(d.annotations[0]!.text, 8)).toBeLessThanOrEqual(cx! + cw!);
+      expect(y - 1.7).toBeGreaterThanOrEqual(cy! - 0.01);
+      expect(y + 5.8).toBeLessThanOrEqual(cy! + ch! + 0.01);
+    }
+  });
+
+  it('a note outside the box asked for does not widen the page', () => {
+    const d = noted({ x: 1, y: 1 });
+    const box = drawingBox(d);
+    const view = (doc: typeof d) => /viewBox="([^"]+)"/.exec(drawingSvg(doc, INFO, { box }))![1];
+    expect(view(d)).toBe(view({ ...d, annotations: [] }));
   });
 });

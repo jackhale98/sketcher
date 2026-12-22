@@ -169,18 +169,11 @@
       request(true);
     });
     ro.observe(host);
-    const mq = matchMedia('(prefers-color-scheme: dark)');
-    const onScheme = () => {
-      palette = readPalette(host);
-      request(true);
-    };
-    mq.addEventListener('change', onScheme);
     // Non-passive so preventDefault stops the browser's own zoom/scroll.
     host.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       host.removeEventListener('wheel', onWheel);
       ro.disconnect();
-      mq.removeEventListener('change', onScheme);
       destroyed = true;
     };
   });
@@ -235,7 +228,7 @@
   }
 
   function onCancel(e: PointerEvent) {
-    editor.router.cancel({ id: e.pointerId });
+    editor.router.cancel({ id: e.pointerId, t: sample(e).t });
   }
 
   function onWheel(e: WheelEvent) {
