@@ -30,6 +30,7 @@ Acceptance criteria met · tests added and passing · lint, format, typecheck cl
 - `packages/app-core` — DOM-free core: commands/undo, calibration, input router, tools, snapping, spatial index, autosave, coordinates, units, solver API.
 - `packages/sketch` — DOM-free stroke samples and ink outlines.
 - `apps/web` — Svelte 5 PWA shell, solver worker, renderer, E2E tests.
+- `apps/supernote` — the Supernote app: Android WebView with native pen ink (ADR-010; plain Java, `build.sh`, tests in `test/`; APK by `.github/workflows/supernote.yml`).
 - `spikes/` — throwaway experiments. `fixtures/` — mechanism fixtures with expected values; `fixtures/sketches/` — recognition fixtures (`python3 scripts/gen_sketch_fixtures.py`).
 - Milestone task lists and reports: `docs/project/m<N>-tasks.md`, `m<N>-report.md` (M0–M4 done, Gates G2 and G3 accepted; M5 and M6 done, awaiting owner review; M7 open for the owner's device check and Gate G4; M8 done, see m8-report.md). Releases: docs/project/releasing.md. Guarded paths: `.github/guarded-paths.txt`.
 - Deploy: CI publishes `main` to GitHub Pages (https://jackhale98.github.io/sketcher/).

@@ -67,8 +67,8 @@ jobs:
         id: key
         uses: actions/cache/restore@v4
         with:
-          path: spikes/supernote-wrapper/keystore/spike.p12
-          key: supernote-spike-keystore-v1
+          path: apps/supernote/keystore/spike.p12
+          key: supernote-keystore-v2
       - name: Supernote APK
         env:
           SPIKE_KEYSTORE: ${{ secrets.SPIKE_KEYSTORE }}
@@ -77,8 +77,8 @@ jobs:
           if [ "$KEY_FOUND" != "true" ] && [ -z "$SPIKE_KEYSTORE" ]; then
             echo "::error::the signing key is missing: a new key would not install over earlier builds"; exit 1
           fi
-          VERSION_NAME="$VERSION" bash spikes/supernote-wrapper/build.sh
-          cp spikes/supernote-wrapper/build/sketcher-supernote.apk "sketcher-supernote-$VERSION.apk"
+          VERSION_NAME="$VERSION" bash apps/supernote/build.sh
+          cp apps/supernote/build/sketcher-supernote.apk "sketcher-supernote-$VERSION.apk"
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

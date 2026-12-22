@@ -25,7 +25,7 @@ Named layers with colours, show/hide, lock and "in the mechanism", plus options 
 - **Ropes** (ADR-017): Joint → Rope (tap the start, each pulley on the side the rope passes, then where it is tied, or End on this drum); always taut over frictionless pulleys; a part only ropes hold is offered "Guide along the rope". Drawn along its route on the canvas and in exports. Bench: 2:1 and 4:1 block and tackle, and a drum winding a 4:1 tackle (r·θ/4).
 - **Shared shafts:** a part whose circle shares a centre with a part on another layer lists it under "Same shaft", with **Turn together** (weld; when both already have an axle there, one is kept) and **Turn freely** (pin). The Joint tool's Weld hint mentions stacked gears too.
 - **Layer order** is set with up/down arrows on each layer row.
-- **Supernote wrapper spike** (ADR-010): `spikes/supernote-wrapper`, APK on the `supernote-spike` pre-release; the web app's side is `native-ink.ts` (Settings → Pen ink, inside the wrapper only).
+- **Supernote wrapper spike** (ADR-010): `spikes/supernote-wrapper` (now `apps/supernote`), APK on the `supernote-spike` pre-release; the web app's side is `native-ink.ts` (Settings → Pen ink, inside the wrapper only).
 - **Dimensions inside a part:** a part's details list its lines (length) and circles and arcs (diameter), all editable. A line keeps its start; pins on its end move with it. Gears and belts on a resized circle take the new size. One undo step each.
 - **Suggest** offers gears and belts (ADR-015).
 - **Pictures** can be pasted (Ctrl/⌘+V, or Paste image in the Images tab) or dropped onto the sheet.

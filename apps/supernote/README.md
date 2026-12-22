@@ -1,8 +1,9 @@
 # Supernote app (ADR-010, option 2)
 
 The Android app that is built and released for the Supernote. It began as a spike asking whether
-the Supernote's own pen path is good enough for the sketchbook (it is), and still lives in
-`/spikes` until M7 task 6 moves it. Never imported by app code.
+the Supernote's own pen path is good enough for the sketchbook; it is, and the app moved here on
+2026-12-22 (M7 task 6). The package id, the key's names and `SPIKE_KEYSTORE` keep "spike": changing
+the id or the key would make a different app, without the sketches saved in this one.
 
 ## What it is
 
@@ -64,9 +65,9 @@ the app has no icon.
 
 ## Build
 
-CI builds it (`.github/workflows/supernote-spike.yml`) whenever this folder changes and
+CI builds it (`.github/workflows/supernote.yml`) whenever this folder changes and
 publishes the APK to the `supernote` pre-release (builds up to 11 are on the older `supernote-spike` one). Locally, with the Android SDK:
-`ANDROID_HOME=… bash spikes/supernote-wrapper/build.sh` (build-tools 35 or later with a recent JDK).
+`ANDROID_HOME=… bash apps/supernote/build.sh` (build-tools 35 or later with a recent JDK).
 The build first runs the tests of the plain Java parts (`test/`), and in CI it stops rather than
 sign with a new key (docs/project/releasing.md, Signing key).
 

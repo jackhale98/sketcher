@@ -31,7 +31,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 
 /**
- * Spike for ADR-010 option 2: the deployed web app in a WebView, with {@link InkView} on top.
+ * The Supernote app (ADR-010 option 2): the deployed web app in a WebView, with {@link InkView} on top.
  * With the pen tool chosen, the stylus draws on InkView (no browser delay) and each finished
  * stroke goes to the web app's input router. Everything else reaches the WebView unchanged.
  */

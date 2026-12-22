@@ -1,0 +1,73 @@
+# Builds the Supernote APK (ADR-010) and publishes it to the `supernote`
+# pre-release. Owner-approved 2026-12-15. Uses only the runner's Android SDK and JDK.
+name: Supernote APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/supernote/**'
+      - '.github/workflows/supernote.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: supernote
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version code is the commit count
+      # The signing key: the SPIKE_KEYSTORE secret if set, else the repository's Actions cache
+      # (docs/project/releasing.md, Signing key). Same key every build: updates install over.
+      - name: Restore signing key
+        id: key
+        uses: actions/cache/restore@v4
+        with:
+          path: apps/supernote/keystore/spike.p12
+          key: supernote-keystore-v2
+      # Where the key was kept until the app moved out of /spikes (2026-12-22). A cache entry only
+      # restores to the path it was saved from. Can go once that entry has expired (January 2027).
+      - name: Restore signing key from before the move
+        id: oldkey
+        if: steps.key.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: spikes/supernote-wrapper/keystore/spike.p12
+          key: supernote-spike-keystore-v1
+      - name: Move it to its new place
+        if: steps.oldkey.outputs.cache-hit == 'true'
+        run: mkdir -p apps/supernote/keystore && mv spikes/supernote-wrapper/keystore/spike.p12 apps/supernote/keystore/
+      - name: Build
+        env:
+          SPIKE_KEYSTORE: ${{ secrets.SPIKE_KEYSTORE }}
+        run: bash apps/supernote/build.sh
+      - name: Keep signing key
+        if: steps.key.outputs.cache-hit != 'true' && hashFiles('apps/supernote/keystore/spike.p12') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: apps/supernote/keystore/spike.p12
+          key: supernote-keystore-v2
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view supernote >/dev/null 2>&1 || gh release create supernote \
+            --prerelease --target "$GITHUB_SHA" --title "Sketcher for Supernote (test builds)" \
+            --notes "Test builds of the Supernote app (ADR-010). See apps/supernote/README.md."
+          # Each build also under its own name, so a browser never offers the copy it already has.
+          code=$(git rev-list --count HEAD)
+          numbered="sketcher-supernote-$code.apk"
+          cp apps/supernote/build/sketcher-supernote.apk "$numbered"
+          for old in $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/supernote" \
+              --jq '.assets[] | select(.name | test("^sketcher-supernote-[0-9]+\\.apk$")) | .id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$old"
+          done
+          gh release upload supernote apps/supernote/build/sketcher-supernote.apk "$numbered" --clobber
+          gh release edit supernote --notes "Latest build: $numbered (test build $code, $(date -u +%F\ %H:%M) UTC). Releases are on the Releases page. Test build of the Supernote app (ADR-010); see apps/supernote/README.md."

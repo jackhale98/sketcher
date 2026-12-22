@@ -39,6 +39,7 @@ packages/schema          JSON Schema v1 (canonical), examples, generated TS type
 packages/app-core        DOM-free core: document commands, undo, calibration, input rules, tools, snapping, spatial index, solver API
 packages/sketch          DOM-free stroke samples and ink outlines
 apps/web                 Svelte 5 PWA: shell, solver worker, renderer, ink test page
+apps/supernote           Supernote app (Android): the web app plus the firmware pen (ADR-010)
 spikes/rendering         throwaway: Canvas 2D vs Konva benchmark
 fixtures/mechanisms      mechanism fixtures with expected values
 docs/                    plan, ADRs, conventions, API, risks, performance
