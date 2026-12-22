@@ -124,12 +124,19 @@
     } else if (e.key === 'Tab') menu = null;
   }
 
+  /** Escape with a menu open and the focus elsewhere closes the menu, and only that. */
+  function escapeMenu(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !menu || (e.target as Element).closest?.('.slot-menu')) return;
+    e.stopPropagation();
+    menu = null;
+  }
+
   function outside(e: PointerEvent) {
     if (menu && !(e.target as Element).closest('.slot-menu, [data-group], [data-tool="select"]')) menu = null;
   }
 </script>
 
-<svelte:window onpointerdown={outside} onkeydown={(e) => e.key === 'Escape' && (menu = null)} />
+<svelte:window onpointerdown={outside} onkeydowncapture={escapeMenu} />
 
 {#snippet toolButton(t: Tool)}
   <button

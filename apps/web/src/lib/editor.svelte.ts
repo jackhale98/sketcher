@@ -1080,6 +1080,10 @@ export class Editor {
     } else this.setTool('measure');
   }
 
+  /**
+   * Escape: ends what is under way (a pick, a half-drawn shape, a note), else goes back to the
+   * Select tool with nothing selected.
+   */
   escape(): void {
     if (this.rangeDial) {
       this.closeRangeDial();
@@ -1095,8 +1099,11 @@ export class Editor {
         this.tool.escape(this.ctx());
         this.syncTool();
       }
-    } else if (this.selection.size) {
-      this.selection = EMPTY;
+    } else if (this.pendingNote) {
+      this.pendingNote = null;
+    } else {
+      if (this.toolName !== 'select') this.setTool('select');
+      if (this.selection.size) this.selection = EMPTY;
     }
   }
 

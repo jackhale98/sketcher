@@ -67,7 +67,7 @@
     ['Redo', [[mod, 'Shift', 'Z'], ...(mac ? [] : [['Ctrl', 'Y']])]],
     ['Duplicate the selected part', [[mod, 'D']]],
     ['Delete the selection', [['Delete']]],
-    ['Cancel, or clear the selection', [['Esc']]],
+    ['Cancel, or back to Select with nothing selected', [['Esc']]],
     ['Add to the selection', [['Shift', 'click']]],
     ['Draw without snapping', [['Alt', 'drag']]],
     [

@@ -309,3 +309,46 @@ test('narrow phones: the list panel closes, and the sketch list fits', async ({ 
     await panel.getByRole('button', { name: /^Close/ }).click();
   }
 });
+
+test('Esc goes back to Select; what is half drawn, or an open tool menu, goes first', async ({ page }) => {
+  const hint = page.getByTestId('status-hint');
+  const current = (name: string) =>
+    expect(page.locator('[role=application]')).toHaveAttribute('aria-label', new RegExp(`Tool: ${name}`));
+  // From every tool with nothing under way: one press.
+  for (const [key, name] of [
+    ['p', 'pen'],
+    ['l', 'line'],
+    ['c', 'circle'],
+    ['a', 'arc'],
+    ['e', 'erase'],
+    ['m', 'measure'],
+    ['j', 'joint'],
+    ['g', 'suggest'],
+    ['k', 'set scale'],
+  ] as const) {
+    await page.keyboard.press(key);
+    await current(name);
+    await page.keyboard.press('Escape');
+    await current('select');
+  }
+  // A half-drawn line: the first press drops it, the second leaves the tool.
+  await page.keyboard.press('l');
+  await tap(page, 120, 200);
+  await expect(hint).toContainText('Esc cancels');
+  await page.keyboard.press('Escape');
+  await expect(hint).not.toContainText('Esc cancels');
+  await current('line');
+  await page.keyboard.press('Escape');
+  await current('select');
+  // An open tool menu closes, and only that, wherever the focus is.
+  await page.keyboard.press('l');
+  await page.locator('[data-tool="select"]').first().focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.slot-menu')).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.slot-menu')).toHaveCount(0);
+  await current('line');
+  await page.keyboard.press('Escape');
+  await current('select');
+});
