@@ -19,6 +19,7 @@ use crate::constraints::{coord_value, gamma, jacobian, residual, velocity_rhs};
 use crate::error::SolverError;
 use crate::model::{CompiledModel, RowKind};
 use crate::rope::{self, RopeTurns};
+use crate::tolerances::{ROPE_WALK_MAX, ROPE_WALK_STEP};
 
 /// Solver tolerances. Defaults live in `tolerances.rs`, a guarded file: changing them requires
 /// owner approval (plan §17.3) and CI enforces it.
@@ -829,11 +830,6 @@ pub fn solve_pose(
     let status = diagnose(model, &sc, model.n_rows(), &q, &turns, &out, opts);
     Ok(PoseResult { q, status })
 }
-
-/// Largest driver move (radians, or characteristic lengths) a rope model solves in one go.
-const ROPE_WALK_STEP: f64 = 0.5;
-/// Most steps of that walk; a longer way takes longer steps.
-const ROPE_WALK_MAX: f64 = 400.0;
 
 /// Newton from `q` to `inputs`. With ropes and an assembled start, the drivers walk there in
 /// steps: how many turns the rope is wound depends on the way, which one leap does not show.

@@ -52,3 +52,20 @@ The plan allows M2 sweeps to run before the M3 solver exists. M2 implements them
 - A sweep is stored as ordinary model data: a ground reference point and a part reference point at the anchor, a `prismatic` (slide) or `revolute` (rotate) joint with `purpose: "sweep"`, a linear driver, and a `Study` over `s ∈ [0, 1]`. Nothing in the file is sweep-specific beyond `purpose`.
 - `evaluateStudy` (app-core, TypeScript) computes each pose in closed form from the joint and the driver law. It refuses, with a plain message, anything that needs the solver: more than one driver, expression laws, or a swept part that is joined to anything else.
 - In M3/M4 the same studies are evaluated by the WASM solver instead; the closed-form path stays as a test oracle. No schema change is needed for the switch.
+
+## Amendment 2026-12-22 (owner-approved): limits added by the audit fixes
+
+New constants in the guarded `tolerances.rs`. No earlier value changed and nothing was loosened.
+
+| Constant         | Value          | Why                                                                                                                                                 |
+| ---------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BEND_RATIO`     | 0.05           | A step whose correction is more than this part of its prediction is halved: next to a dead point a coarse step could jump over inputs out of reach. |
+| `BEND_MIN_STEP`  | 1/32 interval  | How far that halving goes before `corrector_ratio` alone decides.                                                                                   |
+| `RATE_DROP`      | 4              | Most the rate may fall within one step. Starting on a dead point, the near-infinite tangent otherwise makes up whole turns that pass every check.   |
+| `TOUCH_TOL`      | 1e-6 rad       | Rounding allowed before a rope counts as having left a pulley.                                                                                      |
+| `RUN_TOL`        | 1e-12 m        | Two rope stops closer than this to overlapping have no straight run between them. (The value was already in use, inline.)                           |
+| `LAP_FIT`        | 1e-6 of length | How closely whole turns must make a rope's length fit when a pose is given without a history.                                                       |
+| `ROPE_WALK_STEP` | 0.5            | Largest driver move (rad, or characteristic lengths) solved in one go with ropes: the turns wound depend on the way there.                          |
+| `ROPE_WALK_MAX`  | 400 steps      | Bounds the work of that walk.                                                                                                                       |
+
+The branch monitor also changed. A square set of rows chosen at the start could turn singular while the mechanism did not, which stopped motions with redundant constraints for no reason. The orientation of the whole Jacobian is now compared from pose to pose (the determinant's sign when square, `det(Q₀ᵀQ₁)` of the column spaces otherwise), and with redundant equations a flip counts only once it persists in the smallest step.

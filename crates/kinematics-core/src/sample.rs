@@ -40,6 +40,7 @@ use crate::solver::{
     BranchEvent, Factor, LimitViolation, Scaling, SolveOptions, SolveStatus, check_len, chord, limit_violations,
     newton, scaled_jacobian, scaling, si_residual, solve_from,
 };
+use crate::tolerances::{BEND_MIN_STEP, BEND_RATIO, RATE_DROP};
 
 /// Validity code of each sample.
 pub const SAMPLE_VALID: u8 = 0;
@@ -47,15 +48,6 @@ pub const SAMPLE_VALID: u8 = 0;
 pub const SAMPLE_LIMIT: u8 = 1;
 /// Not solved (sampling stopped before or at this sample).
 pub const SAMPLE_UNSOLVED: u8 = 2;
-
-/// A step whose correction is more than this part of its prediction is halved, down to
-/// [`BEND_MIN_STEP`] of a sample interval, before `corrector_ratio` decides about it: the motion
-/// bends within the step, and may do so round a stretch that cannot be reached.
-const BEND_RATIO: f64 = 0.05;
-const BEND_MIN_STEP: f64 = 1.0 / 32.0;
-/// Most the rate may fall within one step. Moving off a dead point it goes as `1/√x`, for which
-/// `corrector_ratio` allows no more than a factor of 3.
-const RATE_DROP: f64 = 4.0;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SampleSpec {

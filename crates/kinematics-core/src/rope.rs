@@ -16,14 +16,7 @@ use std::f64::consts::{PI, TAU};
 
 use crate::constraints::{pose_of, world_point};
 use crate::model::{CRope, CompiledModel};
-
-/// A rope this far (radians) short of touching a pulley still touches it: rounding of a rope
-/// that runs straight past.
-pub(crate) const TOUCH_TOL: f64 = 1e-6;
-/// Two centres must be further apart than their tangent offset by this (metres).
-pub(crate) const RUN_TOL: f64 = 1e-12;
-/// A stored pose holds the rope's length, up to whole turns, within this fraction of it.
-const LAP_FIT: f64 = 1e-6;
+use crate::tolerances::{LAP_FIT, RUN_TOL, TOUCH_TOL};
 
 /// A straight run at `q`: `d`, `D`, `Δ`, `ℓ`, `φ`, `u` of the notes in constraints.rs.
 pub(crate) struct RopeRun {

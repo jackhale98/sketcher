@@ -9,7 +9,7 @@ What Mechanical Sketchbook does not do, or does only in part, as of the first re
 - **No contact.** Parts pass through each other; clearance is measured and shown, but nothing pushes anything. A cam's follower is held on the cam: it never lifts off.
 - **Ideal gears, belts and racks:** no backlash, slip, stretch or tooth geometry. Gears mesh at their pitch circles.
 - **The end of an open drawn path or curved slot** is reported as a limit, and the motion carries on past it along the end's tangent (ADR-013). Whether it should stop there instead is an open owner question.
-- **Clearance is between outlines.** A small part drawn wholly inside a larger one reads as the distance between their lines, not as an overlap: the app does not know which outlines are solid.
+- **Clearance is between outlines.** A part drawn wholly inside another reads as the clearance between their lines, not as an overlap (owner decision), as for a pin in a housing.
 - **Planar only:** parts on different planes (layers) are stacked, not modelled in 3D.
 - **Suggestions** cover parts, shapes, pins, gears, belts, racks, cams and slides, and miss some hand-drawn cases (recall baselines in docs/testing/recognition.md). They are only ever offered; nothing is applied without a tap.
 

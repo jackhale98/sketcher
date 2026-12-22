@@ -19,7 +19,8 @@ use std::f64::consts::TAU;
 
 use crate::error::SolverError;
 use crate::path::{Path, PathDef};
-use crate::rope::{RUN_TOL, RopeTurns, TOUCH_TOL, Turns};
+use crate::rope::{RopeTurns, Turns};
+use crate::tolerances::{RUN_TOL, TOUCH_TOL};
 
 /// Planar pose of a body frame in the world frame.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
