@@ -13,6 +13,12 @@ VERSION_NAME="${VERSION_NAME:-test build $VERSION_CODE}"
 OUT=build
 rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/dex"
 
+# The plain Java parts (strokes waiting for a busy page, file names) are tested first, on the JDK.
+mkdir -p "$OUT/test"
+javac -source 8 -target 8 -Xlint:-options -d "$OUT/test" \
+  src/io/github/jackhale98/sketcher/{Strokes,FileNames}.java $(find test -name '*.java')
+java -cp "$OUT/test" io.github.jackhale98.sketcher.WrapperTest
+
 # API 29: shared folders (EXPORT, Document, INBOX) through legacy storage, see DeviceFiles.java.
 # The launcher icon (res/: the PWA's icons at each density, made from apps/web/public/icons).
 "$BT/aapt2" compile --dir res -o "$OUT/res.zip"
@@ -46,6 +52,12 @@ if [ -n "${SPIKE_KEYSTORE:-}" ]; then
   printf '%s' "$SPIKE_KEYSTORE" | base64 -d > "$KS"
 else
   if [ ! -s "$KEEP" ]; then
+    # Never quietly in CI: an app signed with a new key does not install over the old one, and
+    # uninstalling that deletes the sketches in it (docs/project/releasing.md).
+    if [ -n "${CI:-}" ] && [ -z "${ALLOW_NEW_KEY:-}" ]; then
+      echo "::error::the signing key is gone from the Actions cache; see docs/project/releasing.md, Signing key" >&2
+      exit 1
+    fi
     mkdir -p keystore
     keytool -genkeypair -keystore "$KEEP" -storetype PKCS12 -storepass spikepass -keypass spikepass \
       -alias spike -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Sketcher spike" >/dev/null 2>&1

@@ -14,10 +14,14 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.graphics.Color;
 import android.view.Gravity;
+import android.webkit.RenderProcessGoneDetail;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.io.File;
@@ -41,6 +45,8 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> pendingFiles;
     /** Status over the page until it loads: what is happening, or what went wrong. */
     private TextView status;
+    private LinearLayout statusPage;
+    private Button retry;
     private FrameLayout root;
     private final ViewGroup.LayoutParams fill = new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
@@ -73,11 +79,36 @@ public class MainActivity extends Activity {
         status.setText((last != null ? "The app crashed last time:\n\n" + last + "\n\n" : "")
                 + "Loading " + APP_URL + "\n" + webViewVersion());
         // Status first, so a failure below is shown rather than closing the app.
+        retry = new Button(this);
+        retry.setText("Try again");
+        retry.setVisibility(View.GONE);
+        retry.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (web == null) {
+                    recreate();
+                    return;
+                }
+                status.setText("Loading " + APP_URL + "\n" + webViewVersion());
+                retry.setVisibility(View.GONE);
+                web.loadUrl(APP_URL);
+            }
+        });
+        statusPage = new LinearLayout(this);
+        statusPage.setOrientation(LinearLayout.VERTICAL);
+        statusPage.setBackgroundColor(Color.WHITE);
+        statusPage.setClickable(true); // touches do not reach the page behind
+        statusPage.addView(status, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        at.gravity = Gravity.CENTER_HORIZONTAL;
+        at.bottomMargin = 96;
+        statusPage.addView(retry, at);
         root = new FrameLayout(this);
-        root.addView(status, fill);
+        root.addView(statusPage, fill);
         setContentView(root);
         try {
-            WebView.setWebContentsDebuggingEnabled(true);
+            // Only a build marked debuggable can be inspected over USB.
+            WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
             web = new WebView(this);
             WebSettings s = web.getSettings();
             s.setJavaScriptEnabled(true);
@@ -85,18 +116,41 @@ public class MainActivity extends Activity {
             s.setTextZoom(100);
             s.setMediaPlaybackRequiresUserGesture(true);
             web.setWebViewClient(new WebViewClient() {
+                /** This load failed: its "finished" must not uncover the browser's error page. */
+                private boolean failed;
+
+                @Override
+                public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
+                    failed = false;
+                    ink.reset();
+                }
+
                 @Override
                 public void onPageFinished(WebView v, String url) {
-                    if (status.getTag() == null) status.setVisibility(View.GONE);
+                    if (!failed) statusPage.setVisibility(View.GONE);
+                }
+
+                @Override
+                public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                    // Android stopped the page (usually for memory). Unhandled, the app would crash.
+                    ink.setInk("off", 0, 0, 0, 0, 0);
+                    ink.reset();
+                    root.removeView(ink);
+                    root.removeView(web);
+                    web.destroy();
+                    web = null;
+                    ink = null;
+                    showProblem("The page stopped" + (d.didCrash() ? "" : ": the Supernote ran low on memory")
+                            + ".\n\nSaved sketches are still here.");
+                    return true;
                 }
 
                 @Override
                 public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
                     if (!r.isForMainFrame()) return;
-                    status.setTag("error");
-                    status.setVisibility(View.VISIBLE);
-                    status.setText("Could not load " + r.getUrl() + "\n\n" + e.getDescription() + " (" + e.getErrorCode()
-                            + ")\n\nThe first start needs Wi-Fi; after that the app works offline.\n" + webViewVersion());
+                    failed = true;
+                    showProblem("Could not load " + r.getUrl() + "\n\n" + e.getDescription() + " (" + e.getErrorCode()
+                            + ")\n\nThe first start needs Wi-Fi; after that the app works offline.");
                 }
 
                 @Override
@@ -133,16 +187,21 @@ public class MainActivity extends Activity {
             root.addView(ink, 1, fill);
 
             Uri asked = getIntent().getData();
-            if (state != null) web.restoreState(state);
-            else web.loadUrl(asked != null && asked.toString().startsWith(APP_URL) ? asked.toString() : APP_URL);
+            if (state == null || web.restoreState(state) == null) web.loadUrl(asked != null && asked.toString().startsWith(APP_URL) ? asked.toString() : APP_URL);
         } catch (Throwable e) {
             StringWriter w = new StringWriter();
             e.printStackTrace(new PrintWriter(w));
-            status.setTag("error");
             status.setGravity(Gravity.START);
             status.setTextSize(14);
             status.setText("Could not start the web view.\n" + webViewVersion() + "\n\n" + w);
         }
+    }
+
+    /** Over the page: what went wrong, with a way to try again. */
+    private void showProblem(String text) {
+        status.setText(text + "\n" + webViewVersion());
+        retry.setVisibility(View.VISIBLE);
+        statusPage.setVisibility(View.VISIBLE);
     }
 
     private static String readAndDelete(File f) {
@@ -184,15 +243,39 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        files.answered(request, results);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (web != null) {
+            root.removeView(web);
+            web.destroy();
+            web = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
         if (focus && ink != null) ink.apply();
     }
 
+    /** Back closes what is open in the page (apps/web/src/lib/back.ts); with nothing open, it leaves. */
     @Override
     public void onBackPressed() {
-        if (web != null && web.canGoBack()) web.goBack();
-        else super.onBackPressed();
+        if (web == null || statusPage.getVisibility() == View.VISIBLE) {
+            super.onBackPressed();
+            return;
+        }
+        web.evaluateJavascript("!!(window.__sketcherBack && window.__sketcherBack())", new ValueCallback<String>() {
+            public void onReceiveValue(String closed) {
+                if (!"true".equals(closed) && !isFinishing()) MainActivity.super.onBackPressed();
+            }
+        });
     }
 
     /** Called from the web app (apps/web/src/lib/native-ink.ts), on a binder thread. */
@@ -202,7 +285,7 @@ public class MainActivity extends Activity {
                            final double right, final double bottom) {
             runOnUiThread(new Runnable() {
                 public void run() {
-                    ink.setInk(mode, (float) widthCssPx, (float) left, (float) top, (float) right, (float) bottom);
+                    if (ink != null) ink.setInk(mode, (float) widthCssPx, (float) left, (float) top, (float) right, (float) bottom);
                 }
             });
         }
@@ -211,20 +294,27 @@ public class MainActivity extends Activity {
         public void inkDone(final int id) {
             runOnUiThread(new Runnable() {
                 public void run() {
-                    ink.done(id);
+                    if (ink != null) ink.done(id);
                 }
             });
         }
 
         @JavascriptInterface
         public String stats() {
-            return ink.stats();
+            InkView v = ink; // read once: this is a binder thread
+            return v == null ? "" : v.stats();
         }
 
         /** Project files (apps/web/src/lib/native-files.ts): answers are JSON text. */
         @JavascriptInterface
         public String saveFile(String name, String base64) {
-            return files.save(name, base64);
+            return files.save(name, base64, "");
+        }
+
+        /** The same for a sketch's export: another sketch's file of that name is kept. */
+        @JavascriptInterface
+        public String saveFileFor(String name, String base64, String owner) {
+            return files.save(name, base64, owner);
         }
 
         @JavascriptInterface

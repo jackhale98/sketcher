@@ -109,6 +109,20 @@ test('E Ink mode: black on white, motion in steps only, and the screen cleans on
   await page.screenshot({ path: `test-results/screenshots/${info.project.name}-eink-settings.png` });
   await s.getByTestId('eink-clean-now').click();
   await expect(page.getByTestId('eink-clean')).toHaveCount(1);
+  // The flash covers the open sheet too, not just the page around it.
+  expect(
+    await s.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const flash = document.querySelector<HTMLElement>('[data-testid="eink-clean"]')!;
+      flash.style.pointerEvents = 'auto'; // to be found where it is drawn
+      const f = flash.getBoundingClientRect();
+      return (
+        document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === flash &&
+        f.width === innerWidth &&
+        f.height === innerHeight
+      );
+    }),
+  ).toBe(true);
   await expect(page.getByTestId('eink-clean')).toHaveCount(0);
   // Closing the sheet is a big change: the screen flashes clean by itself.
   await s.getByRole('button', { name: 'Close' }).click();

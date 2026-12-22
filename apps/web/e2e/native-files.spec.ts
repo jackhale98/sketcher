@@ -147,3 +147,37 @@ test('a table exported from a motion goes to the synced folder too', async ({ pa
   expect(files[0]!.name).toMatch(/\.csv$/);
   await expect(page.getByTestId('notice')).toContainText('EXPORT/Sketcher');
 });
+
+test("another sketch's export of the same name is kept, and the notice says the name used", async ({
+  page,
+}) => {
+  // The wrapper's rule (FileNames.java): a file is replaced only by its own sketch.
+  await page.evaluate(() => {
+    const w = window as unknown as W & {
+      __owners: Record<string, string>;
+      SketcherNative: { saveFileFor?: (n: string, b64: string, owner: string) => string };
+    };
+    w.__owners = {};
+    w.SketcherNative.saveFileFor = (n, _b64, owner) => {
+      let name = n;
+      for (let i = 2; name in w.__owners && w.__owners[name] !== owner; i++)
+        name = n.replace('.mechsketch', ` (${i}).mechsketch`);
+      w.__owners[name] = owner;
+      return JSON.stringify({ ok: true, path: 'EXPORT/Sketcher', name });
+    };
+  });
+  const names = () => page.evaluate(() => Object.keys((window as never as { __owners: object }).__owners));
+  let s = await exportProject(page);
+  await expect(s.getByTestId('export-result')).toContainText('Untitled sketch.mechsketch.json');
+  await s.getByTestId('export-project').click(); // again: its own file
+  await s.getByRole('button', { name: 'Close' }).click();
+  expect(await names()).toEqual(['Untitled sketch.mechsketch.json']);
+  await page.getByTestId('doc-title').click();
+  await page.getByTestId('new-sketch').click();
+  await expect(page.getByTestId('sketches')).toBeHidden();
+  s = await exportProject(page);
+  await expect(s.getByTestId('export-result')).toHaveText(
+    'Saved Untitled sketch (2).mechsketch.json in EXPORT/Sketcher.',
+  );
+  expect(await names()).toHaveLength(2);
+});

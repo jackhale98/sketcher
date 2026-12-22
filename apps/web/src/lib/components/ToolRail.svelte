@@ -427,6 +427,9 @@
     border-bottom: 5px solid currentColor;
     opacity: 0.6;
   }
+  :global(:root[data-eink]) .more-mark {
+    opacity: 1;
+  }
   .slot-menu.left {
     left: 22%;
   }

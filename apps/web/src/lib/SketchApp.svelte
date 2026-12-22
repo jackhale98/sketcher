@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { ToolName } from '@mechsketch/app-core';
   import CalibrationDialog from './components/CalibrationDialog.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
@@ -22,6 +23,7 @@
   import { Editor } from './editor.svelte.ts';
   import { viewport } from './viewport.svelte.ts';
   import { applyEink, cleanScreen, einkDetected } from './eink.ts';
+  import { installBack } from './back.ts';
   import { pwa } from './pwa.svelte.ts';
   import type { PathRef } from '@mechsketch/schema';
 
@@ -80,8 +82,11 @@
     return () => mq.removeEventListener?.('change', on);
   });
   const autoClean = () => {
-    if (editor.eink && editor.prefs.einkClean) void cleanScreen();
+    // Once the sheet has closed: the flash covers what is open when it starts.
+    if (editor.eink && editor.prefs.einkClean) void tick().then(() => cleanScreen());
   };
+  // The Supernote app's Back closes what is open before it leaves the app.
+  $effect(() => installBack(() => editor.back()));
   let shownDoc: string | null = null;
   $effect(() => {
     const id = editor.doc.id;

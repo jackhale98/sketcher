@@ -24,6 +24,8 @@
   /** When the last redraw ran (E Ink: redraws are at least EINK_FRAME_MS apart). */
   let lastDraw = -Infinity;
   let destroyed = false;
+  /** To run once the drawing on screen shows what has changed so far (see `whenShown`). */
+  let awaitingDraw: (() => void)[] = [];
 
   /** Rotate handle of the single selected part, when the select tool is active and nothing is moving. */
   function handles() {
@@ -48,6 +50,12 @@
     else requestAnimationFrame(render);
   }
 
+  /** Runs `f` in the frame after the next redraw, when that redraw is on screen. */
+  function whenShown(f: () => void) {
+    awaitingDraw.push(f);
+    request(true);
+  }
+
   /**
    * How long each redraw of the drawing took, as standard performance measures (DevTools shows them;
    * the performance tests read them, plan §14.4). Old ones are cleared so they cannot pile up.
@@ -67,6 +75,9 @@
 
   function render() {
     pending = false;
+    const shown = awaitingDraw;
+    awaitingDraw = [];
+    if (shown.length) requestAnimationFrame(() => shown.forEach((f) => f()));
     if (destroyed) return;
     lastDraw = performance.now();
     const v = editor.view;
@@ -138,7 +149,13 @@
   const inkMode = () => (editor.toolName === 'pen' ? editor.prefs.nativeInk : 'off');
   $effect(() => {
     if (!bridge) return;
-    return installNativeInk({ bridge, host, router: editor.router, active: () => inkMode() !== 'off' });
+    return installNativeInk({
+      bridge,
+      host,
+      router: editor.router,
+      active: () => inkMode() !== 'off',
+      shown: whenShown,
+    });
   });
   const syncInk = bridge ? inkSyncer(bridge) : null;
   $effect(() => {

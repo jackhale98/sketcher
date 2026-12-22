@@ -2,8 +2,12 @@ package io.github.jackhale98.sketcher;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Environment;
+import android.provider.Settings;
 import android.util.Base64;
 
 import org.json.JSONArray;
@@ -33,6 +37,7 @@ final class DeviceFiles {
     private static final String[] LOOK_IN = {SAVE_DIR, "Document/Sketcher", "Document", "INBOX", "EXPORT", "Download"};
     private static final long MAX_READ = 64L * 1024 * 1024;
     private static final int MAX_LISTED = 200;
+    private static final int ASK_STORAGE = 2;
 
     private final Activity activity;
 
@@ -44,17 +49,46 @@ final class DeviceFiles {
         return Environment.getExternalStorageDirectory();
     }
 
-    /** True when the app may use shared storage; otherwise asks (once on screen) and says false. */
-    private boolean allowed() {
-        if (activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED)
-            return true;
+    /** Small notes kept between runs: refused for good, and whose each exported file is. */
+    private SharedPreferences notes() {
+        return activity.getSharedPreferences("files", Activity.MODE_PRIVATE);
+    }
+
+    private boolean granted() {
+        return activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * Null when the app may use shared storage. Otherwise asks for it, or, when Android no longer
+     * lets the app ask, opens the app's settings page; the answer says what to do there.
+     */
+    private String notAllowed() {
+        if (granted()) return null;
+        final boolean refused = notes().getBoolean("refused", false);
         activity.runOnUiThread(new Runnable() {
             public void run() {
-                activity.requestPermissions(new String[] {
-                        Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE}, 2);
+                if (!refused) {
+                    activity.requestPermissions(new String[] {
+                            Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE}, ASK_STORAGE);
+                    return;
+                }
+                try {
+                    activity.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", activity.getPackageName(), null)));
+                } catch (RuntimeException e) {
+                    // no such page on this device: the message says where to look
+                }
             }
         });
-        return false;
+        return fail("permission", refused ? REFUSED : ASK);
+    }
+
+    /** The answer to the storage question: remembered when Android will not ask again. */
+    void answered(int request, int[] results) {
+        if (request != ASK_STORAGE || results.length == 0) return;
+        boolean refused = !granted()
+                && !activity.shouldShowRequestPermissionRationale(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+        notes().edit().putBoolean("refused", refused).apply();
     }
 
     private static String fail(String error, String message) {
@@ -67,39 +101,52 @@ final class DeviceFiles {
 
     private static final String ASK =
             "Sketcher needs access to the Supernote's storage for this. Allow it in the window that opened, then try again.";
+    private static final String REFUSED =
+            "Storage access is turned off for Sketcher. Turn it on in the Supernote's app settings for Sketcher (Permissions, Storage), then try again.";
 
-    /** A name the web app chose, kept to letters, digits, spaces and . _ - (no folders). */
-    private static String safeName(String name) {
-        String n = name == null ? "" : name.replaceAll("[^\\p{L}\\p{N} ._-]", " ").trim();
-        if (n.isEmpty() || n.startsWith(".")) n = "Sketch" + n;
-        return n.length() > 120 ? n.substring(n.length() - 120) : n;
+    /** Whose file it is and as it was left: a file changed since is no longer that export. */
+    private static String mark(String owner, File f) {
+        return owner + " " + f.lastModified() + " " + f.length();
     }
 
-    String save(String name, String base64) {
-        if (!allowed()) return fail("permission", ASK);
+    /**
+     * Saves an export. Only the same owner's (sketch's) own earlier file is replaced; any other
+     * file of that name stays, and this one gets a number.
+     */
+    String save(String name, String base64, final String owner) {
+        String no = notAllowed();
+        if (no != null) return no;
         try {
-            File dir = new File(root(), SAVE_DIR);
+            final File dir = new File(root(), SAVE_DIR);
             if (!dir.isDirectory() && !dir.mkdirs()) return fail("io", "Could not make the folder " + SAVE_DIR + ".");
-            File out = new File(dir, safeName(name));
+            final SharedPreferences notes = notes();
+            File out = new File(dir, FileNames.pick(FileNames.safe(name), new FileNames.Free() {
+                public boolean mayUse(String n) {
+                    File f = new File(dir, n);
+                    return !f.exists() || mark(owner, f).equals(notes.getString("export " + n, null));
+                }
+            }));
             File tmp = new File(dir, out.getName() + ".part");
             byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
             try (FileOutputStream f = new FileOutputStream(tmp)) {
                 f.write(bytes);
                 f.getFD().sync();
             }
-            if (out.exists() && !out.delete()) {
+            // Replaces an earlier file in one step: there is always a whole one.
+            if (!tmp.renameTo(out)) {
                 tmp.delete();
-                return fail("io", "Could not replace " + out.getName() + " in " + SAVE_DIR + ".");
+                return fail("io", "Could not save " + out.getName() + " in " + SAVE_DIR + ".");
             }
-            if (!tmp.renameTo(out)) return fail("io", "Could not save " + out.getName() + " in " + SAVE_DIR + ".");
-            return new JSONObject().put("ok", true).put("path", SAVE_DIR).toString();
+            notes.edit().putString("export " + out.getName(), mark(owner, out)).apply();
+            return new JSONObject().put("ok", true).put("path", SAVE_DIR).put("name", out.getName()).toString();
         } catch (Exception e) {
             return fail("io", "Could not save the file: " + e.getMessage());
         }
     }
 
     String list() {
-        if (!allowed()) return fail("permission", ASK);
+        String no = notAllowed();
+        if (no != null) return no;
         try {
             List<File> found = new ArrayList<>();
             List<String> folders = new ArrayList<>();
@@ -143,7 +190,8 @@ final class DeviceFiles {
     }
 
     String read(String path) {
-        if (!allowed()) return fail("permission", ASK);
+        String no = notAllowed();
+        if (no != null) return no;
         try {
             File f = new File(path).getCanonicalFile();
             // Only files from the listed folders.

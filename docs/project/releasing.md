@@ -15,7 +15,18 @@ Versions follow Semantic Versioning: a schema version bump (ADR-007) or anything
 ## Version numbers
 
 - One version for the whole repository: the five `package.json` files, the Cargo workspace and `Cargo.lock`. The app shows it in Settings → About.
-- The APK's version code is the number of commits on `main`, for test builds and releases alike. It only goes up, so any later APK installs over an earlier one and keeps the sketches saved in the app. Every APK is signed with the same key (kept in the Actions cache); the release workflow stops rather than make a new one.
+- The APK's version code is the number of commits on `main`, for test builds and releases alike. It only goes up, so any later APK installs over an earlier one and keeps the sketches saved in the app. Every APK is signed with the same key (see below).
+
+## Signing key
+
+An APK installs over an earlier one only if both are signed with the same key; with another key the old app must be uninstalled, **which deletes the sketches in it**. Both APK workflows take the key from the repository secret `SPIKE_KEYSTORE`, and without that from the Actions cache. Both stop rather than make a new one.
+
+The cache is not a safe place for it: GitHub removes an entry nobody used for 7 days, and a pull request's workflow can read it (the repository is public). So keep the key in the secret. To set it up, once, on a computer with a JDK:
+
+1. On the Supernote, export every sketch worth keeping (Settings → Export → Project file).
+2. `keytool -genkeypair -keystore sketcher.p12 -storetype PKCS12 -storepass spikepass -keypass spikepass -alias spike -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Sketcher"`
+3. `base64 < sketcher.p12 | tr -d '\n'`, and save the output as the secret `SPIKE_KEYSTORE` (GitHub: Settings → Secrets and variables → Actions). Keep `sketcher.p12` somewhere safe and private: it is what matters, the password in `build.sh` is public.
+4. Run the "Supernote APK" workflow, uninstall the app, install the new build, and open the exported files (they stay in EXPORT/Sketcher). Later builds install over it.
 
 ## Steps
 

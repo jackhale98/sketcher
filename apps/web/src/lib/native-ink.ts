@@ -8,6 +8,8 @@
  * - `__sketcherHit(x, y)`: whether a pen-down at that point (device px in the WebView) lands on
  *   the drawing with native ink on. If not, the wrapper hands the events to the WebView instead.
  * - `__sketcherInk(json)`: a finished stroke, `{ id, samples: [x, y, t, pressure][] }`.
+ *
+ * (`__sketcherBack()`, for the device's Back, is in back.ts.)
  */
 import type { PointerSample } from '@mechsketch/app-core';
 
@@ -57,7 +59,8 @@ export interface NativeInkOptions {
   active: () => boolean;
   dpr?: () => number;
   now?: () => number;
-  frame?: (f: () => void) => void;
+  /** Runs `f` once the drawing on screen shows what was just drawn. */
+  shown: (f: () => void) => void;
   hitTest?: (x: number, y: number) => Element | null;
 }
 
@@ -98,29 +101,34 @@ export function installNativeInk(o: NativeInkOptions): () => void {
   const g = globalThis as Hooks;
   const dpr = o.dpr ?? (() => globalThis.devicePixelRatio || 1);
   const now = o.now ?? (() => performance.now());
-  const frame = o.frame ?? ((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
   const hitTest = o.hitTest ?? ((x, y) => document.elementFromPoint(x, y));
 
   g.__sketcherHit = (x, y) => {
     // The wrapper asks at every pen-down: the hand resting meanwhile is not a pan.
     o.router.notePen(now(), true);
-    if (!o.active()) return false;
-    const el = hitTest(x / dpr(), y / dpr());
-    return !!el && o.host.contains(el);
+    const el = o.active() ? hitTest(x / dpr(), y / dpr()) : null;
+    const native = !!el && o.host.contains(el);
+    // A toolbar or panel gets the pen itself, and the drawing never hears it lift.
+    if (!native) o.router.notePen(now(), false);
+    return native;
   };
   g.__sketcherInk = (raw) => {
     const s: NativeStroke = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    const r = o.host.getBoundingClientRect();
-    const samples = strokeSamples(s, { left: r.left, top: r.top, dpr: dpr(), now: now() });
-    const first = samples[0];
-    const end = samples[samples.length - 1];
-    if (first && end) {
-      o.router.down(first);
-      const rest = samples.slice(1);
-      if (rest.length) o.router.move(end, rest);
-      o.router.up(end);
+    try {
+      const r = o.host.getBoundingClientRect();
+      const samples = strokeSamples(s, { left: r.left, top: r.top, dpr: dpr(), now: now() });
+      const first = samples[0];
+      const end = samples[samples.length - 1];
+      if (first && end) {
+        o.router.down(first);
+        const rest = samples.slice(1);
+        if (rest.length) o.router.move(end, rest);
+        o.router.up(end);
+      }
+    } finally {
+      // Even if drawing it failed: the wrapper's copy must not stay as ink that is not in the sketch.
+      o.shown(() => o.bridge.inkDone(s.id));
     }
-    frame(() => o.bridge.inkDone(s.id));
   };
   return () => {
     delete g.__sketcherHit;

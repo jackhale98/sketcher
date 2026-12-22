@@ -32,7 +32,7 @@ function setup(active = true) {
     active: () => active,
     dpr: () => 2,
     now: () => 5000,
-    frame: (f) => f(),
+    shown: (f) => f(),
     hitTest: (x, y) => (x >= 10 && y >= 50 ? (inside as unknown as Element) : null),
   });
   return { calls, done, moves, remove, g: globalThis as G };
@@ -75,6 +75,13 @@ describe('native ink bridge', () => {
     expect(t.g.__sketcherInk).toBeUndefined();
   });
 
+  it('a stroke that could not be drawn is still taken off the wrapper', () => {
+    const t = setup();
+    expect(() => t.g.__sketcherInk!({ id: 8, samples: null })).toThrow();
+    expect(t.done).toEqual([8]);
+    t.remove();
+  });
+
   it('pen-down is native only on the drawing with the pen tool and native ink on', () => {
     const on = setup(true);
     expect(on.g.__sketcherHit!(40, 120)).toBe(true);
@@ -82,9 +89,10 @@ describe('native ink bridge', () => {
     on.remove();
     const off = setup(false);
     expect(off.g.__sketcherHit!(40, 120)).toBe(false);
-    // Every pen-down is reported, so the hand resting meanwhile is not taken for a finger.
-    expect(on.calls.filter((c) => c === 'pen held')).toHaveLength(2);
-    expect(off.calls).toContain('pen held');
+    // Every pen-down is reported, so the hand resting meanwhile is not taken for a finger; one
+    // the WebView gets is not held, or fingers would be ignored until the hold runs out.
+    expect(on.calls).toEqual(['pen held', 'pen held', 'pen up']);
+    expect(off.calls).toEqual(['pen held', 'pen up']);
     off.remove();
   });
 

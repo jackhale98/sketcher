@@ -11,7 +11,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.webkit.WebView;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -28,11 +27,9 @@ import java.util.Locale;
  *
  * Where a pen-down lands is asked of the web app (asynchronously). Until it answers the stroke
  * is drawn and its events kept; if the answer is "not the drawing", the ink is cleared and the
- * kept events are handed to the WebView in order.
+ * kept events are handed to the WebView in order. {@link Strokes} keeps track of that.
  */
-final class InkView extends View implements FirmwarePen.TouchSink {
-    private static final int IDLE = 0, PENDING = 1, INK = 2, PASS = 3;
-
+final class InkView extends View implements FirmwarePen.TouchSink, Strokes.Page<MotionEvent> {
     private final WebView web;
     private final FirmwarePen firmware;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -49,17 +46,18 @@ final class InkView extends View implements FirmwarePen.TouchSink {
     private int viewMoves, viewUps, pwEvents;
     private float downX, downY, pwX = Float.NaN, pwY = Float.NaN;
     private StringBuilder pwSamples = new StringBuilder();
+    private int pwPoints;
+    /** pwSamples began at a pen-down and no stroke has ended since. */
+    private boolean pwFresh;
     private boolean pwEnded;
     private String lastStroke = "";
 
-    private int mode = IDLE;
+    private final Strokes<MotionEvent> strokes = new Strokes<>(this);
+    /** The WebView takes the rest of this gesture. */
+    private boolean passing;
     private int pointerId = -1;
-    private boolean ended;
-    private int nextId = 1;
     private int strokeId;
     private Path path;
-    private StringBuilder samples;
-    private final List<MotionEvent> kept = new ArrayList<>();
     /** Strokes drawn here that the web app has not drawn yet. */
     private final SparseArray<Path> shown = new SparseArray<>();
 
@@ -102,9 +100,29 @@ final class InkView extends View implements FirmwarePen.TouchSink {
     }
 
     void done(int id) {
-        shown.remove(id);
-        if (useFirmware && mode == IDLE) firmware.clear();
+        strokes.done(id);
+        undraw(id);
+    }
+
+    /** The page is starting afresh: it knows nothing of the strokes here. */
+    void reset() {
+        strokes.reset();
+        passing = false;
+        shown.clear();
+        clearFirmware();
         invalidate();
+    }
+
+    /** Takes the quick copy of a stroke away. */
+    private void undraw(int id) {
+        shown.remove(id);
+        clearFirmware();
+        invalidate();
+    }
+
+    /** The firmware clears all its ink at once, so only when the page shows every stroke of it. */
+    private void clearFirmware() {
+        if (useFirmware && strokes.idle()) firmware.clear();
     }
 
     String stats() {
@@ -125,20 +143,15 @@ final class InkView extends View implements FirmwarePen.TouchSink {
     public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
-            clearKept();
-            if (!enabled || e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) {
-                mode = IDLE;
+            passing = false;
+            if (!enabled || e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS)
                 return false; // the WebView below takes the gesture
-            }
             if (strokeId > 0) note(); // the previous stroke as it stood, even with no lift seen
-            mode = PENDING;
-            ended = false;
+            takeFirmwarePoints(); // and with all of it that is known
             pointerId = e.getPointerId(0);
-            strokeId = nextId++;
+            strokeId = strokes.begin(e.getX(), e.getY(), MotionEvent.obtain(e));
             path = new Path();
             path.moveTo(e.getX(), e.getY());
-            samples = new StringBuilder();
-            kept.add(MotionEvent.obtain(e));
             add(e, 0);
             viewMoves = 0;
             viewUps = 0;
@@ -155,23 +168,21 @@ final class InkView extends View implements FirmwarePen.TouchSink {
                 shown.put(strokeId, path);
                 invalidate();
             }
-            askWeb(strokeId, e.getX(), e.getY());
             return true;
         }
-        if (mode == PASS) {
+        if (passing) {
             web.dispatchTouchEvent(e);
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) mode = IDLE;
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) passing = false;
             return true;
         }
-        if (mode != PENDING && mode != INK) return false;
-        if (mode == PENDING) kept.add(MotionEvent.obtain(e));
+        // A stroke that already ended (its finger is still down) needs nothing more.
+        if (!strokes.drawing()) return true;
+        if (strokes.keeps()) strokes.keep(MotionEvent.obtain(e));
         if (useFirmware && forwarding) firmware.forward(e);
         if (action == MotionEvent.ACTION_CANCEL) {
-            if (useFirmware) firmware.clear();
-            shown.remove(strokeId);
-            mode = IDLE;
-            clearKept();
-            invalidate();
+            takeFirmwarePoints();
+            pwFresh = false;
+            strokes.cancel();
             return true;
         }
         int i = e.findPointerIndex(pointerId);
@@ -182,7 +193,7 @@ final class InkView extends View implements FirmwarePen.TouchSink {
                 || (action == MotionEvent.ACTION_POINTER_UP && e.getActionIndex() == i)) {
             for (int h = 0; h < e.getHistorySize(); h++) {
                 path.lineTo(e.getHistoricalX(i, h), e.getHistoricalY(i, h));
-                sample(e.getHistoricalX(i, h), e.getHistoricalY(i, h), e.getHistoricalEventTime(h),
+                strokes.sample(e.getHistoricalX(i, h), e.getHistoricalY(i, h), e.getHistoricalEventTime(h),
                         e.getHistoricalPressure(i, h));
             }
             path.lineTo(e.getX(i), e.getY(i));
@@ -195,10 +206,8 @@ final class InkView extends View implements FirmwarePen.TouchSink {
         if (action == MotionEvent.ACTION_UP
                 || (action == MotionEvent.ACTION_POINTER_UP && e.getActionIndex() == i)) {
             note();
-            if (!ended) {
-                ended = true;
-                if (mode == INK) send();
-            }
+            pwFresh = false;
+            strokes.end();
         }
         return true;
     }
@@ -220,25 +229,32 @@ final class InkView extends View implements FirmwarePen.TouchSink {
             pwEvents = 0;
             pwEnded = false;
             pwSamples = new StringBuilder();
+            pwPoints = 0;
+            pwFresh = true;
             pwX = e.getX();
             pwY = e.getY();
         }
         pwEvents++;
         for (int h = 0; h < e.getHistorySize(); h++)
-            append(pwSamples, e.getHistoricalX(0, h), e.getHistoricalY(0, h), e.getHistoricalEventTime(h),
-                    e.getHistoricalPressure(0, h));
-        append(pwSamples, e.getX(), e.getY(), e.getEventTime(), e.getPressure());
+            Strokes.append(pwSamples, e.getHistoricalX(0, h), e.getHistoricalY(0, h),
+                    e.getHistoricalEventTime(h), e.getHistoricalPressure(0, h));
+        Strokes.append(pwSamples, e.getX(), e.getY(), e.getEventTime(), e.getPressure());
+        pwPoints += e.getHistorySize() + 1;
         if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
             pwEnded = true;
             note();
-            // The view saw only the pen-down: the firmware kept the rest, so use its points.
-            if (useFirmware && a == MotionEvent.ACTION_UP && (mode == PENDING || mode == INK) && !ended
-                    && viewMoves == 0) {
-                samples = pwSamples;
-                ended = true;
-                if (mode == INK) send();
+            if (useFirmware && a == MotionEvent.ACTION_UP && strokes.drawing() && viewMoves == 0) {
+                strokes.replace(pwSamples, pwPoints); // the view saw only the pen-down
+                pwFresh = false;
+                strokes.end();
             }
         }
+    }
+
+    /** A stroke ending without the firmware's lift: if the view saw only the pen-down, use what
+     *  the firmware has reported of this one so far. */
+    private void takeFirmwarePoints() {
+        if (useFirmware && viewMoves == 0 && pwFresh && pwPoints > 1) strokes.replace(pwSamples, pwPoints);
     }
 
     private void note() {
@@ -248,50 +264,41 @@ final class InkView extends View implements FirmwarePen.TouchSink {
     }
 
     private void add(MotionEvent e, int i) {
-        sample(e.getX(i), e.getY(i), e.getEventTime(), e.getPressure(i));
+        strokes.sample(e.getX(i), e.getY(i), e.getEventTime(), e.getPressure(i));
     }
 
-    private void sample(float x, float y, long t, float p) {
-        append(samples, x, y, t, p);
-    }
+    // Strokes.Page: the web app's side of a stroke.
 
-    private static void append(StringBuilder b, float x, float y, long t, float p) {
-        if (b.length() > 0) b.append(',');
-        b.append('[').append(x).append(',').append(y).append(',').append(t).append(',').append(p).append(']');
-    }
-
-    private void askWeb(final int id, float x, float y) {
+    @Override
+    public void ask(final int id, float x, float y) {
         String js = String.format(Locale.ROOT,
                 "!!(window.__sketcherHit && window.__sketcherHit(%f, %f))", x, y);
         web.evaluateJavascript(js, new android.webkit.ValueCallback<String>() {
             public void onReceiveValue(String v) {
-                if (id != strokeId || mode != PENDING) return;
-                if ("true".equals(v)) {
-                    mode = INK;
-                    clearKept();
-                    if (ended) send();
-                } else {
-                    shown.remove(id);
-                    if (useFirmware) firmware.clear();
-                    invalidate();
-                    mode = ended ? IDLE : PASS;
-                    for (MotionEvent k : kept) web.dispatchTouchEvent(k);
-                    clearKept();
-                }
+                strokes.answer(id, "true".equals(v));
             }
         });
     }
 
-    private void send() {
-        String js = "window.__sketcherInk && window.__sketcherInk({\"id\":" + strokeId + ",\"samples\":["
-                + samples + "]})";
-        web.evaluateJavascript(js, null);
-        mode = IDLE;
+    @Override
+    public void ink(int id, String samples) {
+        web.evaluateJavascript("window.__sketcherInk && window.__sketcherInk({\"id\":" + id + ",\"samples\":["
+                + samples + "]})", null);
     }
 
-    private void clearKept() {
-        for (MotionEvent k : kept) k.recycle();
-        kept.clear();
+    @Override
+    public void pass(int id, List<MotionEvent> events, boolean live) {
+        undraw(id);
+        passing = live;
+        for (MotionEvent k : events) {
+            web.dispatchTouchEvent(k);
+            k.recycle();
+        }
+    }
+
+    @Override
+    public void drop(int id) {
+        undraw(id);
     }
 
     @Override

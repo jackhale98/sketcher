@@ -44,17 +44,31 @@ describe('native files', () => {
         return JSON.stringify({ ok: true, path: 'EXPORT/Sketcher' });
       },
     });
-    expect(saveNative(b, 'a.json', '{"x":1}')).toEqual({ ok: true, path: 'EXPORT/Sketcher' });
+    expect(saveNative(b, 'a.json', '{"x":1}', 'S1')).toEqual({ ok: true, path: 'EXPORT/Sketcher' });
     expect(got).toBe('a.json:{"x":1}');
     const denied = bridge({
       saveFile: () =>
         JSON.stringify({ ok: false, error: 'permission', message: 'Allow storage, then export again.' }),
     });
-    expect(saveNative(denied, 'a.json', '')).toEqual({
+    expect(saveNative(denied, 'a.json', '', 'S1')).toEqual({
       ok: false,
       message: 'Allow storage, then export again.',
     });
     expect(readNative(bridge(), '/x')).toEqual({ ok: true, text: '{}' });
+  });
+
+  it('says whose export it is, on the bridge itself, and passes on the name it got', () => {
+    const b = bridge({
+      saveFileFor(this: unknown, name, _b64, owner) {
+        if (this !== b) throw new Error('detached');
+        return JSON.stringify({ ok: true, path: 'EXPORT/Sketcher', name: `${owner} ${name}` });
+      },
+    });
+    expect(saveNative(b, 'a.json', '', 'S1')).toEqual({
+      ok: true,
+      path: 'EXPORT/Sketcher',
+      name: 'S1 a.json',
+    });
   });
 
   it('never throws: a broken answer or a thrown call becomes a message', () => {

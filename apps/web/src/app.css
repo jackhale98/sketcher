@@ -431,7 +431,14 @@ dialog.ui-dialog::backdrop {
 :root[data-eink] input.ui-switch:checked::after {
   background: #fff;
 }
-/* Unavailable stays readable but plainly lighter: the one grey the profile keeps. */
-:root[data-eink] button:disabled {
+/* Unavailable buttons and switches stay readable but plainly lighter: the one grey the profile
+   keeps. A fixed choice still says something, so it stays black, with a dashed edge. */
+:root[data-eink] button:disabled,
+:root[data-eink] input.ui-switch:disabled {
   opacity: 0.35;
+}
+:root[data-eink] select:disabled,
+:root[data-eink] input:not(.ui-switch):disabled {
+  opacity: 1;
+  border-style: dashed;
 }

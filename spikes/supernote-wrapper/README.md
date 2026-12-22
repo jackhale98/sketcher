@@ -1,7 +1,8 @@
-# Supernote wrapper spike (ADR-010, option 2)
+# Supernote app (ADR-010, option 2)
 
-Throwaway. Answers one question: **with the Supernote's own pen path, is drawing in the
-sketchbook good enough on the device?** Never imported by app code.
+The Android app that is built and released for the Supernote. It began as a spike asking whether
+the Supernote's own pen path is good enough for the sketchbook (it is), and still lives in
+`/spikes` until M7 task 6 moves it. Never imported by app code.
 
 ## What it is
 
@@ -33,11 +34,26 @@ The status line under it shows the mode, whether the firmware pen is on (or the 
 - Direct `/dev/ebc` region updates (fasteink, MIT) also work but depend on per-device buffer
   layouts and firmware-specific planes. Not tried here.
 
+## Pen strokes while the page is busy
+
+Whether a pen-down is on the drawing is asked of the page, and after a stroke in a large sketch
+the page can be busy for a good part of a second. `Strokes.java` keeps every stroke drawn
+meanwhile and hands them over in order; the quick copies stay on screen until the page shows
+all of them. A stroke Android cancels is kept as far as it was drawn, as in the browser.
+
 ## Project files
 
 Export writes into EXPORT/Sketcher (Supernote Cloud syncs it), and the sketch list opens
-project files from EXPORT/Sketcher, Document and INBOX (`DeviceFiles.java`). The first export
-asks for storage access; the app targets API 29 with legacy storage for those folders.
+project files from EXPORT/Sketcher, Document and INBOX (`DeviceFiles.java`). An export replaces
+only the same sketch's own earlier file; any other file of that name stays, and the new one is
+numbered ("Arm (2).mechsketch.json"). The first export asks for storage access; the app targets
+API 29 with legacy storage for those folders.
+
+## When something goes wrong
+
+A page that cannot load, or that Android stops for memory, is shown as a message with **Try
+again**. Back closes what is open in the page (`apps/web/src/lib/back.ts`) before it leaves the
+app. The page can be inspected over USB only in a build marked debuggable.
 
 ## Icon
 
@@ -50,7 +66,9 @@ the app has no icon.
 
 CI builds it (`.github/workflows/supernote-spike.yml`) whenever this folder changes and
 publishes the APK to the `supernote` pre-release (builds up to 11 are on the older `supernote-spike` one). Locally, with the Android SDK:
-`ANDROID_HOME=… bash spikes/supernote-wrapper/build.sh`.
+`ANDROID_HOME=… bash spikes/supernote-wrapper/build.sh` (build-tools 35 or later with a recent JDK).
+The build first runs the tests of the plain Java parts (`test/`), and in CI it stops rather than
+sign with a new key (docs/project/releasing.md, Signing key).
 
 ## Install on the Supernote
 
@@ -79,7 +97,6 @@ If it crashed, the next start shows the crash.
 3. Tap buttons and toolbars with the pen, and pan/zoom with a finger: all should work as before.
 4. Read out the status line in Settings → Pen ink.
 
-## Known gaps (spike)
+## Known gaps
 
-- Exports and project file downloads do not save (WebView does not handle `blob:` downloads).
 - The firmware overlay draws black at a fixed width; the stored stroke uses the app's ink style.

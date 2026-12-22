@@ -46,7 +46,8 @@ let cleaning: Promise<void> | null = null;
 /**
  * Clears E Ink ghosting the way readers do on a page turn: the whole screen goes black, then
  * white, then back to the page, so every pixel is driven fully to each end. Each colour is held
- * long enough for a slow panel to show it. Calls during a flash join it.
+ * long enough for a slow panel to show it. Calls during a flash join it. An open sheet is above
+ * everything in the page, so the flash goes inside it to cover it too.
  */
 export function cleanScreen(holdMs = 160): Promise<void> {
   if (cleaning) return cleaning;
@@ -54,7 +55,7 @@ export function cleanScreen(holdMs = 160): Promise<void> {
   el.setAttribute('data-testid', 'eink-clean');
   el.setAttribute('aria-hidden', 'true');
   el.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#000;pointer-events:none';
-  document.body.appendChild(el);
+  ([...document.querySelectorAll('dialog:modal')].at(-1) ?? document.body).appendChild(el);
   const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   cleaning = (async () => {
     try {

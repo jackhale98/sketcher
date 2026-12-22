@@ -1100,6 +1100,16 @@ export class Editor {
     }
   }
 
+  /** The device's Back (Supernote app): closes the topmost open thing; false when nothing is. */
+  back(): boolean {
+    if (this.menu) this.menu = null;
+    else if (this.rangeDial || this.tool.name === 'pick') this.escape();
+    else if (this.panel) this.panel = null;
+    else if (this.activeStudyId) this.closeStudy();
+    else return false;
+    return true;
+  }
+
   private toolEvent(fn: () => void): void {
     fn();
     this.syncTool();
@@ -1897,16 +1907,22 @@ export class Editor {
 
   /**
    * Hands an exported file over: a download in a browser; in the Supernote app (which has no
-   * downloads) a file in the folder Supernote Cloud syncs, with a notice saying where.
+   * downloads) a file in the folder Supernote Cloud syncs, with a notice saying where. There it
+   * replaces only a file of the same `owner` (this sketch), never another sketch's.
    */
-  saveOut(name: string, content: string | Uint8Array<ArrayBuffer>, type: string): void {
+  saveOut(
+    name: string,
+    content: string | Uint8Array<ArrayBuffer>,
+    type: string,
+    owner: string = this.doc.id,
+  ): void {
     const files = nativeFiles();
     if (!files) {
       download(name, content, type);
       return;
     }
-    const r = saveNative(files, name, content);
-    this.notice = r.ok ? `Saved ${name} in ${r.path}.` : r.message;
+    const r = saveNative(files, name, content, owner);
+    this.notice = r.ok ? `Saved ${r.name ?? name} in ${r.path}.` : r.message;
   }
 
   /** The sketch as one `*.mechsketch.json` file, images embedded. */
@@ -2012,7 +2028,7 @@ export class Editor {
       `${typeof title === 'string' && title.trim() ? title : 'Untitled sketch'} (kept copy)`,
       'mechsketch.json',
     );
-    this.saveOut(name, `${JSON.stringify(row.raw, null, 2)}\n`, 'application/json');
+    this.saveOut(name, `${JSON.stringify(row.raw, null, 2)}\n`, 'application/json', `kept ${seq}`);
   }
 
   async discardKeptCopy(seq: number): Promise<void> {

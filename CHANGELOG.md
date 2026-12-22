@@ -36,6 +36,8 @@ The first release: sketch → measure → move → mechanism, in the browser and
 - **Interface:** number fields take a decimal comma and put back what is not a number; messages show where you are looking; Space presses a button reached with the keyboard; Fit uses the space beside open panels; panels fit narrow phones.
 - **Exports:** notes are not cut off, PDF text keeps its dashes, quotes and accents, and names in tables cannot run as spreadsheet formulas.
 
+- **Supernote app:** strokes drawn in quick succession are all kept, also in large sketches; pen ink no longer flickers as a stroke ends; an export never replaces another sketch's file of the same name; fingers work again right after the pen taps a tool; Back closes what is open before it leaves the app; a page that cannot load offers Try again; cleaning the screen covers an open sheet.
+
 ### Under the hood
 
 - A Rust planar kinematics solver compiled to WASM, running in a worker; fixtures checked against closed forms and finite differences.

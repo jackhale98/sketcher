@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { savedDoc, tool } from './helpers';
+import { gesture, line, savedDoc, tool } from './helpers';
 
 /** Android wrapper bridge (ADR-010), with a stand-in for the wrapper's `SketcherNative`. */
 
@@ -105,4 +105,98 @@ test('settings offer the three pen ink modes only inside the wrapper', async ({ 
   await expect
     .poll(async () => ((await savedDoc(page)) as unknown as { prefs?: unknown }) !== null)
     .toBe(true);
+});
+
+test('a finger pans again soon after the pen tapped a tool', async ({ page }) => {
+  await tool(page, 'pen');
+  const box = (await page.getByTestId('sketch-canvas').boundingBox())!;
+  const axes = () =>
+    page.evaluate(() => (document.querySelector('canvas') as HTMLCanvasElement).toDataURL().length);
+  const rail = (await page.getByRole('button', { name: 'Select' }).first().boundingBox())!;
+  expect(
+    await page.evaluate(
+      ([x, y]) =>
+        (window as unknown as { __sketcherHit: (x: number, y: number) => boolean }).__sketcherHit(
+          x! * devicePixelRatio,
+          y! * devicePixelRatio,
+        ),
+      [rail.x + rail.width / 2, rail.y + rail.height / 2],
+    ),
+  ).toBe(false);
+  await page.waitForTimeout(700); // the hand may rest a moment longer; not eight seconds
+  const before = await axes();
+  const mid: [number, number] = [box.width / 2, box.height / 2];
+  await gesture(page, line(mid, [mid[0] + 60, mid[1] + 40]), { kind: 'touch', id: 5 });
+  await expect.poll(axes).not.toBe(before);
+});
+
+test('the wrapper keeps its copy of a stroke until the drawing shows it', async ({ page }) => {
+  await tool(page, 'pen');
+  const box = (await page.getByTestId('sketch-canvas').boundingBox())!;
+  const seen = await page.evaluate(
+    async ([x, y]) => {
+      const w = window as unknown as {
+        __sketcherInk: (s: unknown) => void;
+        SketcherNative: { inkDone: (id: number) => void };
+      };
+      const c = document.querySelector('canvas') as HTMLCanvasElement;
+      const at = (i: number) => {
+        const r = c.getBoundingClientRect();
+        const k = c.width / r.width;
+        const d = c
+          .getContext('2d')!
+          .getImageData((x! + 40 - r.left) * k - 3, (y! + i * 30 - r.top) * k - 3, 7, 7).data;
+        return Math.min(...d.filter((_, j) => j % 4 === 0));
+      };
+      const out: number[] = [];
+      const all = new Promise<void>((done) => {
+        w.SketcherNative.inkDone = (id) => {
+          out.push(at(id));
+          if (id === 4) done();
+        };
+      });
+      // Strokes close together: E Ink mode redraws only so often, and each must wait for its own.
+      for (let id = 1; id <= 4; id++) {
+        const d = devicePixelRatio;
+        w.__sketcherInk({
+          id,
+          samples: Array.from({ length: 21 }, (_, i) => [(x! + i * 4) * d, (y! + id * 30) * d, i * 8, 0.3]),
+        });
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      await all;
+      return out;
+    },
+    [box.x + box.width / 2 - 20, box.y + box.height / 3],
+  );
+  expect(seen).toHaveLength(4);
+  for (const darkest of seen) expect(darkest).toBeLessThan(100);
+});
+
+test("the device's Back closes what is open, topmost first, and only then leaves the app", async ({
+  page,
+}) => {
+  const back = () =>
+    page.evaluate(() => (window as unknown as { __sketcherBack: () => boolean }).__sketcherBack());
+  expect(await back()).toBe(false);
+  await page.getByTestId('open-panel').click();
+  await expect(page.getByTestId('drawer')).toBeVisible();
+  await page.getByTestId('open-settings').click();
+  await expect(page.getByTestId('settings')).toBeVisible();
+  expect(await back()).toBe(true);
+  await expect(page.getByTestId('settings')).toBeHidden();
+  await expect(page.getByTestId('drawer')).toBeVisible();
+  // The sheet told the app it closed: it opens again.
+  await page.getByTestId('open-settings').click();
+  await expect(page.getByTestId('settings')).toBeVisible();
+  expect(await back()).toBe(true);
+  expect(await back()).toBe(true);
+  await expect(page.getByTestId('drawer')).toBeHidden();
+  expect(await back()).toBe(false);
+  await page.getByTestId('doc-title').click();
+  await page.getByRole('button', { name: 'Open the sample Quick-return' }).click();
+  await expect(page.getByTestId('study-panel')).toBeVisible();
+  expect(await back()).toBe(true);
+  await expect(page.getByTestId('study-panel')).toBeHidden();
+  expect(await back()).toBe(false);
 });

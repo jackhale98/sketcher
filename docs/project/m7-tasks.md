@@ -33,4 +33,17 @@ Owner, 2026-12-16: files move through Supernote Cloud, and only on Export. A bar
 - "Open a project file…" lists `*.json` files from EXPORT/Sketcher, Document/Sketcher, Document, INBOX, EXPORT and Download, newest first, and opens the one tapped (a copy when that sketch is already here). Failures show in the list.
 - Shared folders need the storage permission (asked the first time) and legacy storage, so the APK now targets API 29.
 
+Since the 2026-12-22 audit an export replaces only the same sketch's own file (`saveFileFor`); another file of that name stays and the new one is numbered.
+
 The spike's diagnostic lines (pen status, page input) are gone from Settings (owner).
+
+## Audit fixes (2026-12-22)
+
+Owner: "Do the fixes". Checked in Chromium with a stand-in wrapper and on the JDK (`spikes/supernote-wrapper/test`); still to be tried on the device:
+
+- Quick strokes while the page is busy all arrive (`Strokes.java`); a stroke Android cancels is kept.
+- The quick ink stays until the drawing shows the stroke, with no gap between them.
+- A finger pans again as soon as the pen has left a toolbar (it was ignored for up to 8 s).
+- Clean screen covers an open sheet too.
+- Back closes what is open first; a failed load and a stopped page offer Try again; storage access refused for good opens the app's settings.
+- USB inspection is off; the build stops in CI rather than sign with a new key (docs/project/releasing.md).
