@@ -222,7 +222,7 @@ export class PenTool extends BaseTool {
 
   down(ctx: ToolContext, p: WorldSample): void {
     // Mice report 0.5 while pressed and touch often 0 or 1: only pens give usable pressure.
-    this.builder = new StrokeBuilder(p.kind === 'pen' && p.pressure > 0 && p.pressure !== 0.5);
+    this.builder = new StrokeBuilder(p.kind === 'pen');
     this.kind = p.kind;
     this.width = ctx.inkWidthPx * mpp(ctx.view);
     this.add(p);

@@ -23,6 +23,27 @@ describe('StrokeBuilder', () => {
     expect(strokeHasPressure(b.samples)).toBe(false);
   });
 
+  it('finds pressure that starts late (Apple Pencil): the values reported so far are kept', () => {
+    const b = new StrokeBuilder(true);
+    b.add(0, 0, 0, 0);
+    b.add(1, 0, 4, 0.5);
+    expect(strokeHasPressure(b.samples)).toBe(false); // nothing a pen without a sensor would not say
+    b.add(2, 0, 8, 0.12);
+    b.add(3, 0, 12, 0.5);
+    expect([3, 7, 11, 15].map((i) => b.samples[i])).toEqual([0, 0.5, 0.12, 0.5]);
+  });
+
+  it('a pen without a sensor has no pressure, also when it lifts at 0', () => {
+    const b = new StrokeBuilder(true);
+    for (const [x, p] of [
+      [0, 0.5],
+      [1, 0.5],
+      [2, 0],
+    ] as const)
+      b.add(x, 0, x, p);
+    expect(strokeHasPressure(b.samples)).toBe(false);
+  });
+
   it('skips exact repeats and non-finite points', () => {
     const b = new StrokeBuilder(false);
     b.add(1, 1, 0, 0.5);

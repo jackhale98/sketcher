@@ -15,23 +15,36 @@ export interface Sample {
   p: number;
 }
 
-/** Accumulates raw samples for a stroke in progress. */
+/** The pressure a device without a sensor reports while the pointer is down (Pointer Events). */
+const DEFAULT_PRESSURE = 0.5;
+
+/**
+ * Accumulates raw samples for a stroke in progress. Whether the device senses pressure shows in
+ * the first value other than 0 and 0.5, which need not be the first sample (Apple Pencil can
+ * start at 0): until then samples read as no pressure, then the values reported so far go in.
+ */
 export class StrokeBuilder {
   readonly samples: number[] = [];
+  private pressures: number[] | null = [];
   private t0: number | null = null;
   private lastX = NaN;
   private lastY = NaN;
 
-  constructor(readonly hasPressure: boolean) {}
+  /** `pen`: whether the pointer can report pressure (mice and fingers report meaningless values). */
+  constructor(private readonly pen: boolean) {}
 
   /** Append one sample; `time` is an absolute timestamp (ms). Exact repeats are skipped. */
   add(x: number, y: number, time: number, pressure: number): void {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     if (x === this.lastX && y === this.lastY) return;
     if (this.t0 === null) this.t0 = time;
-    const p =
-      this.hasPressure && Number.isFinite(pressure) ? Math.max(0, Math.min(1, pressure)) : NO_PRESSURE;
-    this.samples.push(x, y, Math.max(0, time - this.t0), p);
+    const p = this.pen && Number.isFinite(pressure) ? Math.max(0, Math.min(1, pressure)) : NO_PRESSURE;
+    if (this.pressures && p > 0 && p !== DEFAULT_PRESSURE) {
+      this.pressures.forEach((was, i) => (this.samples[i * SAMPLE_STRIDE + 3] = was));
+      this.pressures = null;
+    }
+    this.pressures?.push(p);
+    this.samples.push(x, y, Math.max(0, time - this.t0), this.pressures ? NO_PRESSURE : p);
     this.lastX = x;
     this.lastY = y;
   }

@@ -297,3 +297,83 @@ test('straight lines are drawn in device pixels (WebKit-safe)', async ({ page })
   expect((await savedDoc(page))!.sketch.primitives).toHaveLength(3);
   expect(await page.evaluate(() => (window as unknown as { worldLineTos: number }).worldLineTos)).toBe(0);
 });
+
+test('after the pen, fingertips as wide as an iPad reports them still pan and pinch', async ({ page }) => {
+  await gesture(page, line([60, 200], [200, 200]), { kind: 'pen' });
+  await page.waitForTimeout(700); // the hand is ignored just after a stroke
+  // Real touches, through the browser: contact radius 31 is a pointer 62 px wide.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  const box = (await page.getByTestId('sketch-canvas').boundingBox())!;
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...xs: number[]) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: xs.map((x, id) => ({ id, x: box.x + x, y: box.y + 300, radiusX: 31, radiusY: 31 })),
+    });
+  await touch('touchStart', 150);
+  await touch('touchStart', 150, 250);
+  for (const d of [10, 20, 30, 40, 50]) await touch('touchMove', 150 - d, 250 + d);
+  await touch('touchEnd');
+  await expect(page.getByTestId('zoom')).toHaveText('200%');
+  expect((await savedDoc(page))!.sketch.strokes).toHaveLength(1);
+});
+
+test('the hand landing just before the pen leaves the drawing where it was', async ({ page }) => {
+  await gesture(page, line([60, 200], [200, 200]), { kind: 'pen' });
+  await page.waitForTimeout(700);
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="sketch-canvas"]') as HTMLElement;
+    const r = el.getBoundingClientRect();
+    const fire = (type: string, id: number, kind: string, x: number, y: number) =>
+      el.dispatchEvent(
+        new PointerEvent(type, {
+          pointerId: id,
+          pointerType: kind,
+          clientX: r.left + x,
+          clientY: r.top + y,
+          pressure: 0.5,
+          bubbles: true,
+        }),
+      );
+    fire('pointerdown', 2, 'touch', 200, 300);
+    fire('pointermove', 2, 'touch', 260, 330); // the hand settles, and drags the sheet along
+    fire('pointerdown', 1, 'pen', 60, 200); // back on the first stroke's start
+    fire('pointermove', 2, 'touch', 280, 330);
+    fire('pointermove', 1, 'pen', 120, 240);
+    fire('pointerup', 1, 'pen', 120, 240);
+    fire('pointerup', 2, 'touch', 280, 330);
+  });
+  await expect.poll(async () => (await savedDoc(page))!.sketch.strokes.length).toBe(2);
+  const [a, b] = (await savedDoc(page))!.sketch.strokes;
+  expect(b!.samples[0]).toBeCloseTo(a!.samples[0]!, 9);
+  expect(b!.samples[1]).toBeCloseTo(a!.samples[1]!, 9);
+});
+
+test('the drawing keeps its touches from the browser, and finishes a field being typed in', async ({
+  page,
+}) => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await page.evaluate(() => {
+    const seen: string[] = ((window as unknown as { seen: string[] }).seen = []);
+    for (const type of ['touchstart', 'touchmove'])
+      window.addEventListener(type, (e) => seen.push(`${type}:${e.defaultPrevented}`));
+    const field = document.createElement('input');
+    field.id = 'typing';
+    field.addEventListener('blur', () => seen.push('left the field'));
+    document.body.append(field);
+    field.focus();
+  });
+  const box = (await page.getByTestId('sketch-canvas').boundingBox())!;
+  const at = (x: number) => [{ x: box.x + x, y: box.y + 300 }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(100) });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(180) });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  // Scribble and Safari's own gestures take pen strokes unless both are prevented.
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([
+    'left the field',
+    'touchstart:true',
+    'touchmove:true',
+  ]);
+  expect((await savedDoc(page))!.sketch.strokes).toHaveLength(1);
+});

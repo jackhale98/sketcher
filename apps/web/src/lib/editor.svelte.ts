@@ -354,6 +354,8 @@ export class Editor {
 
   readonly index = new SceneIndex();
   readonly router: InputRouter;
+  /** The view when touches last began to pan or zoom. */
+  private viewBefore: ViewTransform | null = null;
   tool: Tool = createTool('pen');
   private history = new History(this.doc);
   private store = new Store();
@@ -413,6 +415,11 @@ export class Editor {
       hover: (p) => this.toolEvent(() => this.tool.hover(this.ctx(), this.world(p))),
       pan: (dx, dy) => this.setView(panBy(this.view, dx, dy)),
       zoom: (f, cx, cy) => this.setView(zoomAbout(this.view, cx, cy, f)),
+      viewGestureStart: () => (this.viewBefore = this.view),
+      viewGestureUndo: () => {
+        const { width, height } = this.view;
+        if (this.viewBefore) this.setView({ ...this.viewBefore, width, height });
+      },
       wantsTap: () => this.tool.wantsTap,
     });
   }

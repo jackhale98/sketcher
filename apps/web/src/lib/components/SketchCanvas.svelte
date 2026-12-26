@@ -149,6 +149,9 @@
   const inkMode = () => (editor.toolName === 'pen' ? editor.prefs.nativeInk : 'off');
   $effect(() => {
     if (!bridge) return;
+    // Palm rules as they were set for the Supernote: the hand lands there while the pen hovers.
+    editor.router.palmSizePx = 32;
+    editor.router.pinchNearPen = false;
     return installNativeInk({
       bridge,
       host,
@@ -188,8 +191,12 @@
     ro.observe(host);
     // Non-passive so preventDefault stops the browser's own zoom/scroll.
     host.addEventListener('wheel', onWheel, { passive: false });
+    host.addEventListener('touchstart', keepTouch, { passive: false });
+    host.addEventListener('touchmove', keepTouch, { passive: false });
     return () => {
       host.removeEventListener('wheel', onWheel);
+      host.removeEventListener('touchstart', keepTouch);
+      host.removeEventListener('touchmove', keepTouch);
       ro.disconnect();
       destroyed = true;
     };
@@ -205,9 +212,23 @@
     editor.openMenu(e.clientX - r.left, e.clientY - r.top);
   }
 
-  function sample(e: PointerEvent): PointerSample {
+  /**
+   * The drawing takes every touch itself. Without this, Safari on iPad keeps some for its own
+   * gestures (Scribble handwriting, double-tap and pinch zoom of the page, the text magnifier),
+   * and quick pen strokes never arrive, whatever `touch-action` says. Pointer events still come.
+   */
+  function keepTouch(e: TouchEvent) {
+    if (e.cancelable) e.preventDefault();
+  }
+
+  /** Finish the field being typed in: the browser leaves it focused, as its handling is prevented. */
+  function leaveField() {
+    const el = document.activeElement;
+    if (el instanceof HTMLElement && el.matches('input, textarea, select')) el.blur();
+  }
+
+  function sample(e: PointerEvent, r = host.getBoundingClientRect()): PointerSample {
     lastPointer = e.pointerType;
-    const r = host.getBoundingClientRect();
     return {
       id: e.pointerId,
       kind: (e.pointerType === 'pen' || e.pointerType === 'touch' ? e.pointerType : 'mouse') as PointerKind,
@@ -226,6 +247,7 @@
 
   function onDown(e: PointerEvent) {
     if (e.pointerType === 'mouse' && e.button === 2) return;
+    leaveField();
     try {
       host.setPointerCapture(e.pointerId);
     } catch {
@@ -237,7 +259,8 @@
 
   function onMove(e: PointerEvent) {
     const list = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
-    editor.router.move(sample(e), list.length ? list.map(sample) : undefined);
+    const r = host.getBoundingClientRect();
+    editor.router.move(sample(e, r), list.length ? list.map((c) => sample(c, r)) : undefined);
   }
 
   function onUp(e: PointerEvent) {

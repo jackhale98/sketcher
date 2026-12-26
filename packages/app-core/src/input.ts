@@ -4,13 +4,16 @@
  *
  * - Pen: always drives the tool. Seeing a pen switches one-finger input to panning ("auto").
  * - Palm rejection: while a pen is down, hovering, or lifted less than 600 ms ago, touch pointers
- *   are ignored; so is a contact wider than 32 px once a pen has been seen. A wrapper that draws
- *   pen ink itself reports the pen with notePen() (the page sees no pen events until the stroke
- *   is handed over). "Two fingers only" ignores single touches altogether.
+ *   are ignored; so is a contact wider than `palmSizePx` once a pen has been seen. Two fingers
+ *   landing together near a pen that is not down still pinch (`pinchNearPen`). A hand that landed
+ *   just before the pen leaves nothing: its stroke is discarded and its pan or zoom taken back. A
+ *   wrapper that draws pen ink itself reports the pen with notePen() (the page sees no pen events
+ *   until the stroke is handed over). "Two fingers only" ignores single touches altogether.
  * - Touch: one finger drives the tool if fingers draw (setting "always", or "auto" before a pen
  *   is seen), otherwise it pans; a quick tap still reaches tools that want taps (select, pick).
- *   Two fingers always pan and zoom. A second finger turns a finger stroke younger than 300 ms
- *   into a pinch (the stroke is discarded); an older stroke is committed first.
+ *   Two fingers always pan and zoom. The view follows once a finger has moved a few px, so a hand
+ *   resting on the screen does not nudge it. A second finger turns a finger stroke younger than
+ *   300 ms into a pinch (the stroke is discarded); an older stroke is committed first.
  * - Mouse: left button drives the tool; middle button, or left with Space held, pans. Wheel zoom
  *   is handled by the UI directly with zoomAbout().
  * - Robustness: pointer cancel, lost capture and the page being hidden end the tool gesture with
@@ -49,6 +52,10 @@ export interface RouterHandlers {
   hover(p: PointerSample): void;
   pan(dxCss: number, dyCss: number): void;
   zoom(factor: number, cxCss: number, cyCss: number): void;
+  /** Touches start to pan or zoom: remember the view. */
+  viewGestureStart(): void;
+  /** Those touches were the hand landing before the pen: put the remembered view back. */
+  viewGestureUndo(): void;
   /** Whether the current tool acts on taps (select, pick) even when fingers pan. */
   wantsTap(): boolean;
 }
@@ -56,10 +63,13 @@ export interface RouterHandlers {
 const TAP_SLOP_PX = 8;
 const TAP_MAX_MS = 350;
 const PINCH_TAKEOVER_MS = 300;
+/** How far a finger of a pinch moves before the view follows; farther with the pen near. */
+const PINCH_SLOP_PX = 4;
+const PINCH_NEAR_PEN_SLOP_PX = 12;
+/** Two fingers of a pinch land within this time of each other. */
+const PINCH_PAIR_MS = 250;
 /** Touches this soon after the pen was last down or hovering are the hand resting. */
 const PALM_MS = 600;
-/** Contacts wider than this are a palm (once a pen has been seen). */
-const PALM_SIZE_PX = 32;
 /** A pen reported down by a wrapper counts as down at most this long (a lost lift). */
 const PEN_HELD_MAX_MS = 8_000;
 
@@ -76,6 +86,13 @@ export class InputRouter {
   penSeen = false;
   fingerMode: FingerMode = 'auto';
   spaceHeld = false;
+  /**
+   * Contacts wider than this are a palm (once a pen has been seen). Safari on iPad reports a
+   * fingertip as 42, 63 or 83 px wide (twice UITouch.majorRadius, which moves in steps).
+   */
+  palmSizePx = 90;
+  /** Whether two fingers landing together pinch while the pen hovers or was just lifted. */
+  pinchNearPen = true;
 
   private tool: { id: number; kind: PointerKind; t0: number } | null = null;
   private mousePan: { id: number; x: number; y: number } | null = null;
@@ -85,6 +102,13 @@ export class InputRouter {
   private penAt = -Infinity;
   private penHeldSince: number | null = null;
   private tapCandidate = false;
+  /** The touches have moved far enough for the view to follow them, and how far that is. */
+  private moving = false;
+  private slop = TAP_SLOP_PX;
+  /** When the touches now down (or cancelled by the system) began to move the view. */
+  private viewMovedAt: number | null = null;
+  /** The last touch ignored only because the pen was near: maybe the first finger of a pinch. */
+  private nearPen: PointerSample | null = null;
   private pinch: { cx: number; cy: number; d: number } | null = null;
   private ignored = new Set<number>();
 
@@ -102,22 +126,35 @@ export class InputRouter {
     this.penSeen = true;
     this.penAt = t;
     this.penHeldSince = held ? t : null;
-    if (held) this.dropTouches();
+    if (held) this.dropTouches(t);
   }
 
+  /** The pen is down, or the contact is as wide as a palm: never a finger. */
   private palm(p: PointerSample): boolean {
+    if (this.tool?.kind === 'pen') return true;
     if (this.penHeldSince !== null && p.t - this.penHeldSince < PEN_HELD_MAX_MS) return true;
-    if (p.t - this.penAt < PALM_MS) return true;
-    return this.penSeen && (p.size ?? 0) > PALM_SIZE_PX;
+    return this.penSeen && (p.size ?? 0) > this.palmSizePx;
   }
 
-  private dropTouches(): void {
-    if (this.tool?.kind === 'touch') this.endTool(null, 'interrupted');
+  /** The pen landed at `t`: touches are the hand, and what they did just before it is undone. */
+  private dropTouches(t: number): void {
+    if (this.tool?.kind === 'touch') {
+      if (t - this.tool.t0 < PALM_MS) this.abortTool();
+      else this.endTool(null, 'interrupted');
+    }
+    if (this.viewMovedAt !== null && t - this.viewMovedAt < PALM_MS) this.h.viewGestureUndo();
     for (const id of this.touches.keys()) this.ignored.add(id);
     this.touches.clear();
+    this.endTouchGesture();
+  }
+
+  private endTouchGesture(): void {
     this.gesture = 'none';
     this.pinch = null;
     this.tapCandidate = false;
+    this.moving = false;
+    this.viewMovedAt = null;
+    this.nearPen = null;
   }
 
   /** True while a tool gesture is in progress. */
@@ -129,11 +166,7 @@ export class InputRouter {
     if (p.kind === 'pen') {
       this.penSeen = true;
       this.penAt = p.t;
-      if (this.tool?.kind === 'touch') this.endTool(null, 'interrupted');
-      for (const id of this.touches.keys()) this.ignored.add(id);
-      this.touches.clear();
-      this.gesture = 'none';
-      this.pinch = null;
+      this.dropTouches(p.t);
       if (this.tool) return; // a second pen: ignore
       this.startTool(p);
       return;
@@ -147,16 +180,27 @@ export class InputRouter {
       return;
     }
     // touch
-    if (this.tool?.kind === 'pen' || this.palm(p)) {
-      this.ignored.add(p.id); // palm
-      return;
-    }
-    if (this.touches.size >= 2) {
+    const near = p.t - this.penAt < PALM_MS;
+    if (near && this.touches.size >= 2 && !this.moving) this.dropTouches(p.t); // three: the hand
+    if (this.palm(p) || this.touches.size >= 2 || (near && !this.pinchNearPen)) {
       this.ignored.add(p.id);
       return;
     }
-    this.touches.set(p.id, { x: p.x, y: p.y, x0: p.x, y0: p.y, t0: p.t, first: p });
+    if (near && this.touches.size === 0) {
+      const first = this.nearPen;
+      this.nearPen = p;
+      if (!first || !this.ignored.has(first.id) || p.t - first.t >= PINCH_PAIR_MS) {
+        this.ignored.add(p.id); // the hand resting, unless a second finger makes it a pinch
+        return;
+      }
+      this.ignored.delete(first.id);
+      this.addTouch(first);
+    }
+    this.addTouch(p);
     if (this.touches.size === 1) {
+      this.moving = false;
+      this.slop = TAP_SLOP_PX;
+      this.viewMovedAt = null;
       if (this.fingersDraw && !this.tool) {
         this.startTool(p);
       } else if (this.fingerMode === 'two') {
@@ -169,22 +213,46 @@ export class InputRouter {
     }
     // Second finger: pinch takes over.
     if (this.tool?.kind === 'touch') {
-      if (p.t - this.tool.t0 < PINCH_TAKEOVER_MS) {
-        this.tool = null;
-        this.h.toolAbort();
-      } else {
-        this.endTool(null, 'interrupted');
-      }
+      if (p.t - this.tool.t0 < PINCH_TAKEOVER_MS) this.abortTool();
+      else this.endTool(null, 'interrupted');
     }
     this.gesture = 'pinch';
     this.tapCandidate = false;
     this.pinch = this.pinchState();
+    this.settle(near ? PINCH_NEAR_PEN_SLOP_PX : PINCH_SLOP_PX);
+  }
+
+  private addTouch(p: PointerSample): void {
+    this.touches.set(p.id, { x: p.x, y: p.y, x0: p.x, y0: p.y, t0: p.t, first: p });
+  }
+
+  /** The touches down now hold the view still until one of them moves farther than `slop`. */
+  private settle(slop: number): void {
+    this.moving = false;
+    this.slop = slop;
+    for (const t of this.touches.values()) {
+      t.x0 = t.x;
+      t.y0 = t.y;
+    }
+  }
+
+  /** The finger left of a pinch pans on (never as a tap or a stroke). */
+  private afterPinch(): void {
+    this.pinch = null;
+    this.tapCandidate = false;
+    this.gesture = this.touches.size === 1 ? (this.fingerMode === 'two' ? 'hold' : 'pan1') : 'none';
+    this.settle(TAP_SLOP_PX);
   }
 
   move(p: PointerSample, coalesced?: PointerSample[]): void {
     if (p.kind === 'pen') this.penAt = p.t; // drawing or hovering: the hand is near
     if (this.ignored.has(p.id)) return;
     if (this.tool && p.id === this.tool.id) {
+      const finger = this.touches.get(p.id);
+      if (finger) {
+        finger.x = p.x; // where a pinch that takes over starts from
+        finger.y = p.y;
+      }
       this.h.toolMove(coalesced && coalesced.length > 0 ? coalesced : [p]);
       return;
     }
@@ -196,12 +264,22 @@ export class InputRouter {
     }
     const t = this.touches.get(p.id);
     if (t) {
-      const dx = p.x - t.x;
-      const dy = p.y - t.y;
+      const still = !this.moving && Math.hypot(p.x - t.x0, p.y - t.y0) <= this.slop;
+      // The first pan makes up for the way the finger went while the view held still.
+      const dx = p.x - (this.moving ? t.x : t.x0);
+      const dy = p.y - (this.moving ? t.y : t.y0);
       t.x = p.x;
       t.y = p.y;
+      if (still || this.gesture === 'hold') return;
+      if (!this.moving) {
+        this.moving = true;
+        this.tapCandidate = false;
+        if (this.viewMovedAt === null) {
+          this.viewMovedAt = p.t;
+          this.h.viewGestureStart();
+        }
+      }
       if (this.gesture === 'pan1') {
-        if (Math.hypot(t.x - t.x0, t.y - t.y0) > TAP_SLOP_PX) this.tapCandidate = false;
         this.h.pan(dx, dy);
       } else if (this.gesture === 'pinch' && this.pinch) {
         const next = this.pinchState();
@@ -235,6 +313,7 @@ export class InputRouter {
     const t = this.touches.get(p.id);
     if (!t) return;
     this.touches.delete(p.id);
+    this.viewMovedAt = null; // lifted, not taken away: a finger's own pan or zoom, which stays
     if (this.gesture === 'pan1') {
       if (this.tapCandidate && p.t - t.t0 <= TAP_MAX_MS && this.h.wantsTap()) {
         this.h.toolDown(t.first);
@@ -244,10 +323,7 @@ export class InputRouter {
     } else if (this.gesture === 'hold') {
       this.gesture = 'none';
     } else if (this.gesture === 'pinch') {
-      // One finger left: continue as a pan with it (never as a tap or a stroke).
-      this.pinch = null;
-      this.gesture = this.touches.size === 1 ? (this.fingerMode === 'two' ? 'hold' : 'pan1') : 'none';
-      this.tapCandidate = false;
+      this.afterPinch();
     }
   }
 
@@ -263,11 +339,8 @@ export class InputRouter {
       return;
     }
     if (this.mousePan?.id === p.id) this.mousePan = null;
-    if (this.touches.delete(p.id)) {
-      this.tapCandidate = false;
-      this.pinch = null;
-      this.gesture = this.touches.size === 1 ? (this.fingerMode === 'two' ? 'hold' : 'pan1') : 'none';
-    }
+    // The system takes the hand's touches away as the pen lands: `viewMovedAt` stays for that.
+    if (this.touches.delete(p.id)) this.afterPinch();
   }
 
   /** The page was hidden or the app backgrounded: end everything, committing tool work. */
@@ -276,13 +349,18 @@ export class InputRouter {
     this.mousePan = null;
     this.touches.clear();
     this.ignored.clear();
-    this.gesture = 'none';
-    this.pinch = null;
+    this.endTouchGesture();
   }
 
   private startTool(p: PointerSample): void {
     this.tool = { id: p.id, kind: p.kind, t0: p.t };
     this.h.toolDown(p);
+  }
+
+  /** Discard the tool's gesture: it was not meant as one. */
+  private abortTool(): void {
+    this.tool = null;
+    this.h.toolAbort();
   }
 
   private endTool(p: PointerSample | null, reason: UpReason): void {
